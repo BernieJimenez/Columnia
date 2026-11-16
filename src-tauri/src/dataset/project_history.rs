@@ -335,12 +335,15 @@ where
         if index == history.cursor {
             cursor_matches = matches;
         }
+        // Read from the footer of the copy: old projects did not save it.
+        let row_count = super::history::parquet_footer_row_count(&destination);
         entries.push(HistoryEntry {
             id,
             label: entry.label,
             path: destination,
             bytes: copied,
             profile: None,
+            row_count,
         });
     }
     if !cursor_matches {

@@ -118,7 +118,7 @@ export function ReviewPhase({
       </header>
       {/* The figures are recalculated after each change; say which version they describe. */}
       {currentChange && (
-        <p className="notice" role="note">
+        <p className="notice notice--info" role="note">
           Los datos cambiaron en Preparar: estas cifras son de la versión actual («{currentChange}»), no del archivo que cargaste.
         </p>
       )}

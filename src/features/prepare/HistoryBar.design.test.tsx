@@ -53,8 +53,11 @@ describe("HistoryBar design", () => {
       />,
     );
 
-    expect(screen.getByText("Último resultado")).toBeInTheDocument();
-    expect(screen.getByText("Se imputaron 3 valores nulos en: monto.")).toBeInTheDocument();
+    // The message is announced once here; it is shown in the result line.
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(screen.getByRole("status")).toHaveTextContent("Se imputaron 3 valores nulos en: monto.");
+    expect(screen.getByRole("status")).toHaveClass("visually-hidden");
+    expect(screen.queryByText("Último resultado")).not.toBeInTheDocument();
     // The versions are always in view, oldest first, with the current one marked.
     const versions = screen.getByRole("list", { name: "Versiones del dataset" });
     expect(within(versions).getAllByRole("listitem").map((item) => item.querySelector(".version-history__label")?.textContent))
@@ -137,6 +140,39 @@ describe("HistoryBar resumen común (PROD-10)", () => {
       />,
     );
     expect(screen.getByRole("status")).toHaveTextContent("2 celdas quedaron nulas · se quitó 1 fila · puedes deshacer el cambio.");
+    expect(screen.getByText("Último resultado")).toBeVisible();
+    // The message is not repeated as visible text.
+    expect(screen.getByText("Se convirtió 1 columna a número.")).toHaveClass("visually-hidden");
+  });
+});
+
+describe("HistoryBar filas por versión", () => {
+  it("muestra las filas de cada versión y la diferencia con la anterior, y nada si no se conocen", () => {
+    render(
+      <HistoryBar
+        status={{
+          ...history,
+          entries: [
+            { id: "history-test-0", index: 0, label: "Dataset original", isCurrent: false, rowCount: 2000000 },
+            { id: "history-test-1", index: 1, label: "Normalizar nombres", isCurrent: false, rowCount: 2000000 },
+            { id: "history-test-2", index: 2, label: "Quitar duplicados", isCurrent: true, rowCount: 1998796 },
+          ],
+        }}
+        busy={false}
+        onUndo={() => undefined}
+        onRedo={() => undefined}
+      />,
+    );
+    const items = within(screen.getByRole("list", { name: "Versiones del dataset" })).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("2.000.000 filas");
+    expect(items[1]).toHaveTextContent("2.000.000 filas");
+    expect(items[1]).not.toHaveTextContent("menos");
+    expect(items[2]).toHaveTextContent("1.998.796 filas");
+    expect(items[2]).toHaveTextContent("1.998.796 filas · −menos 1204 filas");
+
+    cleanup();
+    render(<HistoryBar status={history} busy={false} onUndo={() => undefined} onRedo={() => undefined} />);
+    expect(screen.queryByText(/filas?$/)).not.toBeInTheDocument();
   });
 });
 

@@ -33,6 +33,7 @@ export function HistoryBar({
   const nothingToUndo = status.snapshotsEnabled && !status.canUndo && !status.canRedo;
   const undoBlocked = busy || !status.snapshotsEnabled || !status.canUndo;
   const redoBlocked = busy || !status.snapshotsEnabled || !status.canRedo;
+  const summaryShown = status.lastChange != null && !latestUnchanged;
   const undoRef = useRef<HTMLButtonElement>(null);
   const redoRef = useRef<HTMLButtonElement>(null);
   // ACC: the pressed button stays focusable while the change runs
@@ -119,16 +120,27 @@ export function HistoryBar({
                 <span className="version-history__label">{entry.label}</span>
                 {state === "current" && <strong className="version-history__state">Actual</strong>}
                 {state === "undone" && <small className="version-history__state">Deshecho · se puede rehacer</small>}
+                <VersionRows
+                  rowCount={entry.rowCount}
+                  previousRowCount={entry.index > 0 ? status.entries[entry.index - 1]?.rowCount : undefined}
+                />
               </li>
             );
           })}
         </ol>
       )}
+      {/* The message is shown once, in the result line where the change was
+          made; here it is only announced (one live region), and the visible
+          block keeps the summary that line does not carry. */}
       {latestChange && (
-        <div className="version-history__latest" role="status">
-          <span>Último resultado</span>
-          <p>{latestChange}</p>
-          {status.lastChange != null && !latestUnchanged && <p className="version-history__summary">{formatChangeSummary(status.lastChange)}</p>}
+        <div className={summaryShown ? "version-history__latest" : "visually-hidden"} role="status">
+          <span className="visually-hidden">{latestChange}</span>
+          {summaryShown && status.lastChange != null && (
+            <>
+              <span>Último resultado</span>
+              <p className="version-history__summary">{formatChangeSummary(status.lastChange)}</p>
+            </>
+          )}
         </div>
       )}
       {status.snapshotsEnabled && (
@@ -151,6 +163,31 @@ export function HistoryBar({
 /** Enough to see where the current version sits; older ones are counted. */
 const MAX_VISIBLE_VERSIONS = 12;
 
+function rowsLabel(count: number): string {
+  // The same rule as every other figure in the app: es-ES leaves four-digit
+  // numbers ungrouped («1204»).
+  return `${count.toLocaleString("es-ES")} ${count === 1 ? "fila" : "filas"}`;
+}
+
+/** Rows of a version and, when they changed, the difference with the one before. */
+function VersionRows({ rowCount, previousRowCount }: { rowCount?: number; previousRowCount?: number }) {
+  if (rowCount === undefined) return null;
+  const difference = previousRowCount === undefined ? 0 : rowCount - previousRowCount;
+  return (
+    <span className="version-history__rows">
+      {rowsLabel(rowCount)}
+      {difference !== 0 && (
+        <>
+          {" · "}
+          <span aria-hidden="true">{difference < 0 ? "−" : "+"}</span>
+          <span className="visually-hidden">{difference < 0 ? "menos " : "más "}</span>
+          {rowsLabel(Math.abs(difference))}
+        </>
+      )}
+    </span>
+  );
+}
+
 function formatHistoryBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "No disponible";
   return formatBytes(bytes);
@@ -159,7 +196,7 @@ function formatHistoryBytes(bytes: number): string {
 /**
  * AUD-057: the result of the change where the change was made, with the way
  * back: «Deshacer» after a change, «Rehacer» after undoing one. It is not a
- * live region: the history panel already announces the same text.
+ * live region: the history panel announces the same text once.
  */
 export function ChangeResultLine({
   status,

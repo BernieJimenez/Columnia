@@ -405,6 +405,32 @@ describe("PrepareProposal result focus and actions", () => {
   });
 });
 
+describe("PrepareProposal vacía con nulos que decide la persona", () => {
+  it("sin nulos restantes mantiene el texto de siempre", () => {
+    render(
+      <PrepareProposal items={[]} columnCount={1} busy={false} canUndo={false} result={null}
+        onApply={vi.fn()} onUndo={vi.fn()} onDismissResult={vi.fn()} />,
+    );
+    expect(screen.getByText("No se detectaron espacios sobrantes, duplicados ni nulos que rellenar.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Ver nulos/ })).not.toBeInTheDocument();
+  });
+
+  it("dice cuántos nulos quedan y lleva a ellos en «Corregir columna por columna»", () => {
+    const onShowNulls = vi.fn();
+    render(
+      <PrepareProposal items={[]} columnCount={3} busy={false} canUndo={false} result={null}
+        unfilledNulls={{ count: 600990, columns: 3 }} onShowNulls={onShowNulls}
+        onApply={vi.fn()} onUndo={vi.fn()} onDismissResult={vi.fn()} />,
+    );
+    expect(screen.getByText(/la propuesta no tiene más nulos que rellenar/)).toHaveTextContent(
+      "Quedan 600.990 nulos en 3 columnas que decides tú.",
+    );
+    expect(screen.queryByText(/ni nulos que rellenar/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Ver nulos en «Corregir columna por columna»" }));
+    expect(onShowNulls).toHaveBeenCalledOnce();
+  });
+});
+
 describe("PrepareProposal cambios sin marcar", () => {
   it("dice por qué «Rellenar» viene sin marcar cuando propone más de lo que aplica", () => {
     render(

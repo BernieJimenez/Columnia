@@ -474,8 +474,8 @@ describe("PreparePhase", () => {
     expect(onUndo).toHaveBeenCalledOnce();
     fireEvent.click(within(line).getByRole("button", { name: "Cerrar" }));
     expect(screen.queryByLabelText("Resultado del último cambio")).not.toBeInTheDocument();
-    // The history panel keeps its own announcement.
-    expect(screen.getByText("Último resultado")).toBeInTheDocument();
+    // The history panel keeps the one announcement, with the message not shown twice.
+    expect(within(screen.getByLabelText("Historial de cambios")).getByRole("status")).toHaveTextContent("Se eliminó 1 fila vacía.");
   });
 
   it("presenta una fila por columna con algo que corregir y una sola acción recomendada en cada una", async () => {

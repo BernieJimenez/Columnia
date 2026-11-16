@@ -2923,6 +2923,7 @@ where
     P: FnMut(PreparedHistorySnapshot, &Path) -> Result<(), String>,
 {
     let output_bytes = output.bytes;
+    let output_row_count = output.row_count;
     if baseline.is_none() && !history.snapshots_enabled {
         return Err("No se pudo preparar el historial source-backed.".to_owned());
     }
@@ -2954,7 +2955,12 @@ where
             std::slice::from_ref(&baseline_path),
         )?;
         (
-            Some((baseline_id, baseline_path, baseline.bytes)),
+            Some((
+                baseline_id,
+                baseline_path,
+                baseline.bytes,
+                baseline.row_count,
+            )),
             output_id,
             output_path,
         )
@@ -2964,7 +2970,7 @@ where
     };
 
     let mut installed = Vec::with_capacity(2);
-    if let Some((_, path, _)) = baseline_destination.as_ref() {
+    if let Some((_, path, _, _)) = baseline_destination.as_ref() {
         let baseline = baseline.expect("la línea base debe acompañar su destino");
         if let Err(error) = persist(baseline, path) {
             return Err(format!(
@@ -2983,7 +2989,7 @@ where
     }
 
     let mut retired_paths = Vec::new();
-    if let Some((id, path, bytes)) = baseline_destination {
+    if let Some((id, path, bytes, row_count)) = baseline_destination {
         let previous_entries = std::mem::take(&mut history.entries);
         history.snapshots_enabled = true;
         history.degraded_reason = None;
@@ -2993,6 +2999,7 @@ where
             path: path.clone(),
             bytes,
             profile: None,
+            row_count,
         });
         history.cursor = 0;
         history.next_id = id.wrapping_add(1);
@@ -3012,6 +3019,7 @@ where
         path: output_destination,
         bytes: output_bytes,
         profile: None,
+        row_count: output_row_count,
     });
     history.cursor = history.entries.len() - 1;
     history.next_id = output_id.wrapping_add(1);

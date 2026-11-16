@@ -35,6 +35,9 @@ pub struct HistoryEntryState {
     pub(super) index: usize,
     pub(super) label: String,
     pub(super) is_current: bool,
+    /// Rows of this version; absent when it is not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) row_count: Option<usize>,
 }
 
 /// PROD-10: what the last published change did, for one common summary.
@@ -75,12 +78,23 @@ pub(super) struct HistoryEntry {
     /// to the project). Undo and redo hand it back instead of profiling the
     /// version again; it goes away with the entry.
     pub(super) profile: Option<DatasetProfile>,
+    /// Rows of this version, taken from the frame or the Parquet footer when
+    /// it was registered; `None` when unknown.
+    pub(super) row_count: Option<usize>,
 }
 
 #[derive(Debug)]
 pub(super) struct PreparedHistorySnapshot {
     pub(super) temporary: tempfile::NamedTempFile,
     pub(super) bytes: u64,
+    pub(super) row_count: Option<usize>,
+}
+
+/// Rows of a Parquet file, read from its footer only.
+pub(super) fn parquet_footer_row_count(path: &Path) -> Option<usize> {
+    use polars::prelude::SerReader;
+    let mut reader = polars::prelude::ParquetReader::new(File::open(path).ok()?);
+    reader.get_metadata().ok().map(|metadata| metadata.num_rows)
 }
 
 #[derive(Debug)]
@@ -411,7 +425,11 @@ where
         .metadata()
         .map_err(|error| format!("No se pudo verificar el snapshot del historial: {error}"))?
         .len();
-    Ok(PreparedHistorySnapshot { temporary, bytes })
+    Ok(PreparedHistorySnapshot {
+        temporary,
+        bytes,
+        row_count: Some(frame.height()),
+    })
 }
 
 impl HistoryManager {
@@ -605,6 +623,7 @@ impl HistoryManager {
             }
             let (id, destination) = self.next_snapshot_destination(self.next_id, &[])?;
             let bytes = prepared.bytes;
+            let row_count = prepared.row_count;
             prepared.temporary.persist(&destination).map_err(|error| {
                 format!(
                     "No se pudo publicar el snapshot del historial: {}",
@@ -617,6 +636,7 @@ impl HistoryManager {
                 path: destination,
                 bytes,
                 profile: None,
+                row_count,
             });
             self.cursor = 0;
             self.next_id = id.wrapping_add(1);
@@ -702,6 +722,7 @@ impl HistoryManager {
                     index,
                     label: entry.label.clone(),
                     is_current: false,
+                    row_count: entry.row_count,
                 })
                 .collect::<Vec<_>>();
             entries.push(HistoryEntryState {
@@ -709,6 +730,7 @@ impl HistoryManager {
                 index: entries.len(),
                 label: label.clone(),
                 is_current: true,
+                row_count: None,
             });
             return HistoryState {
                 can_undo: !self.entries.is_empty(),
@@ -733,6 +755,7 @@ impl HistoryManager {
                     index,
                     label: entry.label.clone(),
                     is_current: index == self.cursor,
+                    row_count: entry.row_count,
                 })
                 .collect()
         } else {
@@ -741,6 +764,7 @@ impl HistoryManager {
                 index: 0,
                 label: self.current_label.clone(),
                 is_current: true,
+                row_count: None,
             }]
         };
         let entry_count = entries.len();
@@ -821,8 +845,11 @@ impl HistoryManager {
             self.current_label = label.to_owned();
             return Ok(());
         }
-        let PreparedHistorySnapshot { temporary, bytes } =
-            write_frame_snapshot(self.directory.path(), frame, is_cancelled)?;
+        let PreparedHistorySnapshot {
+            temporary,
+            bytes,
+            row_count,
+        } = write_frame_snapshot(self.directory.path(), frame, is_cancelled)?;
         self.touch();
         self.current_label = label.to_owned();
         if bytes > self.disk_budget_bytes {
@@ -854,6 +881,7 @@ impl HistoryManager {
             path: destination,
             bytes,
             profile: None,
+            row_count,
         });
         self.cursor = self.entries.len() - 1;
         self.unsaved_current = None;
@@ -915,6 +943,7 @@ impl HistoryManager {
         self.entries.push(HistoryEntry {
             id: fresh_history_entry_id(),
             label: label.to_owned(),
+            row_count: parquet_footer_row_count(&destination),
             path: destination,
             bytes,
             profile: None,
@@ -976,7 +1005,12 @@ impl HistoryManager {
             .metadata()
             .map_err(|error| format!("No se pudo verificar el snapshot Parquet: {error}"))?
             .len();
-        Ok(PreparedHistorySnapshot { temporary, bytes })
+        let row_count = parquet_footer_row_count(temporary.path());
+        Ok(PreparedHistorySnapshot {
+            temporary,
+            bytes,
+            row_count,
+        })
     }
 
     pub(super) fn prepare_frame_snapshot<C>(
@@ -1024,6 +1058,7 @@ impl HistoryManager {
 
         let (id, destination) = self.next_snapshot_destination(self.next_id, &[])?;
         let bytes = prepared.bytes;
+        let row_count = prepared.row_count;
         persist(prepared, &destination)
             .map_err(|error| format!("No se pudo publicar el snapshot del historial: {error}"))?;
 
@@ -1041,6 +1076,7 @@ impl HistoryManager {
             path: destination,
             bytes,
             profile: None,
+            row_count,
         });
         self.cursor = self.entries.len() - 1;
         self.unsaved_current = None;

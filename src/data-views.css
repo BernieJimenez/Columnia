@@ -173,6 +173,7 @@ html[data-density="compact"] .col-profile { min-height: calc(30px + 4.05 * .75re
 .version-history__entry--undone .version-history__label { color: var(--text-secondary); font-weight: 500; }
 .version-history__state { color: var(--accent); font-size: .75rem; font-weight: 700; }
 .version-history__entry--undone .version-history__state { color: var(--text-secondary); font-weight: 600; }
+.version-history__rows { grid-column: 2; color: var(--text-secondary); font-size: .75rem; font-variant-numeric: tabular-nums; }
 .version-history__more { padding: 0 0 10px 26px; color: var(--text-secondary); font-size: .75rem; }
 
 .version-history__latest { padding: 10px 12px; border-radius: 6px; background: var(--surface-subtle); }

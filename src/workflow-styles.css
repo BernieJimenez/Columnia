@@ -414,6 +414,7 @@ textarea:focus-visible,
 summary:focus-visible,
 [tabindex]:focus-visible { outline: 3px solid Highlight; outline-offset: 3px; }
   .notice,
+.notice.notice--info,
 .notice--error,
 .notice--success,
 .project-recovery,
@@ -818,6 +819,13 @@ a:visited { color: #80548b; }
 .quality-gate--failed {
   border-color: color-mix(in srgb, var(--danger) 45%, var(--border-subtle));
   background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+  color: var(--text-primary);
+}
+/* Information, not a warning: neutral border and tint, no side accent (as .explore__info). */
+.notice.notice--info {
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-subtle);
   color: var(--text-primary);
 }
 .workspace :is(.metrics dd, .quality-summary dd) {

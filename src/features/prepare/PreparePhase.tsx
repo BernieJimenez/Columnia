@@ -34,8 +34,7 @@ import {
   type FixAction,
   type SharedActionId,
 } from "./columnFixes";
-import { qualityActionTargetDomId } from "../review/qualityActionPlan";
-import type { QualityActionTarget } from "../review/qualityActionPlan";
+import { qualityActionTargetDomId, unfilledNulls, type QualityActionTarget } from "../review/qualityActionPlan";
 
 import { plural } from "../../plural";
 import { isTextType } from "../../dataTypes";
@@ -99,6 +98,19 @@ interface PreparePhaseProps {
   onRetryProfile?: () => void;
   /** «Continuar a Explorar» from the result of the proposal. */
   onContinue?: () => void;
+}
+
+/** The target sits inside «Corregir columna por columna»: open it first, then focus it. */
+function focusQualityTarget(focus: QualityActionTarget) {
+  const target = document.getElementById(qualityActionTargetDomId(focus));
+  if (!target) return;
+  let ancestor = target.parentElement;
+  while (ancestor) {
+    if (ancestor instanceof HTMLDetailsElement) ancestor.open = true;
+    ancestor = ancestor.parentElement;
+  }
+  target.focus({ preventScroll: true });
+  target.scrollIntoView?.({ behavior: "smooth", block: "center" });
 }
 
 export function PreparePhase({
@@ -369,19 +381,11 @@ export function PreparePhase({
 
   useEffect(() => {
     if (!initialQualityFocus) return;
-    // The target sits inside «Corregir columna por columna»: open it first.
-    const target = document.getElementById(qualityActionTargetDomId(initialQualityFocus));
-    if (target) {
-      let ancestor = target.parentElement;
-      while (ancestor) {
-        if (ancestor instanceof HTMLDetailsElement) ancestor.open = true;
-        ancestor = ancestor.parentElement;
-      }
-      target.focus({ preventScroll: true });
-      target.scrollIntoView?.({ behavior: "smooth", block: "center" });
-    }
+    focusQualityTarget(initialQualityFocus);
     onQualityFocusHandled();
   }, [initialQualityFocus, onQualityFocusHandled]);
+
+  const unfilled = profileStatus.kind === "ready" ? unfilledNulls(profileStatus.profile, proposalImpute ?? undefined) : null;
 
   return (
     <>
@@ -469,6 +473,8 @@ export function PreparePhase({
           onUndo={undoFromProposal}
           onDismissResult={() => setPlanComparison(null)}
           onContinue={onContinue}
+          unfilledNulls={unfilled && unfilled.count > 0 ? { count: unfilled.count, columns: unfilled.columns.length } : null}
+          onShowNulls={() => focusQualityTarget("missingValues")}
         />
       )}
       {/* One level of disclosures under the proposal: each is a kind of change. */}

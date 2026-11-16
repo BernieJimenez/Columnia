@@ -416,6 +416,8 @@ interface HistoryEntryState {
   index: number;
   label: string;
   isCurrent: boolean;
+  /** Rows of this version; absent when it is not known. */
+  rowCount?: number;
 }
 
 export interface HistoryState {

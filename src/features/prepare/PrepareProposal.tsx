@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { DatasetProfile, SafeCorrectionOptions, SafeCorrectionsPreview } from "../../bridge";
 import { busyDescribedBy } from "../../busyReasons";
+import { plural } from "../../plural";
 import { CellText } from "../../components/CellText";
 import { MissingValue } from "../../components/MissingValue";
 import {
@@ -49,6 +50,10 @@ interface PrepareProposalProps {
   onDismissResult: () => void;
   /** «Continuar a Explorar», the primary action once the changes are applied. */
   onContinue?: () => void;
+  /** Nulls and columns the proposal does not fill (same figure as Revisar); null when there are none. */
+  unfilledNulls?: { count: number; columns: number } | null;
+  /** Takes the person to those nulls in «Corregir columna por columna». */
+  onShowNulls?: () => void;
 }
 
 type StepQuestion = { question: string; yes: string; no: string };
@@ -113,6 +118,8 @@ export function PrepareProposal({
   onUndo,
   onDismissResult,
   onContinue,
+  unfilledNulls = null,
+  onShowNulls,
 }: PrepareProposalProps) {
   const signature = items.map((item) => `${item.id}:${item.title}`).join("|");
   const [selection, setSelection] = useState<ProposalSelection>(() => defaultProposalSelection(items));
@@ -339,8 +346,17 @@ export function PrepareProposal({
     return (
       <section className="prepare-proposal" aria-labelledby="prepare-proposal-title">
         <h3 id="prepare-proposal-title" ref={titleRef} tabIndex={-1} className="prepare-proposal__title">No hay cambios que proponer</h3>
-        <p className="prepare-proposal__lead">No se detectaron espacios sobrantes, duplicados ni nulos que rellenar.</p>
+        <p className="prepare-proposal__lead">
+          {unfilledNulls
+            ? `No se detectaron espacios sobrantes ni duplicados, y la propuesta no tiene más nulos que rellenar. Quedan ${plural(unfilledNulls.count, "nulo", "nulos")} en ${plural(unfilledNulls.columns, "columna", "columnas")} que decides tú.`
+            : "No se detectaron espacios sobrantes, duplicados ni nulos que rellenar."}
+        </p>
         <div className="prepare-proposal__actions">
+          {unfilledNulls && onShowNulls && (
+            <button type="button" className="secondary-action" onClick={onShowNulls}>
+              Ver nulos en «Corregir columna por columna»
+            </button>
+          )}
           <button type="button" className="secondary-action" aria-disabled={disabled || undefined} aria-describedby={busyDescribedBy(disabled)} onClick={() => { if (!disabled) { setMode("steps"); setStep(0); } }}>
             Personalizar paso a paso
           </button>

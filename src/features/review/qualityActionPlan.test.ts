@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ColumnProfile, DatasetProfile } from "../../bridge";
 import type { ProposalItem } from "../prepare/proposalModel";
-import { buildUncorrectedIssues, qualityActionTargetDomId } from "./qualityActionPlan";
+import { buildUncorrectedIssues, qualityActionTargetDomId, unfilledNulls } from "./qualityActionPlan";
 
 const column = (name: string, extra: Partial<ColumnProfile> = {}) => ({
   name,
@@ -59,6 +59,15 @@ describe("qualityActionPlan", () => {
     expect(issue!.detail).toContain("Son distintos de los 9 que la propuesta ofrece rellenar. ");
     // When the proposal fills every column with nulls, the block does not repeat them.
     expect(buildUncorrectedIssues(profile, imputeOf(["a", 4, 0], ["b", 3, 0], ["c", 5, 0]))).toEqual([]);
+  });
+
+  it("unfilledNulls da la misma cifra que el aviso de Revisar", () => {
+    const profile = profileOf([column("a", { nullCount: 4 }), column("b", { nullCount: 3 }), column("c", { nullCount: 5 })]);
+    const result = unfilledNulls(profile, imputeOf(["a", 4, 0]));
+    expect(result.count).toBe(8);
+    expect(result.columns.map(({ name }) => name)).toEqual(["b", "c"]);
+    expect(buildUncorrectedIssues(profile, imputeOf(["a", 4, 0]))[0]!.title).toBe("8 nulos en 2 columnas que la propuesta no rellena");
+    expect(unfilledNulls(profileOf([column("a")])).count).toBe(0);
   });
 
   it("cuenta los marcadores que la propuesta convierte con la misma regla que su título", () => {

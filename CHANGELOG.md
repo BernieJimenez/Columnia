@@ -1494,6 +1494,19 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Mejorado
 
+- El historial de Preparar dice cuántas filas tiene cada versión y, si cambian
+  respecto a la anterior, la diferencia («1.998.796 filas · −1204 filas»); se
+  lee del propio snapshot, también en proyectos guardados antes.
+- El resultado de un cambio se lee una sola vez: en la franja de arriba, con
+  «Deshacer»; el historial ya no lo repite y solo conserva su resumen.
+- Con la propuesta vacía, Preparar ya no parece contradecir a Revisar: dice
+  cuántos nulos quedan que decide la persona y lleva a ellos en «Corregir
+  columna por columna». El cálculo es el mismo que el de Revisar.
+- El aviso de Revisar de que las cifras son de la versión actual es un bloque
+  informativo neutro, no una advertencia ámbar.
+- La ventana toma al abrir el fondo del tema del sistema (oscuro o claro); el
+  destello claro en tema oscuro se acorta, aunque la ventana aún nace con el
+  color de la configuración.
 - Cargar un archivo grande es más rápido: el dataset aparece sin esperar la
   copia del original para el historial, que se escribe en segundo plano (con
   un CSV de 2.000.000 de filas y 338 MiB, «Dataset listo» pasa de unos 5 s a

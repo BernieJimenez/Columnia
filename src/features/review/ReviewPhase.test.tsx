@@ -533,6 +533,8 @@ describe("ReviewPhase", () => {
     expect(screen.getByText(/Los datos cambiaron en Preparar/)).toHaveTextContent(
       "Los datos cambiaron en Preparar: estas cifras son de la versión actual («Rellenar nulos de cpu_usage»), no del archivo que cargaste.",
     );
+    // Informative, not a warning: neutral style without the amber side accent.
+    expect(screen.getByRole("note")).toHaveClass("notice--info");
   });
 
   it("los datos personales y los valores no finitos entran en el bloque", () => {

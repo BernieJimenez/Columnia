@@ -266,6 +266,16 @@ pub fn run() {
             crash_report::install(&app_data_dir);
             #[cfg(windows)]
             webview_watchdog::watch(app.handle(), app_data_dir.join("crash-reports"));
+            // The window is created from tauri.conf.json with the light canvas,
+            // which flashes on screen before the page paints. With the system in
+            // dark mode, the background starts with the dark canvas instead.
+            if let Some(window) = app.get_webview_window("main") {
+                let background = match window.theme() {
+                    Ok(tauri::Theme::Dark) => (0x14, 0x1c, 0x1f),
+                    _ => (0xf5, 0xf5, 0xf1),
+                };
+                let _ = window.set_background_color(Some(background.into()));
+            }
             // DAT-04: history folders of earlier sessions hold copies of the data.
             std::thread::spawn(dataset::purge_finished_history_directories);
             let mut session = session_guard::SessionGuard::begin(&app_data_dir);

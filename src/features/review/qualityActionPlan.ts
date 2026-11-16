@@ -1,4 +1,4 @@
-import type { DatasetProfile } from "../../bridge";
+import type { ColumnProfile, DatasetProfile } from "../../bridge";
 import { plural } from "../../plural";
 import { isRowAuditColumn } from "../../rowAudit";
 import { proposalImputeCells, type ProposalItem } from "../prepare/proposalModel";
@@ -40,6 +40,18 @@ function columnNames(names: string[]): string {
   return rest > 0 ? `${shown} y ${rest.toLocaleString("es-ES")} más` : shown;
 }
 
+/** The nulls the proposal does not fill, counted over every row: the figure Revisar and Preparar share. */
+export function unfilledNulls(
+  profile: DatasetProfile,
+  imputeItem?: ProposalItem,
+): { count: number; columns: ColumnProfile[] } {
+  const filledColumns = new Set((imputeItem?.columns ?? []).map((column) => column.name));
+  const columns = profile.columns.filter(
+    (column) => !isRowAuditColumn(column.name) && column.nullCount > 0 && !filledColumns.has(column.name),
+  );
+  return { count: columns.reduce((total, column) => total + column.nullCount, 0), columns };
+}
+
 /**
  * What the Preparar proposal leaves alone, so «No se corrige solo» lists the
  * rest of what the profile found: nulls, values that do not fit the suggested
@@ -59,8 +71,7 @@ export function buildUncorrectedIssues(
   const columns = profile.columns.filter((column) => !isRowAuditColumn(column.name));
 
   const filledColumns = new Set((imputeItem?.columns ?? []).map((column) => column.name));
-  const nullColumns = columns.filter((column) => column.nullCount > 0 && !filledColumns.has(column.name));
-  const nullCount = nullColumns.reduce((total, column) => total + column.nullCount, 0);
+  const { count: nullCount, columns: nullColumns } = unfilledNulls(profile, imputeItem);
   // The same rule as the proposal's title: gaps plus the markers it converts first.
   const offeredCount = imputeItem ? proposalImputeCells(imputeItem) : 0;
   const offeredMarkers = (imputeItem?.columns ?? []).reduce((total, column) => total + column.sentinels, 0);
