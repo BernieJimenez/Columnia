@@ -13414,7 +13414,9 @@ fn history_evicts_old_snapshots_by_count_and_disables_an_oversize_snapshot() {
     let state = limited.state();
     assert_eq!(state.entry_count, 3);
     assert_eq!(state.current_index, 2);
-    assert_eq!(state.entries[0].label, "Paso 2");
+    assert_eq!(state.entries[0].label, "Dataset original");
+    assert_eq!(state.entries[1].label, "Paso 3");
+    assert_eq!(state.retired_count, 2);
 
     let exact_snapshot_budget = HistoryManager::with_limits(&original, 12, u64::MAX)
         .unwrap()

@@ -66,6 +66,14 @@ pub struct HistoryState {
     pub(super) disk_budget_bytes: u64,
     /// PROD-10: only while the frame is the one that change published.
     pub(super) last_change: Option<ChangeSummary>,
+    /// Intermediate versions retired by the limits since the original; the
+    /// panel numbers changes by their real position. Omitted when 0.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub(super) retired_count: usize,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 #[derive(Debug)]
@@ -353,6 +361,11 @@ pub(super) struct HistoryManager {
     pub(super) unsaved_current: Option<String>,
     /// PROD-10: the summary of the last change published through Preparar.
     pub(super) last_change: Option<ChangeSummary>,
+    /// Intermediate versions retired by the limits while the original stayed.
+    /// Reset when the history is created or rebased onto a new baseline. It
+    /// is not saved in projects (their format does not change): a reopened
+    /// project starts at 0.
+    pub(super) retired_count: usize,
 }
 
 #[cfg(test)]
@@ -455,6 +468,7 @@ impl HistoryManager {
             revision: 0,
             unsaved_current: None,
             last_change: None,
+            retired_count: 0,
         })
     }
 
@@ -502,6 +516,7 @@ impl HistoryManager {
             revision: 0,
             unsaved_current: None,
             last_change: None,
+            retired_count: 0,
         })
     }
 
@@ -744,6 +759,7 @@ impl HistoryManager {
                 disk_bytes: self.disk_bytes(),
                 disk_budget_bytes: self.disk_budget_bytes,
                 last_change: self.current_change(),
+                retired_count: self.retired_count,
             };
         }
         let entries = if self.snapshots_enabled {
@@ -784,7 +800,34 @@ impl HistoryManager {
             disk_bytes: self.disk_bytes(),
             disk_budget_bytes: self.disk_budget_bytes,
             last_change: self.current_change(),
+            retired_count: self.retired_count,
         }
+    }
+
+    /// The single rule for going over the limits: the oldest intermediate
+    /// version goes (index 1) while entry 0 is the original, so the original
+    /// is never lost to the limits. Last resort: with only the original and
+    /// the version just registered left, the original goes (the current
+    /// version cannot, and the budget protects the disk). It never empties
+    /// the history, so it always ends. Returns the snapshot paths to delete.
+    pub(super) fn retire_over_limits(&mut self) -> Vec<PathBuf> {
+        let mut retired_paths = Vec::new();
+        while self.entries.len() > 1
+            && (self.entries.len() > self.max_entries || self.disk_bytes() > self.disk_budget_bytes)
+        {
+            let keeps_original = self.entries.len() > 2 && self.entries[0].label == ORIGINAL_LABEL;
+            if keeps_original {
+                let entry = self.entries.remove(1);
+                retired_paths.push(entry.path);
+                self.retired_count += 1;
+            } else {
+                let entry = self.entries.remove(0);
+                retired_paths.push(entry.path);
+                self.retired_count = 0;
+            }
+            self.cursor = self.cursor.saturating_sub(1);
+        }
+        retired_paths
     }
 
     pub(super) fn disable_for_size(&mut self, label: &str, bytes: u64) {
@@ -815,6 +858,7 @@ impl HistoryManager {
         }
         let retired_paths = self.entries.drain(..).map(|entry| entry.path).collect();
         self.cursor = 0;
+        self.retired_count = 0;
         self.snapshots_enabled = false;
         self.current_label = label.to_owned();
         self.degraded_reason = Some(format!(
@@ -888,10 +932,8 @@ impl HistoryManager {
         self.degraded_reason = None;
         self.next_id = self.next_id.wrapping_add(1);
 
-        while self.entries.len() > self.max_entries || self.disk_bytes() > self.disk_budget_bytes {
-            let entry = self.entries.remove(0);
-            let _ = fs::remove_file(entry.path);
-            self.cursor = self.cursor.saturating_sub(1);
+        for path in self.retire_over_limits() {
+            let _ = fs::remove_file(path);
         }
         Ok(())
     }
@@ -953,10 +995,8 @@ impl HistoryManager {
         self.degraded_reason = None;
         self.next_id = self.next_id.wrapping_add(1);
 
-        while self.entries.len() > self.max_entries || self.disk_bytes() > self.disk_budget_bytes {
-            let entry = self.entries.remove(0);
-            let _ = fs::remove_file(entry.path);
-            self.cursor = self.cursor.saturating_sub(1);
+        for path in self.retire_over_limits() {
+            let _ = fs::remove_file(path);
         }
         Ok(())
     }
@@ -1083,11 +1123,7 @@ impl HistoryManager {
         self.degraded_reason = None;
         self.next_id = id.wrapping_add(1);
 
-        while self.entries.len() > self.max_entries || self.disk_bytes() > self.disk_budget_bytes {
-            let entry = self.entries.remove(0);
-            retired_paths.push(entry.path);
-            self.cursor = self.cursor.saturating_sub(1);
-        }
+        retired_paths.extend(self.retire_over_limits());
         Ok(retired_paths)
     }
 

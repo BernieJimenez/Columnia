@@ -1494,6 +1494,12 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Mejorado
 
+- El historial de Preparar ya no retira el dataset original al llegar a su
+  límite de 12 versiones o 1 GiB: retira primero los cambios intermedios más
+  antiguos, así que siempre se puede deshacer hasta el principio. El panel
+  conserva la numeración real («Cambio 7») y dice cuántos cambios intermedios
+  se retiraron. Solo si el original y la versión actual no caben juntos en el
+  espacio del historial se retira el original, como antes.
 - El historial de Preparar dice cuántas filas tiene cada versión y, si cambian
   respecto a la anterior, la diferencia («1.998.796 filas · −1204 filas»); se
   lee del propio snapshot, también en proyectos guardados antes.

@@ -2811,6 +2811,7 @@ fn initialize_source_backed_history(
     history.snapshots_enabled = true;
     history.degraded_reason = None;
     history.cursor = 0;
+    let previous_retired_count = std::mem::take(&mut history.retired_count);
     history.next_id = candidate_id;
     let record_result = history.record_parquet(&snapshot_source, "Dataset original");
     if cleanup_snapshot_source {
@@ -2825,6 +2826,7 @@ fn initialize_source_backed_history(
         history.degraded_reason = previous_degraded_reason;
         history.entries = previous_entries;
         history.cursor = previous_cursor;
+        history.retired_count = previous_retired_count;
         history.next_id = previous_next_id;
         history.current_label = previous_label;
         return Err(error);
@@ -3002,6 +3004,7 @@ where
             row_count,
         });
         history.cursor = 0;
+        history.retired_count = 0;
         history.next_id = id.wrapping_add(1);
         for entry in previous_entries {
             if entry.path != path && entry.path != output_destination {
@@ -3025,13 +3028,7 @@ where
     history.next_id = output_id.wrapping_add(1);
     history.current_label = label.to_owned();
 
-    while history.entries.len() > history.max_entries
-        || history.disk_bytes() > history.disk_budget_bytes
-    {
-        let entry = history.entries.remove(0);
-        retired_paths.push(entry.path);
-        history.cursor = history.cursor.saturating_sub(1);
-    }
+    retired_paths.extend(history.retire_over_limits());
 
     Ok(HistoryCommitResult {
         active_snapshot: history

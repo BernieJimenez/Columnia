@@ -364,10 +364,10 @@ fn a_retired_entry_loses_its_profile() {
         original.clone(),
         HistoryManager::with_limits(&original, 2, HISTORY_DISK_BUDGET_BYTES).unwrap(),
     );
-    profile_current(&mut dataset, 1001);
     publish_candidate(&mut dataset, values(&[4, 5, 6]), "Uno").unwrap();
+    profile_current(&mut dataset, 1001);
     publish_candidate(&mut dataset, values(&[7, 8, 9]), "Dos").unwrap();
-    // The limit retired the original, profile included.
+    // The limit retired «Uno» (the original stays), profile included.
     assert_eq!(dataset.history.entries.len(), 2);
     assert!(dataset
         .history
@@ -388,6 +388,109 @@ fn a_retired_entry_loses_its_profile() {
         .entries
         .iter()
         .all(|entry| entry.profile.is_none()));
+}
+
+fn labels(history: &HistoryManager) -> Vec<String> {
+    history
+        .entries
+        .iter()
+        .map(|entry| entry.label.clone())
+        .collect()
+}
+
+#[test]
+fn the_entry_limit_keeps_the_original_and_undo_reaches_it() {
+    let original = values(&[0]);
+    let mut dataset = loaded(
+        original.clone(),
+        HistoryManager::with_limits(&original, 3, u64::MAX).unwrap(),
+    );
+    for value in 1..=6 {
+        publish_candidate(&mut dataset, values(&[value]), &format!("Paso {value}")).unwrap();
+    }
+    assert_eq!(
+        labels(&dataset.history),
+        ["Dataset original", "Paso 5", "Paso 6"]
+    );
+    assert_eq!(dataset.history.retired_count, 4);
+    assert_eq!(dataset.history.state().retired_count, 4);
+    assert_eq!(dataset.history.cursor, 2);
+    undo_dataset(&mut dataset).unwrap();
+    undo_dataset(&mut dataset).unwrap();
+    assert_eq!(dataset.history.cursor, 0);
+    assert!(dataset.frame.equals_missing(&original));
+    assert!(!dataset.history.state().can_undo);
+}
+
+#[test]
+fn the_disk_budget_keeps_the_original_and_retires_intermediates() {
+    let original = values(&[0]);
+    let one = HistoryManager::with_limits(&original, 12, u64::MAX)
+        .unwrap()
+        .disk_bytes();
+    // Room for three snapshots of about the same size.
+    let budget = one * 3 + one / 2;
+    let mut dataset = loaded(
+        original.clone(),
+        HistoryManager::with_limits(&original, 12, budget).unwrap(),
+    );
+    for value in 1..=8 {
+        publish_candidate(&mut dataset, values(&[value]), &format!("Paso {value}")).unwrap();
+    }
+    let history = &dataset.history;
+    assert_eq!(history.entries[0].label, "Dataset original");
+    assert_eq!(history.entries.last().unwrap().label, "Paso 8");
+    assert!(history.disk_bytes() <= budget);
+    assert_eq!(history.retired_count, 9 - history.entries.len());
+    assert!(history.retired_count > 0);
+    while dataset.history.cursor > 0 {
+        undo_dataset(&mut dataset).unwrap();
+    }
+    assert!(dataset.frame.equals_missing(&original));
+}
+
+#[test]
+fn as_a_last_resort_the_original_goes_when_it_and_the_current_exceed_the_budget() {
+    let original = values(&[0]);
+    let one = HistoryManager::with_limits(&original, 12, u64::MAX)
+        .unwrap()
+        .disk_bytes();
+    // Each snapshot fits alone, two never do.
+    let mut history = HistoryManager::with_limits(&original, 12, one + one / 2).unwrap();
+    history.record(&values(&[1]), "Paso 1").unwrap();
+    assert_eq!(labels(&history), ["Paso 1"]);
+    assert_eq!(history.cursor, 0);
+    assert_eq!(history.retired_count, 0);
+    history.record(&values(&[2]), "Paso 2").unwrap();
+    assert_eq!(labels(&history), ["Paso 2"]);
+    assert!(history.retire_over_limits().is_empty());
+}
+
+#[test]
+fn retired_count_restarts_when_the_history_starts_again() {
+    let original = values(&[0]);
+    let mut history = HistoryManager::with_limits(&original, 2, u64::MAX).unwrap();
+    assert_eq!(history.state().retired_count, 0);
+    history.record(&values(&[1]), "Paso 1").unwrap();
+    assert_eq!(history.retired_count, 0);
+    history.record(&values(&[2]), "Paso 2").unwrap();
+    history.record(&values(&[3]), "Paso 3").unwrap();
+    assert_eq!(history.retired_count, 2);
+    assert_eq!(labels(&history), ["Dataset original", "Paso 3"]);
+    let fresh = HistoryManager::with_limits(&original, 2, u64::MAX).unwrap();
+    assert_eq!(fresh.retired_count, 0);
+}
+
+#[test]
+fn a_redo_branch_is_still_discarded_before_the_limits_apply() {
+    let original = values(&[0]);
+    let mut history = HistoryManager::with_limits(&original, 3, u64::MAX).unwrap();
+    history.record(&values(&[1]), "Paso 1").unwrap();
+    history.record(&values(&[2]), "Paso 2").unwrap();
+    history.cursor = 1;
+    history.record(&values(&[3]), "Rama").unwrap();
+    assert_eq!(labels(&history), ["Dataset original", "Paso 1", "Rama"]);
+    assert_eq!(history.retired_count, 0);
 }
 
 #[test]

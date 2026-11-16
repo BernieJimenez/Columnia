@@ -70,7 +70,8 @@ describe("HistoryBar design", () => {
     expect(space).toHaveAttribute("open");
     const retention = screen.getByLabelText("Uso y retención del historial");
     expect(retention).toHaveTextContent(/3 \/ 12 estados · 512 B \/ 1[.,]0 KiB de historial local/);
-    expect(retention).toHaveTextContent("se retiran primero los estados más antiguos");
+    expect(retention).toHaveTextContent("se retiran primero los cambios intermedios más antiguos");
+    expect(retention).toHaveTextContent("el dataset original y el estado actual se conservan");
     expect(retention).toHaveTextContent("ese cambio puede quedar sin historial reversible");
     expect(retention).not.toHaveTextContent(/snapshot/i);
     fireEvent.click(screen.getByRole("button", { name: "Deshacer" }));
@@ -117,6 +118,58 @@ describe("HistoryBar versiones deshechas", () => {
     expect(screen.queryByText("Origen")).not.toBeInTheDocument();
     expect(screen.getByText("Rellenar nulos de cpu_usage").closest("li")).toHaveTextContent("Versión 1");
     expect(screen.getByText(/El origen y los primeros cambios se retiraron/)).toBeVisible();
+    // The last-resort case ignores the counter: there is no origin to count from.
+    expect(screen.queryByText(/cambios? intermedios? se retiró/)).not.toBeInTheDocument();
+  });
+
+  it("numera los cambios por su posición real y avisa de los intermedios retirados", () => {
+    const retiredHistory: HistoryState = {
+      ...history,
+      currentIndex: 2,
+      retiredCount: 1204,
+      entries: [
+        { id: "a", index: 0, label: "Dataset original", isCurrent: false },
+        { id: "b", index: 1, label: "Paso 1205", isCurrent: false },
+        { id: "c", index: 2, label: "Paso 1206", isCurrent: true },
+      ],
+    };
+    const { rerender } = render(<HistoryBar status={retiredHistory} busy={false} onUndo={() => undefined} onRedo={() => undefined} />);
+    const versions = screen.getByRole("list", { name: "Versiones del dataset" });
+    const items = within(versions).getAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      expect.stringContaining("Origen"),
+      "1204 cambios intermedios se retiraron para no superar el espacio del historial",
+      expect.stringContaining("Cambio 1205"),
+      expect.stringContaining("Cambio 1206"),
+    ]);
+    // The position counts the versions kept, not the change number.
+    expect(screen.getByText(/Versión actual: Paso 1206 · 3 de 3 guardadas/)).toBeVisible();
+
+    rerender(<HistoryBar status={{ ...retiredHistory, retiredCount: 1 }} busy={false} onUndo={() => undefined} onRedo={() => undefined} />);
+    expect(screen.getByText("1 cambio intermedio se retiró para no superar el espacio del historial")).toBeVisible();
+    expect(screen.getByText("Paso 1205").closest("li")).toHaveTextContent("Cambio 2");
+
+    rerender(<HistoryBar status={{ ...retiredHistory, retiredCount: undefined }} busy={false} onUndo={() => undefined} onRedo={() => undefined} />);
+    expect(screen.queryByText(/intermedios? se retir/)).not.toBeInTheDocument();
+    expect(screen.getByText("Paso 1205").closest("li")).toHaveTextContent("Cambio 1");
+  });
+
+  it("recortando versiones visibles el origen sigue arriba", () => {
+    const entries = Array.from({ length: 20 }, (_, index) => ({
+      id: `h${index}`,
+      index,
+      label: index === 0 ? "Dataset original" : `Paso ${index}`,
+      isCurrent: index === 19,
+    }));
+    render(<HistoryBar status={{ ...history, currentIndex: 19, entryCount: 20, entries, retiredCount: 5 }} busy={false} onUndo={() => undefined} onRedo={() => undefined} />);
+    const items = within(screen.getByRole("list", { name: "Versiones del dataset" })).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Origen");
+    expect(items[0]).toHaveTextContent("Dataset original");
+    expect(items[1]).toHaveTextContent("5 cambios intermedios se retiraron");
+    expect(items[2]).toHaveTextContent("8 versiones anteriores");
+    expect(items).toHaveLength(2 + 1 + 11);
+    expect(items[3]).toHaveTextContent("Cambio 14");
+    expect(items[items.length - 1]).toHaveTextContent("Cambio 24");
   });
 
   it("pone Deshacer y Rehacer antes de la lista de versiones (AUD-057)", () => {

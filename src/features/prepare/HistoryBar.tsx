@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { Fragment, useEffect, useRef } from "react";
 
 import type { HistoryState } from "../../bridge";
 import { busyDescribedBy } from "../../busyReasons";
@@ -22,14 +22,24 @@ export function HistoryBar({
   onUndo: () => void;
   onRedo: () => void;
 }) {
-  const visibleEntries = status.entries.slice(-MAX_VISIBLE_VERSIONS);
-  // The history keeps a limited number of versions: once the oldest are
-  // retired, the first one kept is a change, not the loaded dataset.
+  // The original is never retired by the limits (only as a last resort, when
+  // it and the current version alone exceed the disk budget): then the first
+  // one kept is a change, not the loaded dataset.
   const originKept = status.entries[0]?.label === ORIGIN_LABEL;
+  const retiredCount = originKept ? status.retiredCount ?? 0 : 0;
+  // With the origin kept, a trimmed list still shows it on top.
+  const origin = status.entries[0];
+  const visibleEntries = origin && originKept && status.entries.length > MAX_VISIBLE_VERSIONS
+    ? [origin, ...status.entries.slice(-(MAX_VISIBLE_VERSIONS - 1))]
+    : status.entries.slice(-MAX_VISIBLE_VERSIONS);
+  // Changes keep their real number: the ones retired in between still count.
   const stepName = (index: number) => originKept
-    ? index === 0 ? "Origen" : `Cambio ${index}`
+    ? index === 0 ? "Origen" : `Cambio ${index + retiredCount}`
     : `Versión ${index + 1}`;
   const hiddenCount = status.entries.length - visibleEntries.length;
+  const hiddenLine = (
+    <li className="version-history__more">{hiddenCount === 1 ? "1 versión anterior" : `${hiddenCount.toLocaleString("es-ES")} versiones anteriores`}</li>
+  );
   const nothingToUndo = status.snapshotsEnabled && !status.canUndo && !status.canRedo;
   const undoBlocked = busy || !status.snapshotsEnabled || !status.canUndo;
   const redoBlocked = busy || !status.snapshotsEnabled || !status.canRedo;
@@ -58,7 +68,7 @@ export function HistoryBar({
         <p>
           {status.snapshotsEnabled
             ? status.entryCount > 0
-              ? `Versión actual: ${status.entries.find((entry) => entry.isCurrent)?.label ?? "Dataset cargado"} · ${status.currentIndex + 1} de ${status.entryCount}`
+              ? `Versión actual: ${status.entries.find((entry) => entry.isCurrent)?.label ?? "Dataset cargado"} · ${status.currentIndex + 1} de ${status.entryCount}${retiredCount > 0 ? " guardadas" : ""}`
               : "Todavía no hay versiones guardadas."
             : status.degradedReason ?? "El historial reversible no está disponible."}
         </p>
@@ -104,27 +114,38 @@ export function HistoryBar({
           {!originKept && (
             <li className="version-history__more">El origen y los primeros cambios se retiraron para no superar el espacio del historial.</li>
           )}
-          {hiddenCount > 0 && (
-            <li className="version-history__more">{hiddenCount === 1 ? "1 versión anterior" : `${hiddenCount.toLocaleString("es-ES")} versiones anteriores`}</li>
-          )}
-          {visibleEntries.map((entry) => {
+          {!originKept && hiddenCount > 0 && hiddenLine}
+          {visibleEntries.map((entry, position) => {
             const state = entry.isCurrent ? "current" : entry.index > status.currentIndex ? "undone" : "done";
             return (
-              <li
-                key={entry.index}
-                className={`version-history__entry version-history__entry--${state}`}
-                aria-current={entry.isCurrent ? "step" : undefined}
-              >
-                <span className="version-history__marker" aria-hidden="true" />
-                <span className="version-history__step">{stepName(entry.index)}</span>
-                <span className="version-history__label">{entry.label}</span>
-                {state === "current" && <strong className="version-history__state">Actual</strong>}
-                {state === "undone" && <small className="version-history__state">Deshecho · se puede rehacer</small>}
-                <VersionRows
-                  rowCount={entry.rowCount}
-                  previousRowCount={entry.index > 0 ? status.entries[entry.index - 1]?.rowCount : undefined}
-                />
-              </li>
+              <Fragment key={entry.index}>
+                <li
+                  className={`version-history__entry version-history__entry--${state}`}
+                  aria-current={entry.isCurrent ? "step" : undefined}
+                >
+                  <span className="version-history__marker" aria-hidden="true" />
+                  <span className="version-history__step">{stepName(entry.index)}</span>
+                  <span className="version-history__label">{entry.label}</span>
+                  {state === "current" && <strong className="version-history__state">Actual</strong>}
+                  {state === "undone" && <small className="version-history__state">Deshecho · se puede rehacer</small>}
+                  <VersionRows
+                    rowCount={entry.rowCount}
+                    previousRowCount={entry.index > 0 ? status.entries[entry.index - 1]?.rowCount : undefined}
+                  />
+                </li>
+                {originKept && position === 0 && (
+                  <>
+                    {retiredCount > 0 && (
+                      <li className="version-history__more">
+                        {retiredCount === 1
+                          ? "1 cambio intermedio se retiró para no superar el espacio del historial"
+                          : `${retiredCount.toLocaleString("es-ES")} cambios intermedios se retiraron para no superar el espacio del historial`}
+                      </li>
+                    )}
+                    {hiddenCount > 0 && hiddenLine}
+                  </>
+                )}
+              </Fragment>
             );
           })}
         </ol>
@@ -151,7 +172,7 @@ export function HistoryBar({
               {status.entryCount.toLocaleString("es-ES")} / {status.maxEntries.toLocaleString("es-ES")} estados · {formatHistoryBytes(status.diskBytes)} / {formatHistoryBytes(status.diskBudgetBytes)} de historial local
             </p>
             <p>
-              Se conservan hasta {status.maxEntries.toLocaleString("es-ES")} estados o {formatHistoryBytes(status.diskBudgetBytes)} por dataset. Al llegar a un límite, se retiran primero los estados más antiguos del historial y se mantiene el actual. Si la copia de un solo estado supera el espacio disponible, ese cambio puede quedar sin historial reversible.
+              Se conservan hasta {status.maxEntries.toLocaleString("es-ES")} estados o {formatHistoryBytes(status.diskBudgetBytes)} por dataset. Al llegar a un límite, se retiran primero los cambios intermedios más antiguos: el dataset original y el estado actual se conservan. Solo si esos dos juntos superaran el espacio, se retiraría el original. Si la copia de un solo estado supera el espacio disponible, ese cambio puede quedar sin historial reversible.
             </p>
           </div>
         </details>

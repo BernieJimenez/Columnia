@@ -367,5 +367,7 @@ where
         revision: 0,
         unsaved_current: None,
         last_change: None,
+        // The saved format has no counter: a reopened project starts at 0.
+        retired_count: 0,
     })
 }

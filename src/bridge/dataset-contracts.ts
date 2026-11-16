@@ -431,6 +431,8 @@ export interface HistoryState {
   maxEntries: number;
   diskBytes: number;
   diskBudgetBytes: number;
+  /** Intermediate versions retired by the limits since the original; omitted when 0. */
+  retiredCount?: number;
   /** PROD-10: what the last published change did; absent once the frame moved on. */
   lastChange?: ChangeSummary;
 }

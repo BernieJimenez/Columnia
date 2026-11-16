@@ -328,7 +328,11 @@ archivo» (solo con comparación) y «Medir el efecto de los cambios», al final
 porque comprueba, no cambia. Dentro solo se pliegan la ayuda («Cómo decide
 Columnia») y los grupos de operaciones del formulario de receta. El historial
 (`HistoryBar.tsx`, `<aside>` «Historial de cambios») lleva «Deshacer» y
-«Rehacer» bajo el título y la lista de versiones. A partir de 1180 CSS px es un
+«Rehacer» bajo el título y la lista de versiones. El historial nunca retira
+«Origen» por sus límites (12 estados, 1 GiB): retira los cambios intermedios
+más antiguos, numera los que quedan por su posición real y avisa con una línea
+discreta de cuántos se retiraron (`retiredCount`); solo si el origen y el
+estado actual juntos superan el espacio, se retira el origen. A partir de 1180 CSS px es un
 panel de 300 px pegajoso bajo la barra superior (`position: sticky` a
 `calc(var(--topbar-height) + 8px)`, con scroll propio si es más alto que la
 ventana, `src/data-views.css`); por debajo pasa a una columna, tras el trabajo.
