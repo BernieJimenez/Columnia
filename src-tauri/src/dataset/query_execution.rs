@@ -1484,10 +1484,13 @@ pub(super) fn current_source_backed_context(
     Some((canonical_source, source_size, dataset.row_count))
 }
 
+/// The active version as a Parquet file of the history. `None` when the last
+/// change was too big to be saved as a version: the entry at the cursor is
+/// then the version before it, and the readers use the active data instead.
 pub(super) fn current_history_parquet_snapshot(
     dataset: &LoadedDataset,
 ) -> Option<(PathBuf, u64, usize)> {
-    if !dataset.history.snapshots_enabled {
+    if !dataset.history.snapshots_enabled || dataset.history.unsaved_current.is_some() {
         return None;
     }
     let current_entry = dataset.history.entries.get(dataset.history.cursor)?;

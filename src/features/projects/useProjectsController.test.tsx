@@ -2,6 +2,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DatasetPreview, ProjectOpenResult, ProjectSummary, ProjectWorkspace } from "../../bridge";
+import { OPERATION_CANCELLED_MESSAGE } from "../../bridge/cancellation";
 import { useProjectsController } from "./useProjectsController";
 
 const bridge = vi.hoisted(() => ({
@@ -341,7 +342,7 @@ describe("useProjectsController", () => {
     await waitFor(() => expect(result.current.catalog.kind).toBe("loading"));
     await act(async () => result.current.cancelCatalogLoad());
     expect(bridge.cancelOperation).toHaveBeenCalledWith("projectCatalog");
-    rejectCatalog(new Error("Operación cancelada por el usuario."));
+    rejectCatalog(new Error(OPERATION_CANCELLED_MESSAGE));
     await waitFor(() => expect(result.current.catalog.kind).toBe("cancelled"));
   });
 
@@ -382,7 +383,7 @@ describe("useProjectsController", () => {
     await waitFor(() => expect(result.current.versions.kind).toBe("loading"));
     await act(async () => result.current.cancelVersionsLoad());
     expect(bridge.cancelOperation).toHaveBeenCalledWith("projectVersions");
-    rejectVersions(new Error("Operación cancelada por el usuario."));
+    rejectVersions(new Error(OPERATION_CANCELLED_MESSAGE));
     await waitFor(() => expect(result.current.versions.kind).toBe("cancelled"));
 
     bridge.listProjectVersions.mockRejectedValueOnce(new Error("C:\\tmp\\versions"));
@@ -407,7 +408,7 @@ describe("useProjectsController", () => {
     await waitFor(() => expect(result.current.operation.kind).toBe("working"));
     await act(async () => result.current.cancelSave());
     expect(bridge.cancelOperation).toHaveBeenCalledWith("projectSave");
-    rejectSave(new Error("Operación cancelada por el usuario."));
+    rejectSave(new Error(OPERATION_CANCELLED_MESSAGE));
     await act(async () => save);
     expect(result.current.operation).toEqual({ kind: "idle" });
 
@@ -425,6 +426,47 @@ describe("useProjectsController", () => {
     expect(result.current.operation).toMatchObject({ kind: "error", message: expect.not.stringContaining("C:\\") });
     expect(result.current.deletion.kind).toBe("idle");
     expect(onProjectOpened).not.toHaveBeenCalled();
+  });
+
+  it("avisa de cada guardado con la revisión con la que empezó y no da por guardado uno cancelado", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const onSaved = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ revision }: { revision: number }) => useProjectsController({
+        connected: true,
+        blocked: false,
+        hasDataset: true,
+        workspace,
+        datasetRevision: revision,
+        onProjectOpened: vi.fn(),
+        onSaved,
+      }),
+      { initialProps: { revision: 1 } },
+    );
+    await waitFor(() => expect(result.current.catalog.kind).toBe("ready"));
+    await act(async () => result.current.open(summary.id));
+
+    // The dataset changes again while revision 2 is being saved.
+    let finishSave: (saved: ProjectSummary) => void = () => undefined;
+    bridge.autosaveProject.mockImplementationOnce(() => new Promise((resolve) => { finishSave = resolve; }));
+    rerender({ revision: 2 });
+    await advanceAutosaveDebounce();
+    expect(result.current.autoSave.kind).toBe("saving");
+    expect(onSaved).not.toHaveBeenCalled();
+    rerender({ revision: 3 });
+    await act(async () => finishSave(summary));
+    expect(onSaved.mock.calls).toEqual([[2]]);
+
+    // Revision 3 is saved next, and that save is cancelled.
+    bridge.autosaveProject.mockRejectedValueOnce(new Error(OPERATION_CANCELLED_MESSAGE));
+    await advanceAutosaveDebounce();
+    await waitFor(() => expect(result.current.autoSave.kind).toBe("cancelled"));
+    expect(onSaved).toHaveBeenCalledOnce();
+
+    // Saving by hand resolves it.
+    await act(async () => result.current.save(summary.name));
+    expect(onSaved).toHaveBeenLastCalledWith(3);
+    expect(result.current.autoSave.kind).toBe("saved");
   });
 
   it("cancela una operación de apertura y notifica el desvinculado del proyecto activo", async () => {
@@ -445,7 +487,7 @@ describe("useProjectsController", () => {
     await waitFor(() => expect(result.current.operation.kind).toBe("working"));
     await act(async () => result.current.cancelOpen());
     expect(bridge.cancelOperation).toHaveBeenCalledWith("projectOpen");
-    rejectOpen(new Error("Operación cancelada por el usuario."));
+    rejectOpen(new Error(OPERATION_CANCELLED_MESSAGE));
     await act(async () => open);
     act(() => result.current.unlinkActiveProject());
     expect(onActiveProjectUnlinked).toHaveBeenCalledOnce();
@@ -469,7 +511,7 @@ describe("useProjectsController", () => {
     await waitFor(() => expect(result.current.operation.kind).toBe("working"));
     await act(async () => result.current.cancelRestore());
     expect(bridge.cancelOperation).toHaveBeenCalledWith("projectOpen");
-    rejectRestore(new Error("Operación cancelada por el usuario."));
+    rejectRestore(new Error(OPERATION_CANCELLED_MESSAGE));
     await act(async () => restore);
     expect(result.current.operation).toEqual({ kind: "idle" });
   });
@@ -493,7 +535,7 @@ describe("useProjectsController", () => {
     await waitFor(() => expect(result.current.operation.kind).toBe("working"));
     await act(async () => result.current.cancelProjectDelete());
     expect(bridge.cancelOperation).toHaveBeenCalledWith("projectDelete");
-    rejectDelete(new Error("Operación cancelada por el usuario."));
+    rejectDelete(new Error(OPERATION_CANCELLED_MESSAGE));
     await act(async () => deletion);
     expect(result.current.operation).toEqual({ kind: "idle" });
     expect(result.current.deletion).toEqual({ kind: "idle" });

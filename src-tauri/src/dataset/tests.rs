@@ -21011,6 +21011,99 @@ fn inflated_workbook_dimension_does_not_reserve_the_declared_range() {
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
 }
 
+/// The declared `<dimension>` never drops a cell: other programs write it
+/// short, starting late, or not at all.
+#[test]
+fn a_wrong_or_missing_workbook_dimension_does_not_drop_cells() {
+    let cell = |reference: &str, value: &str| {
+        format!(r#"<c r="{reference}" t="inlineStr"><is><t>{value}</t></is></c>"#)
+    };
+    let sheet = |dimension: &str, first_row: usize, columns: [&str; 3]| {
+        let mut rows = String::new();
+        for offset in 0..=300 {
+            let row = first_row + offset;
+            let cells = columns
+                .iter()
+                .enumerate()
+                // The first record leaves its first column blank: the sheet
+                // extends further left in a later row.
+                .filter(|(column, _)| offset != 1 || *column > 0)
+                .map(|(column, letter)| {
+                    let value = if offset == 0 {
+                        format!("campo_{column}")
+                    } else {
+                        format!("v{offset}_{column}")
+                    };
+                    cell(&format!("{letter}{row}"), &value)
+                })
+                .collect::<String>();
+            rows.push_str(&format!(r#"<row r="{row}">{cells}</row>"#));
+        }
+        temporary_xlsx_with_worksheet(&format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{dimension}<sheetData>{rows}</sheetData></worksheet>"#
+        ))
+    };
+    for (dimension, first_row, columns) in [
+        (r#"<dimension ref="A1:C301"/>"#, 1, ["A", "B", "C"]),
+        (r#"<dimension ref="A1:C100"/>"#, 1, ["A", "B", "C"]),
+        (r#"<dimension ref="A1:B301"/>"#, 1, ["A", "B", "C"]),
+        (r#"<dimension ref="A1"/>"#, 1, ["A", "B", "C"]),
+        ("", 1, ["A", "B", "C"]),
+        (r#"<dimension ref="B2:C301"/>"#, 1, ["A", "B", "C"]),
+        (r#"<dimension ref="D9:F20"/>"#, 3, ["B", "C", "D"]),
+        (r#"<dimension ref="B3:D303"/>"#, 3, ["B", "C", "D"]),
+        ("", 3, ["B", "C", "D"]),
+    ] {
+        let path = sheet(dimension, first_row, columns);
+        let (loaded, preview) = load_dataset_for_automation(
+            &path,
+            Some("dataset"),
+            Some(SpreadsheetHeaderMode::FirstRow),
+        )
+        .expect("el libro debe abrirse");
+        assert_eq!(
+            (preview.row_count, preview.column_count),
+            (300, 3),
+            "{dimension}"
+        );
+        assert_eq!(
+            loaded.get_column_names(),
+            ["campo_0", "campo_1", "campo_2"],
+            "{dimension}"
+        );
+        // The range reader measures the real cells: it is the reference.
+        let range = spreadsheet_io::load_spreadsheet_sheet_range(
+            &path,
+            "dataset",
+            SpreadsheetHeaderMode::FirstRow,
+            &|| false,
+        )
+        .expect("el rango debe leerse");
+        assert!(loaded.equals_missing(&range), "{dimension}");
+        let (_, preview) = load_source_backed_dataset_for_automation(
+            &path,
+            Some("dataset"),
+            Some(SpreadsheetHeaderMode::FirstRow),
+        )
+        .expect("la ruta de archivos grandes también debe abrirlo");
+        assert_eq!(
+            (preview.row_count, preview.column_count),
+            (300, 3),
+            "{dimension}"
+        );
+        assert_eq!(
+            spreadsheet_io::spreadsheet_title_row_count(
+                &path,
+                "dataset",
+                SpreadsheetHeaderMode::FirstRow,
+                || false,
+            ),
+            Ok(0),
+            "{dimension}"
+        );
+    }
+}
+
 /// FUN-05 and FUN-13: the Polars and DuckDB engines of the SQL console give
 /// the same answer, and column names with «join» or a comma are queryable.
 #[test]
@@ -23404,6 +23497,67 @@ fn an_oversized_result_keeps_the_earlier_history() {
     assert!(dataset.history.state().degraded_reason.is_none());
     undo_dataset(&mut dataset).unwrap();
     assert!(dataset.frame.equals_missing(&original));
+}
+
+/// After a change too big for the history, everything that reads the active
+/// data (pages, exports, deliveries, queries, joins, comparisons) uses that
+/// change and not the last version that was saved.
+#[test]
+fn a_result_too_big_for_the_history_is_the_one_that_gets_read() {
+    let path = temporary_csv("value\n1\n");
+    let (original, _) = load_csv(&path).unwrap();
+    let mut dataset = loaded_dataset(path.path_buf(), original);
+    let step = DataFrame::new(1, vec![Series::new("value".into(), [2_i64]).into()]).unwrap();
+    publish_candidate(&mut dataset, step, "Paso pequeño").unwrap();
+    let cache = Mutex::new(None);
+    let before = query_frame_snapshot_path(&cache, &dataset).unwrap();
+    assert_eq!(read_parquet_frame(&before).unwrap().height(), 1);
+
+    dataset.history.disk_budget_bytes = dataset.history.disk_bytes() + 4096;
+    let big = DataFrame::new(
+        200_000,
+        vec![Series::new("value".into(), (0..200_000_i64).collect::<Vec<_>>()).into()],
+    )
+    .unwrap();
+    publish_candidate(&mut dataset, big.clone(), "Paso grande").unwrap();
+
+    // Every reader picks its source here; with none, it uses the frame.
+    assert!(current_history_parquet_snapshot(&dataset).is_none());
+    assert!(current_duckdb_file_source(&dataset).is_none());
+    assert!(current_join_context(&dataset).is_none());
+    let query_copy = query_frame_snapshot_path(&cache, &dataset).unwrap();
+    assert!(read_parquet_frame(&query_copy)
+        .unwrap()
+        .equals_missing(&big));
+
+    // A second big change of the same shape: queries read it, not the copy of
+    // the first one.
+    let bigger = DataFrame::new(
+        200_000,
+        vec![Series::new("value".into(), (0..200_000_i64).rev().collect::<Vec<_>>()).into()],
+    )
+    .unwrap();
+    publish_candidate(&mut dataset, bigger.clone(), "Otro paso grande").unwrap();
+    assert!(current_history_parquet_snapshot(&dataset).is_none());
+    let query_copy = query_frame_snapshot_path(&cache, &dataset).unwrap();
+    assert!(read_parquet_frame(&query_copy)
+        .unwrap()
+        .equals_missing(&bigger));
+
+    let state = DatasetState {
+        current: CurrentDataset::new(Some(dataset)),
+        ..DatasetState::default()
+    };
+    let page = page_reader::dataset_page_from_state(&state, 199_999, 1, || false).unwrap();
+    assert_eq!(page.rows, [[Some("0".to_owned())]]);
+
+    // Undoing goes back to the saved version, and that file is read again.
+    let mut current = state.current.lock_recovering();
+    let dataset = current.as_mut().unwrap();
+    undo_dataset(dataset).unwrap();
+    let (saved, _, row_count) = current_history_parquet_snapshot(dataset).unwrap();
+    assert_eq!(row_count, 1);
+    assert_eq!(read_parquet_frame(&saved).unwrap().height(), 1);
 }
 
 /// RV48 (FUN-37, FUN-38, FUN-39): the in-memory profile and the large-file

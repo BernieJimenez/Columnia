@@ -349,95 +349,99 @@ pub(super) struct SpreadsheetSnapshotPlan {
     kinds: Vec<SpreadsheetColumnKind>,
 }
 
+/// Limits of an Excel sheet. A cell past them and past the declared range is
+/// reported instead of growing the plan.
+const EXCEL_SHEET_ROWS: u32 = 1_048_576;
+const EXCEL_SHEET_COLUMNS: u32 = 16_384;
+
+/// The declared start, or `None` for `A1:A1`: that is also what the reader
+/// gives when the sheet declares no `<dimension>`, so it says nothing.
+fn declared_spreadsheet_start(dimensions: Dimensions) -> Option<(u32, u32)> {
+    (dimensions.start != (0, 0) || dimensions.end != (0, 0)).then_some(dimensions.start)
+}
+
+/// The first row the loaders count from: the declared one, or the first real
+/// cell when it comes earlier or no start is declared.
+fn spreadsheet_first_row(dimensions: Dimensions, first_cell_row: u32) -> u32 {
+    declared_spreadsheet_start(dimensions)
+        .map_or(first_cell_row, |(row, _)| row.min(first_cell_row))
+}
+
 struct SpreadsheetSnapshotPlanBuilder {
+    /// The declared range. Its start is only a hint and its end never drops a
+    /// cell: other programs write it short, or leave it out (`A1:A1`).
     dimensions: Dimensions,
-    width: usize,
-    height: usize,
+    /// First row of the plan, known from the first cell with a value.
+    start_row: Option<u32>,
     data_start: usize,
     /// PROD-19: the header row once decided; `None` while the first rows are
     /// still being buffered (first-row headers only).
     header_row: Option<usize>,
+    /// Buffered cells as (row from `start_row`, sheet column).
     pending: Vec<((usize, usize), Data)>,
     filled_cells: Vec<usize>,
+    /// By sheet column, grown as cells arrive: the declared width can be
+    /// `XFD` in a 5 KB workbook (ARQ-01).
     header_values: Vec<String>,
     kinds: Vec<SpreadsheetColumnKind>,
-    saw_cell: bool,
-    /// Last row and column that hold a value. The plan uses this extent and
-    /// not the declared `<dimension>`, which can claim `A1:XFD1048576` in a
-    /// 5 KB workbook (ARQ-01).
+    /// Extent of the cells that hold a value: rows from `start_row`, columns
+    /// of the sheet.
     used_rows: usize,
+    first_column: usize,
     used_columns: usize,
 }
 
 impl SpreadsheetSnapshotPlanBuilder {
-    fn new(dimensions: Dimensions, header_mode: SpreadsheetHeaderMode) -> Result<Self, String> {
-        let width = dimensions
-            .end
-            .1
-            .checked_sub(dimensions.start.1)
-            .and_then(|value| value.checked_add(1))
-            .and_then(|value| usize::try_from(value).ok())
-            .ok_or_else(|| "La hoja Excel tiene demasiadas columnas.".to_owned())?;
-        let height = dimensions
-            .end
-            .0
-            .checked_sub(dimensions.start.0)
-            .and_then(|value| value.checked_add(1))
-            .and_then(|value| usize::try_from(value).ok())
-            .ok_or_else(|| "La hoja Excel tiene demasiadas filas.".to_owned())?;
-        if width == 0 || height == 0 {
-            return Err("La hoja seleccionada está vacía.".to_owned());
-        }
+    fn new(dimensions: Dimensions, header_mode: SpreadsheetHeaderMode) -> Self {
         let first_row = header_mode == SpreadsheetHeaderMode::FirstRow;
-        Ok(Self {
+        Self {
             dimensions,
-            width,
-            height,
+            start_row: None,
             // Generated headers read every row; first-row headers decide later.
             data_start: 0,
             header_row: (!first_row).then_some(usize::MAX),
             pending: Vec::new(),
             filled_cells: vec![0; HEADER_DETECTION_ROWS],
-            header_values: vec![String::new(); width],
-            kinds: vec![SpreadsheetColumnKind::Null; width],
-            saw_cell: false,
+            header_values: Vec::new(),
+            kinds: Vec::new(),
             used_rows: 0,
+            first_column: usize::MAX,
             used_columns: 0,
-        })
-    }
-
-    fn visit(&mut self, position: (u32, u32), value: Data) {
-        let Some(row) = position.0.checked_sub(self.dimensions.start.0) else {
-            return;
-        };
-        let Some(column) = position.1.checked_sub(self.dimensions.start.1) else {
-            return;
-        };
-        let Some(row) = usize::try_from(row).ok() else {
-            return;
-        };
-        let Some(column) = usize::try_from(column).ok() else {
-            return;
-        };
-        self.visit_relative((row, column), value);
-    }
-
-    fn visit_relative(&mut self, (row, column): (usize, usize), value: Data) {
-        if row >= self.height || column >= self.width || matches!(value, Data::Empty) {
-            return;
         }
-        self.saw_cell = true;
+    }
+
+    fn visit(&mut self, position: (u32, u32), value: Data) -> Result<(), String> {
+        if matches!(value, Data::Empty) {
+            return Ok(());
+        }
+        if position.0 >= EXCEL_SHEET_ROWS.max(self.dimensions.end.0.saturating_add(1)) {
+            return Err("La hoja Excel tiene demasiadas filas.".to_owned());
+        }
+        if position.1 >= EXCEL_SHEET_COLUMNS.max(self.dimensions.end.1.saturating_add(1)) {
+            return Err("La hoja Excel tiene demasiadas columnas.".to_owned());
+        }
+        let start_row = *self
+            .start_row
+            .get_or_insert_with(|| spreadsheet_first_row(self.dimensions, position.0));
+        let row = position
+            .0
+            .checked_sub(start_row)
+            .ok_or_else(|| "El lector Excel devolvió celdas fuera de orden.".to_owned())?
+            as usize;
+        let column = position.1 as usize;
         self.used_rows = self.used_rows.max(row + 1);
+        self.first_column = self.first_column.min(column);
         self.used_columns = self.used_columns.max(column + 1);
         if self.header_row.is_none() {
             if row < HEADER_DETECTION_ROWS {
                 self.filled_cells[row] += 1;
                 self.pending.push(((row, column), value));
-                return;
+                return Ok(());
             }
             self.decide_header_row();
         }
         self.place((row, column), value);
+        Ok(())
     }
 
     /// PROD-19: fixes the header row and places the buffered first rows.
@@ -451,6 +455,10 @@ impl SpreadsheetSnapshotPlanBuilder {
     }
 
     fn place(&mut self, (row, column): (usize, usize), value: Data) {
+        if self.kinds.len() <= column {
+            self.header_values.resize(column + 1, String::new());
+            self.kinds.resize(column + 1, SpreadsheetColumnKind::Null);
+        }
         if Some(row) == self.header_row {
             self.header_values[column] = value.to_string();
             return;
@@ -471,28 +479,35 @@ impl SpreadsheetSnapshotPlanBuilder {
         mut self,
         header_mode: SpreadsheetHeaderMode,
     ) -> Result<SpreadsheetSnapshotPlan, String> {
-        if !self.saw_cell {
-            return Err("La hoja seleccionada está vacía.".to_owned());
-        }
+        let start_row = self
+            .start_row
+            .ok_or_else(|| "La hoja seleccionada está vacía.".to_owned())?;
         if self.header_row.is_none() {
             self.decide_header_row();
         }
-        self.width = self.used_columns;
-        self.height = self.used_rows.max(self.data_start);
-        self.header_values.truncate(self.width);
-        self.kinds.truncate(self.width);
+        let start_column = declared_spreadsheet_start(self.dimensions)
+            .map_or(self.first_column, |(_, column)| {
+                self.first_column.min(column as usize)
+            });
+        self.header_values.resize(self.used_columns, String::new());
+        self.kinds
+            .resize(self.used_columns, SpreadsheetColumnKind::Null);
+        self.header_values.drain(..start_column);
+        self.kinds.drain(..start_column);
+        let width = self.kinds.len();
+        let height = self.used_rows.max(self.data_start);
         let headers = match header_mode {
             SpreadsheetHeaderMode::FirstRow => unique_spreadsheet_headers(self.header_values),
-            SpreadsheetHeaderMode::Generated => (1..=self.width)
-                .map(|index| format!("column_{index}"))
-                .collect(),
+            SpreadsheetHeaderMode::Generated => {
+                (1..=width).map(|index| format!("column_{index}")).collect()
+            }
         };
         Ok(SpreadsheetSnapshotPlan {
-            start: self.dimensions.start,
-            width: self.width,
-            height: self.height,
+            start: (start_row, start_column as u32),
+            width,
+            height,
             data_start: self.data_start,
-            data_rows: self.height.saturating_sub(self.data_start),
+            data_rows: height.saturating_sub(self.data_start),
             headers,
             kinds: self.kinds,
         })
@@ -519,7 +534,8 @@ where
             .end()
             .ok_or_else(|| "La hoja seleccionada está vacía.".to_owned())?,
     );
-    let mut builder = SpreadsheetSnapshotPlanBuilder::new(dimensions, header_mode)?;
+    let (first_row, first_column) = dimensions.start;
+    let mut builder = SpreadsheetSnapshotPlanBuilder::new(dimensions, header_mode);
     for (row, values) in range.rows().enumerate() {
         if row % CANCELLABLE_READ_BATCH_ROWS == 0 {
             ensure_not_cancelled(is_cancelled())?;
@@ -528,7 +544,10 @@ where
             if column % 256 == 0 {
                 ensure_not_cancelled(is_cancelled())?;
             }
-            builder.visit_relative((row, column), value.clone());
+            builder.visit(
+                (first_row + row as u32, first_column + column as u32),
+                value.clone(),
+            )?;
         }
     }
     ensure_not_cancelled(is_cancelled())?;
@@ -740,29 +759,16 @@ pub(super) fn spreadsheet_snapshot_plan_from_stream(
     is_cancelled: impl Fn() -> bool,
 ) -> Result<SpreadsheetSnapshotPlan, String> {
     let mut builder = None;
-    let mut builder_error = None;
     visit_streamed_spreadsheet_cells(
         path,
         sheet_name,
         |dimensions, position, value| {
-            if builder.is_none() && builder_error.is_none() {
-                match SpreadsheetSnapshotPlanBuilder::new(dimensions, header_mode) {
-                    Ok(value) => builder = Some(value),
-                    Err(error) => builder_error = Some(error),
-                }
-            }
-            if builder_error.is_none() {
-                if let Some(builder) = builder.as_mut() {
-                    builder.visit(position, value);
-                }
-            }
-            Ok(())
+            builder
+                .get_or_insert_with(|| SpreadsheetSnapshotPlanBuilder::new(dimensions, header_mode))
+                .visit(position, value)
         },
         is_cancelled,
     )?;
-    if let Some(error) = builder_error {
-        return Err(error);
-    }
     builder
         .ok_or_else(|| "La hoja seleccionada está vacía.".to_owned())?
         .finish(header_mode)
@@ -1012,17 +1018,21 @@ pub(super) fn spreadsheet_title_row_count(
     }
     const FIRST_ROWS_READ: &str = "first rows read";
     let mut filled_cells = vec![0_usize; HEADER_DETECTION_ROWS];
+    let mut start_row = None;
     let streamed = visit_streamed_spreadsheet_cells(
         path,
         sheet_name,
         |dimensions, position, value| {
-            let row = position.0.saturating_sub(dimensions.start.0) as usize;
+            if matches!(value, Data::Empty) {
+                return Ok(());
+            }
+            let start_row =
+                *start_row.get_or_insert_with(|| spreadsheet_first_row(dimensions, position.0));
+            let row = position.0.saturating_sub(start_row) as usize;
             if row >= HEADER_DETECTION_ROWS {
                 return Err(FIRST_ROWS_READ.to_owned());
             }
-            if position.1 >= dimensions.start.1 && !matches!(value, Data::Empty) {
-                filled_cells[row] += 1;
-            }
+            filled_cells[row] += 1;
             Ok(())
         },
         is_cancelled,

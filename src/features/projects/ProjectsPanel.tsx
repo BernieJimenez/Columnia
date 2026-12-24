@@ -274,6 +274,7 @@ export function ProjectsPanel({
                             </div>
                           )}
                           {autoSave.kind === "saved" && <small role="status">Guardado automáticamente · {projectDate(autoSave.savedAt)}</small>}
+                          {autoSave.kind === "cancelled" && <small role="status">Se canceló el guardado automático: el último cambio no está guardado.</small>}
                           {autoSave.kind === "error" && <small className="project-autosave__error" role="alert">Error al guardar automáticamente: {autoSave.message}</small>}
                           {versions.kind === "loading" && (
                             <div className="project-continuity__saving">

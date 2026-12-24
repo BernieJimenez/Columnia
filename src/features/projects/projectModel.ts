@@ -35,7 +35,9 @@ export type ProjectVersionsState =
   | { kind: "error"; message: string };
 
 export type ProjectAutoSaveState =
-  | { kind: "disabled" | "idle" | "saving" }
+  // `cancelled`: the last change is not saved, and it is not tried again
+  // until there is another one.
+  | { kind: "disabled" | "idle" | "saving" | "cancelled" }
   | { kind: "saved"; savedAt: string }
   | { kind: "error"; message: string };
 

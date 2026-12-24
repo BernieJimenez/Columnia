@@ -2098,9 +2098,18 @@ fn sql_parameter(
     if matches!(value, AnyValue::Null) {
         return sql_parameter_text(None, dtype);
     }
-    let text = match value {
+    sql_parameter_text(Some(&cell_text(value)), dtype)
+}
+
+/// The text of a cell for its parameter.
+fn cell_text(value: AnyValue<'_>) -> String {
+    match value {
         AnyValue::String(value) => value.to_owned(),
         AnyValue::StringOwned(value) => value.to_string(),
+        // The shortest text that reads back as the same number. The Polars
+        // text is for display and keeps about 7 digits.
+        AnyValue::Float64(value) => format!("{value:?}"),
+        AnyValue::Float32(value) => format!("{value:?}"),
         // FUN-66: a zoned datetime travels as its UTC wall time, without the
         // zone suffix no TIMESTAMP/DATETIME2 column reads; a time of day keeps
         // at most microseconds, which every server accepts.
@@ -2108,8 +2117,7 @@ fn sql_parameter(
         AnyValue::DatetimeOwned(value, unit, Some(_)) => utc_datetime_text(value, unit),
         AnyValue::Time(nanoseconds) => time_of_day_text(nanoseconds),
         value => value.to_string(),
-    };
-    sql_parameter_text(Some(&text), dtype)
+    }
 }
 
 fn utc_datetime_text(value: i64, unit: polars::prelude::TimeUnit) -> String {
@@ -5205,6 +5213,30 @@ mod tests {
             qualified_table(&target(DatabaseKind::SqlServer)),
             "[public].[ventas]"
         );
+    }
+
+    /// The in-memory delivery sends each float as it is, like the delivery
+    /// that streams a large file.
+    #[test]
+    fn float_parameters_keep_every_digit() {
+        for value in [
+            1_234_567.89,
+            19.123_456_789,
+            0.1,
+            -123_456_789_012.345_67,
+            1e-9,
+            9_007_199_254_740_993.0,
+            f64::MAX,
+            f64::MIN_POSITIVE,
+        ] {
+            let text = cell_text(AnyValue::Float64(value));
+            assert_eq!(text.parse::<f64>().unwrap().to_bits(), value.to_bits());
+            assert!(sql_parameter(AnyValue::Float64(value), &DataType::Float64).is_ok());
+        }
+        // A 32-bit float goes out as the number it shows, not as its widened
+        // binary value (0.10000000149…).
+        assert_eq!(cell_text(AnyValue::Float32(0.1)), "0.1");
+        assert_eq!(cell_text(AnyValue::Float32(16_777.217)), "16777.217");
     }
 
     #[test]

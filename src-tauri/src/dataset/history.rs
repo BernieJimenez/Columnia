@@ -362,9 +362,9 @@ pub(super) struct HistoryManager {
     /// PROD-10: the summary of the last change published through Preparar.
     pub(super) last_change: Option<ChangeSummary>,
     /// Intermediate versions retired by the limits while the original stayed.
-    /// Reset when the history is created or rebased onto a new baseline. It
-    /// is not saved in projects (their format does not change): a reopened
-    /// project starts at 0.
+    /// Reset when the history is created or rebased onto a new baseline, and
+    /// when a change starts again from the original. It is not saved in
+    /// projects (their format does not change): a reopened project starts at 0.
     pub(super) retired_count: usize,
 }
 
@@ -804,6 +804,17 @@ impl HistoryManager {
         }
     }
 
+    /// Takes out the redo branch that a new change replaces. The versions
+    /// retired by the limits sat right after the original, so a change made
+    /// from the original leaves them behind too and the count starts again.
+    pub(super) fn take_redo_branch(&mut self) -> Vec<HistoryEntry> {
+        if self.cursor == 0 {
+            self.retired_count = 0;
+        }
+        let branch_start = self.cursor.saturating_add(1).min(self.entries.len());
+        self.entries.split_off(branch_start)
+    }
+
     /// The single rule for going over the limits: the oldest intermediate
     /// version goes (index 1) while entry 0 is the original, so the original
     /// is never lost to the limits. Last resort: with only the original and
@@ -840,10 +851,8 @@ impl HistoryManager {
         if self.snapshots_enabled && !self.entries.is_empty() {
             // DAT-07: the earlier versions stay; only the redo branch, which
             // the new version replaces, goes.
-            let branch_start = self.cursor.saturating_add(1).min(self.entries.len());
             let retired = self
-                .entries
-                .split_off(branch_start)
+                .take_redo_branch()
                 .into_iter()
                 .map(|entry| entry.path)
                 .collect();
@@ -914,9 +923,7 @@ impl HistoryManager {
         })?;
 
         // Solo después de publicar el snapshot se descarta una posible rama de rehacer.
-        let branch_start = self.cursor.saturating_add(1).min(self.entries.len());
-        let removed = self.entries.split_off(branch_start);
-        for entry in removed {
+        for entry in self.take_redo_branch() {
             let _ = fs::remove_file(entry.path);
         }
         self.entries.push(HistoryEntry {
@@ -977,9 +984,7 @@ impl HistoryManager {
             )
         })?;
 
-        let branch_start = self.cursor.saturating_add(1).min(self.entries.len());
-        let removed = self.entries.split_off(branch_start);
-        for entry in removed {
+        for entry in self.take_redo_branch() {
             let _ = fs::remove_file(entry.path);
         }
         self.entries.push(HistoryEntry {
@@ -1103,10 +1108,8 @@ impl HistoryManager {
             .map_err(|error| format!("No se pudo publicar el snapshot del historial: {error}"))?;
 
         self.current_label = label.to_owned();
-        let branch_start = self.cursor.saturating_add(1).min(self.entries.len());
         let mut retired_paths = self
-            .entries
-            .split_off(branch_start)
+            .take_redo_branch()
             .into_iter()
             .map(|entry| entry.path)
             .collect::<Vec<_>>();

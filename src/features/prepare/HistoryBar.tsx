@@ -36,6 +36,9 @@ export function HistoryBar({
   const stepName = (index: number) => originKept
     ? index === 0 ? "Origen" : `Cambio ${index + retiredCount}`
     : `Versión ${index + 1}`;
+  // The version right after the origin lost the one before it when changes in
+  // between were retired: a difference with the origin would not be its own.
+  const previousKept = (index: number) => index > 1 || (index === 1 && retiredCount === 0);
   const hiddenCount = status.entries.length - visibleEntries.length;
   const hiddenLine = (
     <li className="version-history__more">{hiddenCount === 1 ? "1 versión anterior" : `${hiddenCount.toLocaleString("es-ES")} versiones anteriores`}</li>
@@ -130,7 +133,7 @@ export function HistoryBar({
                   {state === "undone" && <small className="version-history__state">Deshecho · se puede rehacer</small>}
                   <VersionRows
                     rowCount={entry.rowCount}
-                    previousRowCount={entry.index > 0 ? status.entries[entry.index - 1]?.rowCount : undefined}
+                    previousRowCount={previousKept(entry.index) ? status.entries[entry.index - 1]?.rowCount : undefined}
                   />
                 </li>
                 {originKept && position === 0 && (

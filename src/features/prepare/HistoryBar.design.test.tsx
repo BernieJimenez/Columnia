@@ -200,6 +200,26 @@ describe("HistoryBar resumen común (PROD-10)", () => {
 });
 
 describe("HistoryBar filas por versión", () => {
+  it("no atribuye al primer cambio conservado las filas de los cambios retirados", () => {
+    render(
+      <HistoryBar
+        status={{ ...history, currentIndex: 2, entryCount: 3, retiredCount: 1, entries: [
+          { id: "a", index: 0, label: "Dataset original", isCurrent: false, rowCount: 1000 },
+          { id: "b", index: 1, label: "Paso 2", isCurrent: false, rowCount: 600 },
+          { id: "c", index: 2, label: "Paso 3", isCurrent: true, rowCount: 590 },
+        ] }}
+        busy={false}
+        onUndo={() => undefined}
+        onRedo={() => undefined}
+      />,
+    );
+    const first = screen.getByText("Paso 2").closest("li");
+    expect(first).toHaveTextContent("600 filas");
+    expect(first).not.toHaveTextContent("400");
+    // The next one still has its previous version: its difference is its own.
+    expect(screen.getByText("Paso 3").closest("li")).toHaveTextContent("590 filas · −menos 10 filas");
+  });
+
   it("muestra las filas de cada versión y la diferencia con la anterior, y nada si no se conocen", () => {
     render(
       <HistoryBar

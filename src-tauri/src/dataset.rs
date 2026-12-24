@@ -3012,8 +3012,7 @@ where
             }
         }
     } else {
-        let branch_start = history.cursor.saturating_add(1).min(history.entries.len());
-        let removed = history.entries.split_off(branch_start);
+        let removed = history.take_redo_branch();
         retired_paths.extend(removed.into_iter().map(|entry| entry.path));
     }
     history.entries.push(HistoryEntry {
@@ -9973,7 +9972,11 @@ pub async fn query_dataset(
                     }
                 }
             }
-            if !dataset.history.snapshots_enabled && current_snapshot.is_none() {
+            // A large file keeps reading its own source when its last change was
+            // too big for the history.
+            if (dataset.source_backed || !dataset.history.snapshots_enabled)
+                && current_snapshot.is_none()
+            {
                 if let Some((current_path, current_format)) = current_file_source.as_ref() {
                     let current_schema = dataset.frame.slice(0, 0);
                     let compared_schema = compared_snapshot

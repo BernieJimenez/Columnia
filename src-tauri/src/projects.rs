@@ -304,6 +304,14 @@ struct DurableHistoryEntry {
     bytes: u64,
 }
 
+/// Whether `file` is `path` or is inside it.
+fn contains_file(path: &Path, file: Option<&Path>) -> bool {
+    let Some(file) = file.and_then(|file| fs::canonicalize(file).ok()) else {
+        return false;
+    };
+    fs::canonicalize(path).is_ok_and(|path| file.starts_with(path))
+}
+
 impl ProjectStore {
     fn initialize(root: PathBuf) -> Result<Self, String> {
         let store = Self::initialize_deferred(root)?;
@@ -1177,7 +1185,10 @@ impl ProjectStore {
         restored.summary.created_at = created_at;
         restored.summary.updated_at = timestamp;
         restored.summary.storage_bytes = self.stored_project_storage_bytes(&restored).ok();
-        self.cleanup_pruned_version_files(&project_id, pruned);
+        // The restored version replaces the active dataset, and the catalog
+        // now points to it: no pruned file stays in use. The caller holds the
+        // dataset lock, so asking for the active file here would block.
+        self.cleanup_pruned_version_files(&project_id, pruned, None);
         Ok(restored.summary)
     }
 
@@ -1240,10 +1251,14 @@ impl ProjectStore {
         Ok(pruned)
     }
 
+    /// `in_use` is the file the active dataset reads: a large project without
+    /// history is read from its own version, which stays on disk even when the
+    /// catalog no longer lists it. A later start of the app removes the folder.
     fn cleanup_pruned_version_files(
         &self,
         project_id: &str,
         pruned: Vec<(Option<String>, String)>,
+        in_use: Option<&Path>,
     ) {
         for (generation_name, snapshot_name) in pruned {
             if let Some(name) = generation_name {
@@ -1261,7 +1276,9 @@ impl ProjectStore {
                 };
                 if !still_referenced {
                     if let Ok(path) = self.generation_path(project_id, &name) {
-                        let _ = fs::remove_dir_all(path);
+                        if !contains_file(&path, in_use) {
+                            let _ = fs::remove_dir_all(path);
+                        }
                     }
                 }
             } else {
@@ -1279,7 +1296,9 @@ impl ProjectStore {
                 };
                 if !still_referenced {
                     if let Ok(path) = self.managed_snapshot_path(project_id, &snapshot_name) {
-                        let _ = fs::remove_file(path);
+                        if !contains_file(&path, in_use) {
+                            let _ = fs::remove_file(path);
+                        }
                     }
                 }
             }
@@ -1294,7 +1313,7 @@ impl ProjectStore {
             .map_err(|_| storage_error())?;
         let pruned = self.prune_versions_in_transaction(&transaction, project_id)?;
         transaction.commit().map_err(|_| storage_error())?;
-        self.cleanup_pruned_version_files(project_id, pruned);
+        self.cleanup_pruned_version_files(project_id, pruned, None);
         Ok(())
     }
 
@@ -1655,7 +1674,8 @@ impl ProjectStore {
             Some(generation) => dataset_state.commit_project_save(generation, commit_catalog)?,
             None => commit_catalog()?,
         };
-        self.cleanup_pruned_version_files(&id, pruned);
+        let in_use = dataset_state.active_source_path();
+        self.cleanup_pruned_version_files(&id, pruned, in_use.as_deref());
         Ok(ProjectSummary {
             id,
             name,
@@ -1884,6 +1904,10 @@ impl ProjectStore {
             )?;
         }
         ensure_project_operation_not_cancelled(is_cancelled())?;
+        // The active dataset stays open after its project is deleted, so the
+        // version it is read from stays too, until a later start of the app.
+        let in_use = dataset_state.and_then(|(state, _)| state.active_source_path());
+        let in_use = in_use.as_deref();
         let delete_catalog = || {
             let transaction = connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -1903,6 +1927,9 @@ impl ProjectStore {
                     continue;
                 }
                 let path = self.generation_path(&project_id, &name)?;
+                if contains_file(&path, in_use) {
+                    continue;
+                }
                 match fs::remove_dir_all(path) {
                     Ok(()) => {}
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -1922,6 +1949,9 @@ impl ProjectStore {
             }
             for name in snapshots {
                 let path = self.managed_snapshot_path(&project_id, &name)?;
+                if contains_file(&path, in_use) {
+                    continue;
+                }
                 match fs::remove_file(path) {
                     Ok(()) => {}
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -4170,6 +4200,62 @@ mod tests {
         assert!(active.history.degraded_reason.is_some());
         assert!(active.frame.equals_missing(&frame(&[5, 6])));
         assert!(restored.project_test_undo().is_err());
+    }
+
+    /// A large project without history is read from its own version. Saving
+    /// again and deleting the project leave that file while it is in use.
+    #[test]
+    fn the_version_the_active_dataset_reads_is_never_removed() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ProjectStore::initialize(directory.path().join("data")).unwrap();
+        let (state, _) = active_state(directory.path(), &[1, 2, 3], "grande.csv");
+        let created = store
+            .save(
+                &state,
+                None,
+                "Grande".to_owned(),
+                ProjectWorkspace::default(),
+            )
+            .unwrap();
+        let stored = store
+            .stored_project(&store.connection().unwrap(), &created.id)
+            .unwrap()
+            .unwrap();
+        let generation = store
+            .generation_path(&created.id, stored.generation_name.as_deref().unwrap())
+            .unwrap();
+        let in_use = generation.join("current.parquet");
+        state.read_active_dataset_from(&in_use);
+
+        for _ in 0..MAX_PROJECT_VERSIONS + 2 {
+            store
+                .autosave(
+                    &state,
+                    created.id.clone(),
+                    "Grande".to_owned(),
+                    ProjectWorkspace::default(),
+                )
+                .expect("el autoguardado sigue leyendo su fuente");
+        }
+        assert!(in_use.exists(), "la versión en uso se conserva al podar");
+        assert_eq!(
+            snapshot_count(&store),
+            MAX_PROJECT_VERSIONS + 2,
+            "solo se conserva de más la versión en uso"
+        );
+
+        let operation = state.begin_project_delete().unwrap();
+        store
+            .delete_cancellable(&state, created.id, operation)
+            .unwrap();
+        assert!(store.list().unwrap().is_empty());
+        assert!(in_use.exists(), "la versión en uso se conserva al eliminar");
+        assert_eq!(snapshot_count(&store), 1);
+
+        let saved = store
+            .save(&state, None, "Otro".to_owned(), ProjectWorkspace::default())
+            .expect("los datos abiertos se pueden guardar en otro proyecto");
+        assert_eq!(saved.row_count, 3);
     }
 
     /// DAT-05: a project whose current generation folder is gone can still be

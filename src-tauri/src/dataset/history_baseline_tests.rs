@@ -482,6 +482,60 @@ fn retired_count_restarts_when_the_history_starts_again() {
 }
 
 #[test]
+fn a_change_made_from_the_original_restarts_the_retired_count() {
+    let original = values(&[0]);
+    let mut dataset = loaded(
+        original.clone(),
+        HistoryManager::with_limits(&original, 3, u64::MAX).unwrap(),
+    );
+    for value in 1..=6 {
+        publish_candidate(&mut dataset, values(&[value]), &format!("Paso {value}")).unwrap();
+    }
+    assert_eq!(dataset.history.retired_count, 4);
+    undo_dataset(&mut dataset).unwrap();
+    undo_dataset(&mut dataset).unwrap();
+    // Undoing alone keeps it: the versions can still be redone.
+    assert_eq!(dataset.history.state().retired_count, 4);
+    publish_candidate(&mut dataset, values(&[9]), "Desde el origen").unwrap();
+    assert_eq!(
+        labels(&dataset.history),
+        ["Dataset original", "Desde el origen"]
+    );
+    assert_eq!(dataset.history.state().retired_count, 0);
+}
+
+#[test]
+fn a_change_made_after_the_original_keeps_the_retired_count() {
+    let original = values(&[0]);
+    let mut history = HistoryManager::with_limits(&original, 3, u64::MAX).unwrap();
+    for value in 1..=6 {
+        history
+            .record(&values(&[value]), &format!("Paso {value}"))
+            .unwrap();
+    }
+    history.cursor = 1;
+    history.record(&values(&[9]), "Rama").unwrap();
+    assert_eq!(labels(&history), ["Dataset original", "Paso 5", "Rama"]);
+    assert_eq!(history.retired_count, 4);
+}
+
+#[test]
+fn a_change_too_big_to_keep_made_from_the_original_restarts_the_retired_count() {
+    let original = values(&[0]);
+    let mut history = HistoryManager::with_limits(&original, 2, u64::MAX).unwrap();
+    for value in 1..=3 {
+        history
+            .record(&values(&[value]), &format!("Paso {value}"))
+            .unwrap();
+    }
+    assert_eq!(history.retired_count, 2);
+    history.cursor = 0;
+    history.disable_for_size("Enorme", 1);
+    assert_eq!(labels(&history), ["Dataset original"]);
+    assert_eq!(history.state().retired_count, 0);
+}
+
+#[test]
 fn a_redo_branch_is_still_discarded_before_the_limits_apply() {
     let original = values(&[0]);
     let mut history = HistoryManager::with_limits(&original, 3, u64::MAX).unwrap();

@@ -20,6 +20,19 @@ impl DatasetState {
             .and_then(|dataset| dataset.source_path.clone())
     }
 
+    /// Leaves the active dataset reading `path` from disk with no history, as
+    /// a project of 512 MiB or more opens.
+    #[cfg(test)]
+    pub(crate) fn read_active_dataset_from(&self, path: &std::path::Path) {
+        let mut current = self.current.lock_recovering();
+        let dataset = current.as_mut().expect("un dataset activo");
+        dataset.source_path = Some(path.to_owned());
+        dataset.file_size_bytes = std::fs::metadata(path).expect("la fuente").len();
+        dataset.frame = dataset.frame.slice(0, 0);
+        dataset.source_backed = true;
+        dataset.history = HistoryManager::deferred().expect("el historial");
+    }
+
     pub(super) fn begin_load(&self) -> Result<u64, String> {
         let _guard = self.load_commit_lock.lock_recovering();
         Ok(self

@@ -107,7 +107,8 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 - Columnia avisa antes de perder cambios que ningún proyecto guarda: al cargar
   otro archivo, un ejemplo o uno arrastrado, o al abrir otro proyecto, pide
   confirmar y «Cancelar» conserva el dataset; al cerrar la ventana pregunta con
-  un diálogo de Windows. Con un proyecto que se guarda solo no pregunta. Nuevo
+  un diálogo de Windows. Con un proyecto que se guarda solo no pregunta una vez
+  guardado el último cambio. Nuevo
   comando IPC `set_unsaved_work` (91 comandos) (FUN-09).
 - «Personalizar» en Explorar: un botón abre la elección de los gráficos de
   barras (hasta seis columnas), la medida del histograma y de los indicadores y,
@@ -369,6 +370,27 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Corregido
 
+- Un libro de Excel se carga entero aunque el programa que lo creó declare mal
+  el rango de la hoja o no lo declare. Antes se perdían sin aviso las filas y
+  columnas de fuera de ese rango (por ejemplo, 99 filas de 4999).
+- Columnia ya no da por guardado un cambio que el guardado automático todavía no
+  guardó: si se cierra la ventana o se cambia de dataset mientras espera, guarda
+  o se canceló, pregunta antes. La barra dice «Guardado pendiente» o «Guardado
+  cancelado», y en ese último caso ofrece «Guardar proyecto». Un cambio hecho al
+  terminar un guardado automático ya no se queda sin el suyo.
+- Restaurar una versión de un proyecto pregunta antes si hay cambios sin guardar.
+- Al eliminar el proyecto abierto, sus datos siguen en pantalla y ahora cuentan
+  como trabajo sin guardar: Columnia avisa antes de perderlos.
+- Un proyecto de 512 MiB o más sin historial se lee desde su propia versión
+  guardada, y Columnia ya no borra ese archivo mientras está en uso: ni al
+  retirar versiones antiguas ni al eliminar el proyecto. Se limpia en un
+  arranque posterior.
+- Si el último cambio no cabe en el historial, exportar, entregar a una base de
+  datos, consultar, comparar, combinar y pasar de página usan ese cambio. Antes
+  usaban la versión anterior, distinta de la que estaba en pantalla.
+- La entrega directa a una base de datos envía los decimales completos. Antes,
+  con los datos en memoria, los redondeaba a unas siete cifras (1234567,89
+  llegaba como 1234600).
 - Preparar ya no llama «Origen» a la versión más antigua que conserva el
   historial: con archivos grandes se retiran las primeras versiones para no
   pasar de 12 ni de 1 GiB, y entonces la lista numera «Versión N» y dice que el
@@ -1498,11 +1520,14 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
   límite de 12 versiones o 1 GiB: retira primero los cambios intermedios más
   antiguos, así que siempre se puede deshacer hasta el principio. El panel
   conserva la numeración real («Cambio 7») y dice cuántos cambios intermedios
-  se retiraron. Solo si el original y la versión actual no caben juntos en el
+  se retiraron; la cuenta empieza de nuevo si se deshace hasta el original y se
+  hace otro cambio. Solo si el original y la versión actual no caben juntos en el
   espacio del historial se retira el original, como antes.
 - El historial de Preparar dice cuántas filas tiene cada versión y, si cambian
   respecto a la anterior, la diferencia («1.998.796 filas · −1204 filas»); se
-  lee del propio snapshot, también en proyectos guardados antes.
+  lee del propio snapshot, también en proyectos guardados antes. Si justo antes
+  se retiraron cambios intermedios, solo dice las filas: la diferencia con el
+  original incluiría la de los cambios retirados.
 - El resultado de un cambio se lee una sola vez: en la franja de arriba, con
   «Deshacer»; el historial ya no lo repite y solo conserva su resumen.
 - Con la propuesta vacía, Preparar ya no parece contradecir a Revisar: dice

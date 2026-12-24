@@ -40,6 +40,16 @@ describe("SidebarSave (DAT-01)", () => {
     expect(screen.getByRole("button", { name: "Guardar proyecto" })).toBeEnabled();
   });
 
+  it("no dice que está guardado mientras el último cambio sigue pendiente o su guardado se canceló", () => {
+    const { rerender } = render(<SidebarSave fileName="ventas.csv" activeProject={project} autoSave={{ kind: "saved", savedAt: "2026-09-28T15:40:00Z" }} pendingChanges operation={{ kind: "idle" }} disabled={false} onSave={vi.fn()} />);
+    expect(screen.getByRole("status")).toHaveTextContent(/^Guardado pendiente$/);
+    expect(screen.queryByRole("button", { name: "Guardar proyecto" })).not.toBeInTheDocument();
+
+    rerender(<SidebarSave fileName="ventas.csv" activeProject={project} autoSave={{ kind: "cancelled" }} pendingChanges operation={{ kind: "idle" }} disabled={false} onSave={vi.fn()} />);
+    expect(screen.getByRole("status")).toHaveTextContent(/^Guardado cancelado$/);
+    expect(screen.getByRole("button", { name: "Guardar proyecto" })).toBeEnabled();
+  });
+
   it("shows progress and blocks a second save while saving", () => {
     render(<SidebarSave fileName="ventas.csv" activeProject={null} autoSave={{ kind: "disabled" }} operation={{ kind: "working", operation: "save", projectId: null }} disabled={false} onSave={vi.fn()} />);
 

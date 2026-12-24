@@ -454,7 +454,13 @@ export function App() {
         ? exploreFilters.filters
         : undefined,
     },
+    // Changes made while it was saving are still pending.
+    onSaved: (revision) => {
+      if (revision === datasetRevisionRef.current) setChangedSinceSave(false);
+    },
     onActiveProjectDeleted: () => {
+      // The open dataset stays, and no project keeps it now.
+      setChangedSinceSave(true);
       review.forgetProjectSettings({ clearSqlHistory: true });
       setPerformanceProfile(readPerformanceProfile());
       delivery.resetOutput();
@@ -586,16 +592,8 @@ export function App() {
     }
   }, []);
 
-  // A manual save keeps the changes made so far.
-  const savedProjectStamp = projects.activeProject
-    ? `${projects.activeProject.id}:${projects.activeProject.updatedAt}`
-    : null;
-  useEffect(() => {
-    if (savedProjectStamp) setChangedSinceSave(false);
-  }, [savedProjectStamp]);
-  const projectKeepsChanges = projects.activeProject !== null &&
-    projects.autoSave.kind !== "disabled" && projects.autoSave.kind !== "error";
-  const unsavedWork = datasetStatus.kind === "ready" && changedSinceSave && !projectKeepsChanges;
+  // An autosave that is waiting, running or cancelled has saved nothing yet.
+  const unsavedWork = datasetStatus.kind === "ready" && changedSinceSave;
   useEffect(() => {
     if (!isTauriRuntime()) return;
     void setUnsavedWork(unsavedWork).catch(() => undefined);
@@ -1613,6 +1611,7 @@ export function App() {
                 fileName={activeDataset.dataset.fileName}
                 activeProject={projects.activeProject}
                 autoSave={projects.autoSave}
+                pendingChanges={unsavedWork}
                 operation={projects.operation}
                 disabled={projects.isBusy || coreOperationBusy || loadSelectionBusy}
                 busyReason={busyReasonPhraseText}
@@ -1732,7 +1731,7 @@ export function App() {
                     onCancelSave={() => void projects.cancelSave()}
                     onOpen={(projectId) => whenWorkCanBeReplaced(() => void projects.open(projectId))}
                     onCancelOpen={() => void projects.cancelOpen()}
-                    onRestore={(projectId, versionId) => void projects.restore(projectId, versionId)}
+                    onRestore={(projectId, versionId) => whenWorkCanBeReplaced(() => void projects.restore(projectId, versionId))}
                     onCancelRestore={() => void projects.cancelRestore()}
                     onCancelAutoSave={() => void projects.cancelAutoSave()}
                     onAutoSaveChange={projects.setAutoSaveEnabled}

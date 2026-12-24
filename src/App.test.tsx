@@ -4,6 +4,7 @@ import { localeText } from "./test/localeText";
 
 import { App } from "./App";
 import * as bridge from "./bridge";
+import { OPERATION_CANCELLED_MESSAGE } from "./bridge/cancellation";
 import type {
   DatasetPreview,
   DatasetProfile,
@@ -392,6 +393,120 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Elegir otro archivo" }));
     fireEvent.click(screen.getByRole("button", { name: "Continuar sin guardar" }));
     await waitFor(() => expect(pick.mock.calls.length).toBe(picks + 1));
+  });
+
+  describe("trabajo sin guardar en un proyecto abierto", () => {
+    /** The dataset saved as a project, in Preparar. */
+    async function openSavedProject() {
+      Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+      vi.spyOn(bridge, "getAppInfo").mockResolvedValue({ name: "Columnia", version: "0.26.0", platform: "windows" });
+      const unsaved = vi.spyOn(bridge, "setUnsavedWork").mockResolvedValue(undefined);
+      const original: DatasetPreview = {
+        fileName: "clientes.csv", fileSizeBytes: 128, rowCount: 1, columnCount: 1,
+        columns: [{ name: "city", dataType: "String" }], rows: [[" Bogotá "]],
+      };
+      const project: ProjectSummary = {
+        id: "project-1", name: "clientes", datasetFileName: original.fileName, rowCount: 1, columnCount: 1,
+        createdAt: "2026-08-20T00:00:00Z", updatedAt: "2026-08-21T00:00:00Z",
+      };
+      mockDatasetLoad(original);
+      vi.spyOn(bridge, "applySafeCorrections").mockResolvedValue({
+        dataset: { ...original, rows: [["Bogotá"]] },
+        affectedRowCount: 1, changedCellCount: 1, removedRowCount: 0, renamedColumnCount: 0, renames: [],
+        typedColumnCount: 0, datedColumnCount: 0, imputedCellCount: 0,
+      });
+      vi.spyOn(bridge, "listProjects").mockResolvedValue({ projects: [project], recoveryCandidate: null });
+      vi.spyOn(bridge, "listProjectVersions").mockResolvedValue([{
+        id: 7, createdAt: "2026-08-20T10:00:00Z", datasetFileName: original.fileName, rowCount: 1, columnCount: 1, storageBytes: 10,
+      }]);
+      vi.spyOn(bridge, "saveProject").mockResolvedValue(project);
+      vi.spyOn(bridge, "deleteProject").mockResolvedValue(undefined);
+      const restore = vi.spyOn(bridge, "restoreProjectVersion").mockResolvedValue({
+        project: { ...project, updatedAt: "2026-08-22T00:00:00Z" },
+        dataset: original,
+        workspace: { qualityRules: [], recipeDraft: null },
+        profile: null,
+      });
+      // Every autosave waits until the test ends it.
+      const saves: { resolve: (saved: ProjectSummary) => void; reject: (error: Error) => void }[] = [];
+      vi.spyOn(bridge, "autosaveProject").mockImplementation(() => new Promise((resolve, reject) => {
+        saves.push({ resolve, reject });
+      }));
+      const saveStatus = () => document.querySelector(".dataset-save__status")!;
+
+      renderAppWithHeaderConfirmation();
+      fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+      fireEvent.click(await screen.findByRole("button", { name: /Continuar a Preparar|Ver cambios propuestos/ }));
+      await switchPhase("Preparar");
+      const save = screen.getByRole("button", { name: "Guardar proyecto" });
+      await waitFor(() => expect(save).toBeEnabled());
+      fireEvent.click(save);
+      await waitFor(() => expect(saveStatus()).toHaveTextContent(/^(Los cambios se guardan solos|Guardado automático desactivado)$/));
+      return { project, restore, saves, saveStatus, unsaved };
+    }
+
+    async function applyChange() {
+      fireEvent.click(await screen.findByRole("button", { name: /^Aplicar \d+ cambios?$/ }));
+      await screen.findByText("Propuesta aplicada: 1 celda actualizada.");
+    }
+
+    async function openProjectsPanel() {
+      await switchPhase("Cargar");
+      fireEvent.click(await screen.findByRole("radio", { name: /^Proyecto/ }));
+    }
+
+    it("un cambio sigue sin guardar mientras su autoguardado espera, corre o se cancela", async () => {
+      const { project, saves, saveStatus, unsaved } = await openSavedProject();
+      await applyChange();
+      expect(unsaved).toHaveBeenLastCalledWith(true);
+      expect(saveStatus()).toHaveTextContent("Guardado pendiente");
+      await waitFor(() => expect(saves).toHaveLength(1), { timeout: 3_000 });
+      expect(saveStatus()).toHaveTextContent("Guardando…");
+      expect(unsaved).toHaveBeenLastCalledWith(true);
+
+      await act(async () => saves[0]!.reject(new Error(OPERATION_CANCELLED_MESSAGE)));
+      expect(saveStatus()).toHaveTextContent("Guardado cancelado");
+      expect(unsaved).toHaveBeenLastCalledWith(true);
+
+      vi.mocked(bridge.saveProject).mockResolvedValue({ ...project, updatedAt: "2026-08-22T00:00:00Z" });
+      fireEvent.click(screen.getByRole("button", { name: "Guardar proyecto" }));
+      await waitFor(() => expect(unsaved).toHaveBeenLastCalledWith(false));
+      expect(saveStatus()).toHaveTextContent(/^Guardado a las/);
+    }, 15_000);
+
+    it("restaurar una versión pregunta antes de perder los cambios sin guardar", async () => {
+      // Without autosave the change stays pending whatever the timing.
+      window.localStorage.setItem("columnia.project.auto-save.project-1", "disabled");
+      try {
+        const { project, restore, unsaved } = await openSavedProject();
+        await applyChange();
+        await openProjectsPanel();
+        const askToRestore = async () => {
+          fireEvent.click(await screen.findByRole("button", { name: /^Restaurar versión del/ }));
+          fireEvent.click(screen.getByRole("button", { name: "Restaurar versión" }));
+          return screen.findByRole("alertdialog", { name: "Cambios sin guardar" });
+        };
+        fireEvent.click(within(await askToRestore()).getByRole("button", { name: "Cancelar" }));
+        expect(restore).not.toHaveBeenCalled();
+        fireEvent.click(within(await askToRestore()).getByRole("button", { name: "Continuar sin guardar" }));
+        await waitFor(() => expect(restore).toHaveBeenCalledWith(project.id, 7));
+        await waitFor(() => expect(unsaved).toHaveBeenLastCalledWith(false));
+      } finally {
+        window.localStorage.removeItem("columnia.project.auto-save.project-1");
+      }
+    }, 15_000);
+
+    it("al eliminar el proyecto abierto, sus datos quedan sin guardar", async () => {
+      const { saveStatus, unsaved } = await openSavedProject();
+      expect(unsaved).not.toHaveBeenCalledWith(true);
+      await openProjectsPanel();
+      const remove = await screen.findByRole("button", { name: "Eliminar clientes" });
+      await waitFor(() => expect(remove).toBeEnabled());
+      fireEvent.click(remove);
+      fireEvent.click(screen.getByRole("button", { name: "Eliminar proyecto" }));
+      await waitFor(() => expect(unsaved).toHaveBeenLastCalledWith(true));
+      expect(saveStatus()).toHaveTextContent("Sin guardar");
+    }, 15_000);
   });
 
   it("muestra un mensaje si una etapa falla al dibujarse y deja seguir trabajando (ARQ-03)", async () => {

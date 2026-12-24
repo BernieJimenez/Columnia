@@ -56,6 +56,8 @@ interface ProjectsControllerOptions {
   workspace: ProjectWorkspace;
   datasetRevision?: number;
   onProjectOpened: (result: ProjectOpenResult) => Promise<void> | void;
+  /** A save finished; `datasetRevision` is the one it started with. */
+  onSaved?: (datasetRevision: number) => void;
   onActiveProjectDeleted?: () => void;
   onActiveProjectUnlinked?: () => void;
 }
@@ -70,6 +72,7 @@ export function useProjectsController({
   workspace,
   datasetRevision = 0,
   onProjectOpened,
+  onSaved,
   onActiveProjectDeleted,
   onActiveProjectUnlinked,
 }: ProjectsControllerOptions) {
@@ -101,6 +104,7 @@ export function useProjectsController({
   const failedAutoSaveSignature = useRef<string | null>(null);
   const skipAutoSaveForProject = useRef<string | null>(null);
   const workspaceRef = useLatest(workspace);
+  const onSavedRef = useLatest(onSaved);
   const workspaceSignature = JSON.stringify(workspace);
   const autoSaveEnabled = Boolean(
     activeProject && autoSavePreference.projectId === activeProject.id && autoSavePreference.enabled,
@@ -272,14 +276,19 @@ export function useProjectsController({
           const saved = await saveProject(asCopy ? null : activeProject?.id ?? null, validation.name, workspace);
           setActiveProject(saved);
           lastReadyCatalog.current = null;
+          onSavedRef.current?.(datasetRevision);
           lastAutoSaveSignature.current = `${saved.id}:${datasetRevision}:${JSON.stringify(workspace)}`;
           failedAutoSaveSignature.current = null;
+          // The failed or cancelled autosave is now saved.
+          setAutoSave((current) => current.kind === "disabled"
+            ? current
+            : { kind: "saved", savedAt: new Date().toISOString() });
           setOperation({ kind: "success", message: asCopy
             ? `Copia “${saved.name}” guardada; es ahora el proyecto abierto.`
             : activeProject
               ? `Proyecto “${saved.name}” actualizado.`
               : `Proyecto “${saved.name}” guardado.` });
-          await refresh();
+          void refresh();
         } catch (error: unknown) {
           if (isCancellationError(error)) {
             setOperation({ kind: "idle" });
@@ -290,7 +299,7 @@ export function useProjectsController({
       },
     );
     setSaveCancellationPending(false);
-  }, [activeProject, datasetRevision, hasDataset, refresh, runExclusive, workspace]);
+  }, [activeProject, datasetRevision, hasDataset, onSavedRef, refresh, runExclusive, workspace]);
 
   const cancelSave = useCallback(async () => {
     if (
@@ -425,16 +434,19 @@ export function useProjectsController({
       void (async () => {
         try {
           const saved = await autosaveProject(activeProject.id, activeProject.name, workspaceRef.current);
+          onSavedRef.current?.(datasetRevision);
           lastAutoSaveSignature.current = signature;
           failedAutoSaveSignature.current = null;
           lastReadyCatalog.current = null;
           setActiveProject(saved);
           setAutoSave({ kind: "saved", savedAt: new Date().toISOString() });
-          await refresh();
+          // Not awaited: the lock is free when the state above renders, so a
+          // change made meanwhile gets its own autosave.
+          void refresh();
         } catch (error: unknown) {
           failedAutoSaveSignature.current = signature;
           if (isCancellationError(error)) {
-            setAutoSave({ kind: "idle" });
+            setAutoSave({ kind: "cancelled" });
             return;
           }
           setAutoSave({
@@ -457,6 +469,7 @@ export function useProjectsController({
     connected,
     datasetRevision,
     hasDataset,
+    onSavedRef,
     operation.kind,
     refresh,
     workspaceRef,
