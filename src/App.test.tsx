@@ -128,16 +128,40 @@ function renderAppWithHeaderConfirmation() {
   headerConfirmationTimers.add(timer);
   return view;
 }
+/** The proposal of Limpiar is ready: the quality analysis finished. */
+function findProposal() {
+  return screen.findByRole("heading", { name: /por corregir$|^Tus datos ya están limpios$|^Nada que corregir/ });
+}
+
+/** A tool of Limpiar, opened from «Más». */
+function openTool(name: string) {
+  fireEvent.click(screen.getByRole("button", { name }));
+}
+
+/** The same, once the change in progress ends: «Más» is blocked meanwhile. */
+async function openToolWhenIdle(name: string) {
+  await waitFor(() => expect(screen.getByRole("button", { name })).not.toHaveAttribute("aria-disabled"));
+  openTool(name);
+}
+
+function openHistory() {
+  openTool("Historial");
+  return screen.getByRole("complementary", { name: "Historial de cambios" });
+}
+
+/** «Datos y análisis» from «Más», on the tab with the figures of the analysis. */
 async function openQualityAndAnalyze() {
+  await switchPhase("Datos y análisis");
+  fireEvent.click(screen.getByRole("tab", { name: "Diagnóstico" }));
   await screen.findByText("Completitud global");
 }
 
-async function switchPhase(label: "Cargar" | "Revisar" | "Preparar" | "Entregar") {
+async function switchPhase(label: "Cargar" | "Limpiar" | "Datos y análisis" | "Entregar") {
   const stageHeading: Record<typeof label, RegExp> = {
-    Cargar: /^(Carga un dataset|Dataset listo para continuar)$/,
-    Revisar: /^Revisa antes de modificar$/,
-    Preparar: /^Prepara datos consistentes$/,
-    Entregar: /^Valida y crea una copia$/,
+    Cargar: /^(Abre tus datos|Dataset listo para continuar)$/,
+    Limpiar: /^Limpia tus datos$/,
+    "Datos y análisis": /^Datos y análisis$/,
+    Entregar: /^Guarda una copia$/,
   };
   const phaseButton = await screen.findByRole("button", { name: label });
   await waitFor(() => {
@@ -150,16 +174,17 @@ async function switchPhase(label: "Cargar" | "Revisar" | "Preparar" | "Entregar"
 }
 
 /**
- * Compares in Revisar by `id` and goes on with «Combinar en Preparar»: joining,
- * consolidating and resolving conflicts live in Preparar.
+ * Compares in «Datos y análisis» by `id` and goes on with «Combinar en Limpiar»:
+ * joining, consolidating and resolving conflicts live in Limpiar.
  */
 async function compareAndCombineInPrepare() {
+  await switchPhase("Datos y análisis");
   fireEvent.click(await screen.findByText("Comparar con otro archivo", { selector: "summary span" }));
   const setup = screen.getByRole("region", { name: "Elige la clave y el otro archivo" });
   fireEvent.click(within(setup).getByRole("checkbox", { name: /id/ }));
   fireEvent.click(within(setup).getByRole("button", { name: "Comparar con otro archivo" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Combinar en Preparar" }));
-  await screen.findByRole("heading", { name: "Prepara datos consistentes" });
+  fireEvent.click(await screen.findByRole("button", { name: "Combinar en Limpiar" }));
+  await screen.findByRole("heading", { name: "Limpia tus datos" });
   return screen.findByRole("region", { name: "Combinar con otro archivo" });
 }
 
@@ -265,7 +290,7 @@ describe("App", () => {
     expect(await screen.findByText("Motor local listo")).toBeInTheDocument();
   });
 
-  it("usa la acción contextual de Review y marca Review como hecha al continuar explícitamente", async () => {
+  it("abre en Limpiar y lo marca como hecho al continuar a Entregar", async () => {
     Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
     vi.spyOn(bridge, "getAppInfo").mockResolvedValue({
       name: "Columnia", version: "0.26.0", platform: "windows",
@@ -278,23 +303,17 @@ describe("App", () => {
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
     // The action appears after the quality analysis; under a loaded suite it can take over 1 s.
-    await screen.findByRole("button", { name: /Continuar a Preparar|Ver cambios propuestos/ });
+    await findProposal();
 
+    // One way forward in the footer, and no «Volver»: the steps are in the sidebar.
     const actions = screen.getByLabelText("Navegación entre etapas");
-    expect(within(actions).queryByText("Siguiente paso")).not.toBeInTheDocument();
-    expect(within(actions).queryByRole("button", { name: "Ver cambios propuestos" })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button", {
-      name: /Continuar a Preparar|Ver cambios propuestos/,
-    })).toHaveLength(1);
-
-    fireEvent.click(screen.getByRole("button", {
-      name: /Continuar a Preparar|Ver cambios propuestos/,
-    }));
-    expect(screen.getByRole("button", { name: "Preparar" })).toHaveAttribute("aria-current", "step");
-    expect(screen.getByRole("button", { name: "Revisar" })).toHaveAttribute("aria-description", "Completada");
+    expect(within(actions).getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(within(actions).getByRole("button", { name: "Continuar a Entregar" }));
+    expect(screen.getByRole("button", { name: "Entregar" })).toHaveAttribute("aria-current", "step");
+    expect(screen.getByRole("button", { name: "Limpiar" })).toHaveAttribute("aria-description", "Completada");
   });
 
-  it("invalida Revisar cuando Preparar modifica la revisión del dataset", async () => {
+  it("al cargar abre Limpiar, y aplicar la propuesta lo marca como hecho", async () => {
     Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
     vi.spyOn(bridge, "getAppInfo").mockResolvedValue({
       name: "Columnia", version: "0.26.0", platform: "windows",
@@ -322,20 +341,15 @@ describe("App", () => {
 
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    fireEvent.click(await screen.findByRole("button", {
-      name: /Continuar a Preparar|Ver cambios propuestos/,
-    }));
-    expect(screen.getByRole("button", { name: "Revisar" })).toHaveAttribute("aria-description", "Completada");
+    await findProposal();
+    expect(screen.getByRole("button", { name: "Limpiar" })).not.toHaveAttribute("aria-description", "Completada");
 
-    await switchPhase("Preparar");
+    await switchPhase("Limpiar");
     fireEvent.click(screen.getByRole("button", { name: /^Aplicar \d+ cambios?$/ }));
     expect(await screen.findByText("Propuesta aplicada: 1 celda actualizada.")).toBeInTheDocument();
 
     expect(screen.getByRole("button", { name: "Cargar" })).toHaveAttribute("aria-description", "Completada");
-    expect(screen.getByRole("button", { name: "Revisar" })).not.toHaveAttribute("aria-description", "Completada");
-    // The data changed after Revisar: it asks to look again instead of «Después».
-    expect(within(screen.getByRole("button", { name: "Revisar" })).getByText("Revisar de nuevo")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Preparar" })).toHaveAttribute("aria-description", "Completada");
+    expect(screen.getByRole("button", { name: "Limpiar" })).toHaveAttribute("aria-description", "Completada");
   });
 
   it("pide confirmar antes de sustituir un dataset con cambios sin guardar (FUN-09)", async () => {
@@ -367,10 +381,8 @@ describe("App", () => {
 
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    fireEvent.click(await screen.findByRole("button", {
-      name: /Continuar a Preparar|Ver cambios propuestos/,
-    }));
-    await switchPhase("Preparar");
+    await findProposal();
+    await switchPhase("Limpiar");
     fireEvent.click(screen.getByRole("button", { name: /^Aplicar \d+ cambios?$/ }));
     expect(await screen.findByText("Propuesta aplicada: 1 celda actualizada.")).toBeInTheDocument();
     await waitFor(() => expect(unsaved).toHaveBeenLastCalledWith(true));
@@ -436,8 +448,8 @@ describe("App", () => {
 
       renderAppWithHeaderConfirmation();
       fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-      fireEvent.click(await screen.findByRole("button", { name: /Continuar a Preparar|Ver cambios propuestos/ }));
-      await switchPhase("Preparar");
+      await findProposal();
+      await switchPhase("Limpiar");
       const save = screen.getByRole("button", { name: "Guardar proyecto" });
       await waitFor(() => expect(save).toBeEnabled());
       fireEvent.click(save);
@@ -519,18 +531,18 @@ describe("App", () => {
     });
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await screen.findByRole("heading", { name: "Revisa antes de modificar" });
+    await screen.findByRole("heading", { name: "Limpia tus datos" });
 
     prepareFailure.throwOnRender = true;
     try {
-      fireEvent.click(screen.getByRole("button", { name: "Preparar" }));
+      fireEvent.click(screen.getByRole("button", { name: "Limpiar" }));
       const alert = await screen.findByRole("alert", { name: "Esta etapa tuvo un error inesperado" });
       expect(alert).toHaveTextContent("fallo forzado en Preparar");
       expect(screen.getByRole("navigation")).toBeInTheDocument();
     } finally {
       prepareFailure.throwOnRender = false;
     }
-    await switchPhase("Revisar");
+    await switchPhase("Datos y análisis");
     expect(screen.queryByRole("alert", { name: "Esta etapa tuvo un error inesperado" })).not.toBeInTheDocument();
   });
 
@@ -560,7 +572,7 @@ describe("App", () => {
     expect(await screen.findByText("arrastrado.csv", { selector: ".dataset-bar__name" })).toBeInTheDocument();
   });
 
-  it("no marca Preparar como completada por avanzar solo con el footer genérico", async () => {
+  it("ver los gráficos no marca Limpiar como hecho y se vuelve desde el pie", async () => {
     Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
     vi.spyOn(bridge, "getAppInfo").mockResolvedValue({
       name: "Columnia", version: "0.26.0", platform: "windows",
@@ -572,15 +584,16 @@ describe("App", () => {
 
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await screen.findByRole("button", { name: /Continuar a Preparar|Ver cambios propuestos/ });
+    await findProposal();
     expect(screen.getByRole("button", { name: "Cargar" })).toHaveAttribute("aria-description", "Completada");
 
-    fireEvent.click(screen.getByRole("button", { name: "Preparar" }));
-    fireEvent.click(screen.getByRole("button", { name: "Continuar a Explorar" }));
-
-    expect(screen.getByRole("button", { name: "Explorar" })).toHaveAttribute("aria-current", "step");
-    expect(screen.getByRole("button", { name: "Preparar" })).not.toHaveAttribute("aria-description", "Completada");
-    expect(screen.getByRole("button", { name: "Revisar" })).not.toHaveAttribute("aria-description", "Completada");
+    fireEvent.click(screen.getByRole("button", { name: "Gráficos" }));
+    expect(screen.getByRole("region", { name: "Etapa Gráficos" })).toBeInTheDocument();
+    // The view belongs to Limpiar, which stays marked as the current step.
+    expect(screen.getByRole("button", { name: "Limpiar" })).toHaveAttribute("aria-current", "step");
+    expect(screen.getByRole("button", { name: "Limpiar" })).not.toHaveAttribute("aria-description", "Completada");
+    fireEvent.click(screen.getByRole("button", { name: "Volver a Limpiar" }));
+    expect(await findProposal()).toBeInTheDocument();
   });
 
   it("aplica una tarea compatible a la preparación sin ejecutar transformaciones sobre las filas", async () => {
@@ -685,8 +698,8 @@ describe("App", () => {
       }),
     ));
 
-    expect(screen.getByRole("button", { name: "Preparar" })).toHaveAttribute("aria-current", "step");
-    fireEvent.click(await screen.findByText("Transformar columnas"));
+    expect(screen.getByRole("button", { name: "Limpiar" })).toHaveAttribute("aria-current", "step");
+    openTool("Transformar columnas");
     expect(screen.getByRole("textbox", { name: "Nombre de la receta" })).toHaveValue("Renombrar id");
     expect(screen.getByRole("textbox", { name: "Nuevo nombre 1" })).toHaveValue("id_limpio");
     expect(applyRecipeSpy).not.toHaveBeenCalled();
@@ -704,7 +717,7 @@ describe("App", () => {
     expect(screen.getByRole("combobox", { name: "Formato de exportación" })).toHaveValue("json");
     expect(screen.getByRole("combobox", { name: "Protección de datos personales" })).toHaveValue("mask");
 
-    await switchPhase("Revisar");
+    await switchPhase("Datos y análisis");
     fireEvent.click(screen.getByRole("tab", { name: "Vista previa" }));
     expect(await screen.findByRole("cell", { name: "10" })).toBeInTheDocument();
     expect(applyRecipeSpy).toHaveBeenCalledOnce();
@@ -730,11 +743,11 @@ describe("App", () => {
     expect(importCall?.[6]).toBe(task.importProfile.numberConvention);
 
     expect(screen.queryByRole("dialog", { name: "Revisa la configuración guardada" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Preparar" })).toHaveAttribute("aria-current", "step");
+    expect(screen.getByRole("button", { name: "Limpiar" })).toHaveAttribute("aria-current", "step");
     expect(applyRecipeSpy).not.toHaveBeenCalled();
 
-    await screen.findByRole("heading", { name: "Prepara datos consistentes" });
-    fireEvent.click(await screen.findByText("Transformar columnas"));
+    await screen.findByRole("heading", { name: "Limpia tus datos" });
+    openTool("Transformar columnas");
     expect(screen.getByRole("textbox", { name: "Nombre de la receta" })).toHaveValue("Renombrar id");
     expect(applyRecipeSpy).not.toHaveBeenCalled();
 
@@ -832,7 +845,7 @@ describe("App", () => {
     expect(loadSpy).toHaveBeenCalledOnce();
   });
 
-  it("un Parquet revisa su esquema solo y se carga con un clic (UX-08)", async () => {
+  it("un Parquet sin dudas comprueba su esquema y se abre sin preguntar", async () => {
     Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
     vi.spyOn(bridge, "getAppInfo").mockResolvedValue({
       name: "Columnia", version: "0.26.0", platform: "windows",
@@ -859,12 +872,52 @@ describe("App", () => {
 
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    const loadButton = await screen.findByRole("button", { name: "Cargar archivo" });
-    expect(bridge.previewDatasetSelection).toHaveBeenCalledOnce();
-    fireEvent.click(loadButton);
-
     expect(await screen.findByText("ventas.parquet", { selector: ".dataset-bar__name" })).toBeInTheDocument();
+    expect(bridge.previewDatasetSelection).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(loadSpy).toHaveBeenCalledOnce();
+  });
+
+  describe("carga directa de un CSV", () => {
+    const columns = [{ name: "id", dataType: "String" }, { name: "ciudad", dataType: "String" }];
+    function openCsv(names: string[]) {
+      Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+      vi.spyOn(bridge, "getAppInfo").mockResolvedValue({ name: "Columnia", version: "1.26.0", platform: "windows" });
+      const load = mockDatasetLoad({
+        fileName: "clientes.csv", fileSizeBytes: 64, rowCount: 1, columnCount: 2, columns, rows: [["1", "Cali"]],
+      });
+      const named = names.map((name) => ({ name, dataType: "String" }));
+      vi.mocked(bridge.previewDelimitedHeaderReview).mockResolvedValue({
+        delimiter: ",",
+        firstRow: { headerMode: "firstRow", columns: named, rows: [["1", "Cali"]], includesFirstRow: false, sampleTruncated: false },
+        generated: {
+          headerMode: "generated", columns: [{ name: "column_1", dataType: "String" }, { name: "column_2", dataType: "String" }],
+          rows: [names, ["1", "Cali"]], includesFirstRow: true, sampleTruncated: false,
+        },
+      });
+      vi.mocked(bridge.previewDatasetSelection).mockResolvedValue({ rowCount: 1, columns: named, schemaMismatch: null });
+      render(<App />);
+      return load;
+    }
+
+    it("sin dudas se abre sin preguntar, y «Corregir la lectura» vuelve a abrirlo con el diálogo", async () => {
+      const load = openCsv(["id", "ciudad"]);
+      fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+      expect(await screen.findByText("Se abrió «clientes.csv» con la primera fila como encabezados.")).toBeInTheDocument();
+      expect(load).toHaveBeenCalledOnce();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Corregir la lectura" }));
+      expect(await screen.findByRole("dialog", { name: "Revisar encabezados de clientes.csv" })).toBeInTheDocument();
+      expect(load).toHaveBeenCalledOnce();
+    });
+
+    it("con un encabezado que parece un dato, pregunta antes de abrir", async () => {
+      const load = openCsv(["1024", "ciudad"]);
+      fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+      expect(await screen.findByRole("dialog", { name: "Revisar encabezados de clientes.csv" })).toBeInTheDocument();
+      expect(load).not.toHaveBeenCalled();
+    });
   });
 
   it("recupera el selector tras un error nativo no tipado", async () => {
@@ -991,7 +1044,7 @@ describe("App", () => {
 
     const { unmount } = render(<App />);
     const notice = await screen.findByRole("region", { name: "La sesión anterior se cerró de forma inesperada" });
-    expect(notice).toHaveTextContent("no estaban guardados en un proyecto");
+    expect(notice).toHaveTextContent("Lo que no estaba guardado se perdió.");
     // Cargar opens on the saved projects after an unclean exit.
     expect(screen.getByRole("radio", { name: /^Proyecto/ })).toBeChecked();
     fireEvent.click(within(notice).getByRole("button", { name: "Entendido" }));
@@ -1022,13 +1075,13 @@ describe("App", () => {
 
     const { unmount } = render(<App />);
     const notice = await screen.findByRole("region", { name: "La sesión anterior se cerró de forma inesperada" });
-    await waitFor(() => expect(notice).toHaveTextContent(/^.*Último guardado: .+ \(Ventas\)\. Los cambios posteriores no se conservaron/));
+    await waitFor(() => expect(notice).toHaveTextContent(/^.*Último guardado: .+ \(Ventas\), en «Proyecto guardado»\. Lo posterior se perdió/));
     unmount();
 
     list.mockResolvedValue({ projects: [], recoveryCandidate: null });
     render(<App />);
     const withoutProjects = await screen.findByRole("region", { name: "La sesión anterior se cerró de forma inesperada" });
-    await waitFor(() => expect(withoutProjects).toHaveTextContent("No había ningún proyecto guardado"));
+    await waitFor(() => expect(withoutProjects).toHaveTextContent("No había proyectos guardados: esos cambios se perdieron."));
   });
 
   it("restaura el estado vacío si la carga falla con un error nativo no tipado", async () => {
@@ -1083,8 +1136,8 @@ describe("App", () => {
       generatedProfile.numberConvention,
     );
     expect(screen.queryByRole("dialog", { name: "Revisa la configuración guardada" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Preparar" })).toHaveAttribute("aria-current", "step");
-    await switchPhase("Revisar");
+    expect(screen.getByRole("button", { name: "Limpiar" })).toHaveAttribute("aria-current", "step");
+    await switchPhase("Datos y análisis");
     fireEvent.click(await screen.findByRole("tab", { name: "Vista previa" }));
     expect(await screen.findByRole("cell", { name: "id" })).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "001" })).toBeInTheDocument();
@@ -1234,8 +1287,9 @@ describe("App", () => {
     fireEvent.click(await screen.findByRole("radio", { name: /^Proyecto/ }));
     fireEvent.click(await screen.findByRole("button", { name: /^Abrir\b/ }));
     expect(await screen.findByText("ventas.csv", { selector: ".dataset-bar__name" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Revisar" })).toHaveAttribute("aria-current", "step");
-    expect(await screen.findByRole("button", { name: /Continuar a Preparar|Ver cambios propuestos/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Limpiar" })).toHaveAttribute("aria-current", "step");
+    expect(await findProposal()).toBeInTheDocument();
+    await openQualityAndAnalyze();
     expect(screen.getByText(/de las celdas tienen valor/)).toBeInTheDocument();
 
     await switchPhase("Entregar");
@@ -1245,8 +1299,8 @@ describe("App", () => {
     expect(screen.getByRole("combobox", { name: "Columna regla 1" })).toHaveValue("total");
     expect(screen.queryByText("Contrato aprobado")).not.toBeInTheDocument();
 
-    await switchPhase("Preparar");
-    fireEvent.click(screen.getByText("Transformar columnas"));
+    await switchPhase("Limpiar");
+    openTool("Transformar columnas");
     expect(screen.getByRole("textbox", { name: "Nombre de la receta" })).toHaveValue("Renombrar total");
     expect(screen.getByRole("textbox", { name: "Nuevo nombre 1" })).toHaveValue("importe");
     expect(profileSpy).not.toHaveBeenCalled();
@@ -1254,13 +1308,13 @@ describe("App", () => {
     await switchPhase("Cargar");
     fireEvent.click(screen.getByRole("button", { name: "Elegir otro archivo" }));
     expect(await screen.findByText("externo.csv", { selector: ".dataset-bar__name" })).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: /Continuar a Preparar|Ver cambios propuestos/ })).toBeInTheDocument();
+    expect(await findProposal()).toBeInTheDocument();
     fireEvent.click(screen.getByText("Preferencias y recursos"));
     await waitFor(() => expect(screen.getByRole("combobox", { name: "Modo de rendimiento" })).toHaveValue("balanced"));
     await switchPhase("Entregar");
     expect(screen.getByRole("radio", { name: /^Validar calidad/ })).not.toBeChecked();
-    await switchPhase("Preparar");
-    fireEvent.click(screen.getByText("Transformar columnas"));
+    await switchPhase("Limpiar");
+    openTool("Transformar columnas");
     expect(screen.getByRole("textbox", { name: "Nombre de la receta" })).toHaveValue("Mi receta");
     expect(screen.getByRole("combobox", { name: "Columna para renombrar 1" })).toHaveValue("");
     fireEvent.click(screen.getByRole("button", { name: "Cargar" }));
@@ -1470,7 +1524,7 @@ describe("App", () => {
 
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await screen.findByRole("heading", { name: "Revisa antes de modificar" });
+    await screen.findByRole("heading", { name: "Limpia tus datos" });
     await switchPhase("Cargar");
     fireEvent.click(screen.getByRole("radio", { name: /^Proyecto/ }));
     fireEvent.click(screen.getByText("Guardar y administrar proyectos"));
@@ -1488,8 +1542,8 @@ describe("App", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Abrir\b/ }));
     await waitFor(() => expect(openSpy).toHaveBeenCalledWith(project.id));
     expect(await screen.findByText("clientes.csv", { selector: ".dataset-bar__name" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Preparar" })).toHaveAttribute("aria-current", "step");
-    fireEvent.click(screen.getByRole("button", { name: "Revisar" }));
+    expect(screen.getByRole("button", { name: "Limpiar" })).toHaveAttribute("aria-current", "step");
+    fireEvent.click(screen.getByRole("button", { name: "Datos y análisis" }));
     const comparison = screen.getByRole("region", { name: "Elige la clave y el otro archivo" });
     expect(within(comparison).getByRole("checkbox", { name: /email/ })).toBeChecked();
     expect(screen.getByRole("tab", { name: "Vista previa" })).toHaveAttribute("aria-selected", "true");
@@ -1545,7 +1599,8 @@ describe("App", () => {
     fireEvent.click(await screen.findByRole("radio", { name: /^Proyecto/ }));
     fireEvent.click(await screen.findByRole("button", { name: /^Abrir\b/ }));
 
-    expect(await screen.findByRole("button", { name: /Continuar a Preparar|Ver cambios propuestos/ })).toBeInTheDocument();
+    expect(await findProposal()).toBeInTheDocument();
+    await openQualityAndAnalyze();
     expect(screen.getByText(/de las celdas tienen valor/)).toBeInTheDocument();
     expect(profileSpy).toHaveBeenCalledOnce();
   });
@@ -1570,16 +1625,16 @@ describe("App", () => {
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
 
-    // In Revisar the retry lives in the error notice; the footer does not repeat it.
+    // In Limpiar the retry lives in the error notice; the footer does not repeat it.
     expect(await screen.findAllByRole("button", { name: "Reintentar análisis" })).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Analizar calidad" })).not.toBeInTheDocument();
     expect(profileSpy).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "Preparar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Limpiar" }));
     const retry = await screen.findByRole("button", { name: "Reintentar análisis" });
-    expect(screen.queryByRole("button", { name: "Continuar a Explorar" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Continuar a Entregar" })).not.toBeInTheDocument();
     fireEvent.click(retry);
 
-    expect(await screen.findByRole("button", { name: "Continuar a Explorar" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Continuar a Entregar" })).toBeEnabled();
     expect(profileSpy).toHaveBeenCalledTimes(2);
   });
 
@@ -1614,12 +1669,12 @@ describe("App", () => {
 
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await screen.findByRole("button", { name: /Continuar a Preparar|Ver cambios propuestos/ });
-    await switchPhase("Preparar");
-    fireEvent.click(screen.getByText("Limpiar texto y filas"));
+    await findProposal();
+    await switchPhase("Limpiar");
+    openTool("Limpiar texto y filas");
     fireEvent.click(screen.getByRole("button", { name: "Eliminar filas vacías" }));
     await waitFor(() => expect(profileSpy).toHaveBeenCalledTimes(2));
-    await screen.findByRole("heading", { name: "Actualizando el análisis" });
+    await screen.findByRole("heading", { name: "Analizando calidad" });
 
     fireEvent.click(screen.getByRole("button", { name: "Eliminar filas vacías" }));
     await waitFor(() => expect(removeRowsSpy).toHaveBeenCalledTimes(2));
@@ -1655,8 +1710,8 @@ describe("App", () => {
     expect(screen.getByRole("heading", { name: "Columnia" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Flujo de preparación de datos" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Cargar/ })).toHaveAttribute("aria-current", "step");
-    expect(screen.queryByRole("button", { name: "Continuar a Revisar" })).not.toBeInTheDocument();
-    const lockedReview = screen.getByRole("button", { name: "Revisar" });
+    expect(screen.queryByRole("button", { name: "Continuar a Limpiar" })).not.toBeInTheDocument();
+    const lockedReview = screen.getByRole("button", { name: "Limpiar" });
     expect(lockedReview).toHaveAttribute("aria-disabled", "true");
     expect(lockedReview).toHaveAttribute("aria-describedby", "dataset-required-hint");
     fireEvent.click(lockedReview);
@@ -1732,11 +1787,12 @@ describe("App", () => {
     expect(loadSpy).toHaveBeenCalledWith(
       "selection-test", null, "generated", expect.any(Function), null, "dmy", "commaDecimalDotGrouping",
     );
-    expect(within(screen.getByRole("navigation", { name: "Flujo de preparación de datos" })).getByRole("button", { name: /Revisar/ })).toHaveAttribute("aria-current", "step");
-    expect(await screen.findByRole("button", { name: /Continuar a Preparar|Ver cambios propuestos/ })).toBeEnabled();
+    expect(within(screen.getByRole("navigation", { name: "Flujo de preparación de datos" })).getByRole("button", { name: /Limpiar/ })).toHaveAttribute("aria-current", "step");
+    expect(await findProposal()).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Elegir archivo" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Exportar CSV" })).not.toBeInTheDocument();
     expect(screen.getByText(/ · 2[.,]0 KiB$/)).toBeInTheDocument();
+    await openQualityAndAnalyze();
     const diagnosisTab = screen.getByRole("tab", { name: "Diagnóstico" });
     const previewTab = screen.getByRole("tab", { name: "Vista previa" });
     expect(diagnosisTab).toHaveAttribute("aria-controls", "review-diagnosis-panel");
@@ -1797,7 +1853,7 @@ describe("App", () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
     const dialog = await screen.findByRole("dialog", { name: "Revisar encabezados de clientes-grande.csv" });
-    expect(within(dialog).getByText(/Por bloques: cada operación lee desde el disco/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Por bloques, desde el disco/)).toBeInTheDocument();
     expect(loadSpy).not.toHaveBeenCalled();
 
     fireEvent.click(await within(dialog).findByRole("button", { name: "Cargar archivo" }));
@@ -1830,7 +1886,7 @@ describe("App", () => {
 
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    fireEvent.click(await screen.findByRole("tab", { name: "Vista previa" }));
+    await switchPhase("Datos y análisis");
 
     expect(screen.getByRole("columnheader", { name: /identificador/ })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: /^total / })).toBeInTheDocument();
@@ -1865,7 +1921,7 @@ describe("App", () => {
 
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    fireEvent.click(await screen.findByRole("tab", { name: "Vista previa" }));
+    await switchPhase("Datos y análisis");
     fireEvent.click(await screen.findByRole("button", { name: "Siguiente" }));
 
     expect(await screen.findByRole("cell", { name: "Puerto Plata" })).toBeInTheDocument();
@@ -1936,7 +1992,7 @@ describe("App", () => {
       duplicatePercentage: 0,
       columns: [],
     });
-    expect(await screen.findByRole("button", { name: /Continuar a Preparar|Ver cambios propuestos/ })).toBeInTheDocument();
+    expect(await findProposal()).toBeInTheDocument();
   });
 
   it("solo compara el esquema con el perfil anterior al recargar el mismo archivo (UX-01)", async () => {
@@ -2141,7 +2197,7 @@ describe("App", () => {
 
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await screen.findByRole("heading", { name: "Revisa antes de modificar" });
+    await screen.findByRole("heading", { name: "Limpia tus datos" });
     await openQualityAndAnalyze();
     await switchPhase("Entregar");
     fireEvent.click(screen.getByRole("radio", { name: /^Validar calidad/ }));
@@ -2154,7 +2210,7 @@ describe("App", () => {
     ));
     // FUN-10: paging the preview in Revisar keeps the approved contract.
     vi.spyOn(bridge, "getDatasetPage").mockResolvedValue({ offset: 50, rows: [["200"]] });
-    await switchPhase("Revisar");
+    await switchPhase("Datos y análisis");
     fireEvent.click(await screen.findByRole("tab", { name: "Vista previa" }));
     fireEvent.click(await screen.findByRole("button", { name: "Siguiente" }));
     expect(await screen.findByRole("cell", { name: "200" })).toBeInTheDocument();
@@ -2235,15 +2291,15 @@ describe("App", () => {
 
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await switchPhase("Preparar");
+    await switchPhase("Limpiar");
     applyProposalWithColumnNames();
 
     expect(await screen.findByText("Propuesta aplicada: 1 columna renombrada.")).toBeInTheDocument();
-    expect(within(screen.getByRole("complementary", { name: "Historial de cambios" })).getByRole("button", { name: "Deshacer" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Preparar" })).toHaveAttribute("aria-description", "Completada");
+    expect(within(openHistory()).getByRole("button", { name: "Deshacer" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Limpiar" })).toHaveAttribute("aria-description", "Completada");
     expect(normalizeSpy).toHaveBeenCalledWith(expect.objectContaining({ trimText: false, normalizeSentinels: false, normalizeColumnNames: true, removeDuplicates: false }), expect.any(Function));
 
-    await switchPhase("Revisar");
+    await switchPhase("Datos y análisis");
     fireEvent.click(screen.getByRole("tab", { name: "Vista previa" }));
     expect(screen.getByRole("columnheader", { name: /ano_venta/ })).toBeInTheDocument();
   });
@@ -2290,12 +2346,13 @@ describe("App", () => {
 
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await switchPhase("Preparar");
+    await switchPhase("Limpiar");
     fireEvent.click(screen.getByRole("button", { name: /^Aplicar \d+ cambios?$/ }));
 
     expect(await screen.findByText("Propuesta aplicada: 1 celda actualizada.")).toBeInTheDocument();
     expect(trimSpy).toHaveBeenCalledWith(expect.objectContaining({ trimText: true, normalizeSentinels: false, normalizeColumnNames: false, removeDuplicates: false }), expect.any(Function));
 
+    openTool("Limpiar texto y filas");
     fireEvent.click(screen.getByRole("checkbox", { name: "city" }));
     fireEvent.click(screen.getByRole("button", { name: "Normalizar 1 columna" }));
 
@@ -2340,13 +2397,13 @@ describe("App", () => {
 
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await switchPhase("Preparar");
+    await switchPhase("Limpiar");
     applyProposalWithColumnNames();
 
     expect(
       await screen.findByText(/Propuesta aplicada: 1 celda actualizada y 1 columna renombrada/),
     ).toBeInTheDocument();
-    expect(within(screen.getByRole("complementary", { name: "Historial de cambios" })).getByRole("button", { name: "Deshacer" })).toBeEnabled();
+    expect(within(openHistory()).getByRole("button", { name: "Deshacer" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Rehacer" })).toHaveAttribute("aria-disabled", "true");
     expect(applySpy).toHaveBeenCalledWith(expect.objectContaining({ trimText: true, normalizeSentinels: false, normalizeColumnNames: true, removeDuplicates: false }), expect.any(Function));
   });
@@ -2458,11 +2515,9 @@ describe("App", () => {
     });
     expect(within(generalProfile).getByRole("rowheader", { name: /temperature/ })).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: localeText("66.7%", { exact: true }) })).toBeInTheDocument();
-    const issues = screen.getByLabelText("Resumen de calidad del dataset");
-    expect(within(issues).getByText("Quitar 1 fila duplicada")).toBeInTheDocument();
     expect(profileSpy).toHaveBeenCalledOnce();
 
-    await switchPhase("Preparar");
+    await switchPhase("Limpiar");
     expect(screen.getByRole("checkbox", { name: "Quitar 1 fila duplicada" })).toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: /^Aplicar \d+ cambios?$/ }));
     expect(await screen.findByText(/^Propuesta aplicada:/)).toBeInTheDocument();
@@ -2476,7 +2531,7 @@ describe("App", () => {
     await waitFor(() => expect(profileSpy).toHaveBeenCalledTimes(3));
     expect(undoSpy).toHaveBeenCalledOnce();
 
-    fireEvent.click(screen.getByRole("button", { name: "Rehacer" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Rehacer el cambio deshecho" }));
     expect(within(await screen.findByLabelText("Resultado del último cambio")).getByText("Se rehízo el último cambio.")).toBeInTheDocument();
     await waitFor(() => expect(profileSpy).toHaveBeenCalledTimes(4));
     expect(redoSpy).toHaveBeenCalledOnce();
@@ -2770,10 +2825,10 @@ describe("App", () => {
 
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await switchPhase("Preparar");
+    await switchPhase("Limpiar");
 
     expect(screen.queryByRole("tab", { name: "Transformaciones" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText("Transformar columnas"));
+    openTool("Transformar columnas");
 
     fireEvent.change(screen.getByLabelText("Columna para renombrar 1"), {
       target: { value: "Total venta" },
@@ -2812,7 +2867,7 @@ describe("App", () => {
       contactNormalizations: [], textExtractions: [],
     }, null);
     expect(within(await screen.findByLabelText("Resultado del último cambio")).getByText("Receta aplicada: 1 renombre, 1 conversión y 1 fecha interpretada.")).toBeInTheDocument();
-    expect(within(screen.getByRole("complementary", { name: "Historial de cambios" })).getByRole("button", { name: "Deshacer" })).toBeEnabled();
+    expect(within(openHistory()).getByRole("button", { name: "Deshacer" })).toBeEnabled();
   });
 
   it("guarda el borrador de receta por el bridge sin entregar rutas", async () => {
@@ -2831,8 +2886,8 @@ describe("App", () => {
 
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await switchPhase("Preparar");
-    fireEvent.click(screen.getByText("Transformar columnas"));
+    await switchPhase("Limpiar");
+    openTool("Transformar columnas");
     expect(screen.getByRole("button", { name: "Guardar receta" })).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("button", { name: "Guardar receta" })).toHaveAccessibleDescription("Para guardar la receta, añade al menos una operación.");
     fireEvent.change(screen.getByLabelText("Columna para renombrar 1"), { target: { value: "estado" } });
@@ -2878,8 +2933,8 @@ describe("App", () => {
 
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await switchPhase("Preparar");
-    fireEvent.click(screen.getByText("Transformar columnas"));
+    await switchPhase("Limpiar");
+    openTool("Transformar columnas");
     fireEvent.click(screen.getByRole("button", { name: "Cargar receta" }));
 
     expect(await screen.findByDisplayValue("Receta completa")).toBeInTheDocument();
@@ -2905,8 +2960,8 @@ describe("App", () => {
     vi.spyOn(bridge, "pickTransformRecipe").mockRejectedValue(new Error("JSON inválido"));
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await switchPhase("Preparar");
-    fireEvent.click(screen.getByText("Transformar columnas"));
+    await switchPhase("Limpiar");
+    openTool("Transformar columnas");
     fireEvent.click(screen.getByRole("button", { name: "Cargar receta" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("No se pudo completar la operación: JSON inválido");
   });
@@ -2933,8 +2988,8 @@ describe("App", () => {
     });
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await switchPhase("Preparar");
-    fireEvent.click(screen.getByText("Transformar columnas"));
+    await switchPhase("Limpiar");
+    openTool("Transformar columnas");
     expect(screen.getByText(/comparaciones numéricas estrictas/)).toHaveTextContent(/literales ISO 8601/);
     fireEvent.click(screen.getByRole("button", { name: "+ Añadir filtro AND" }));
     fireEvent.change(screen.getByLabelText("Columna del filtro 1"), { target: { value: "estado" } });
@@ -3001,8 +3056,8 @@ describe("App", () => {
     const applySpy = vi.spyOn(bridge, "applyTransformRecipe");
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await switchPhase("Preparar");
-    fireEvent.click(screen.getByText("Transformar columnas"));
+    await switchPhase("Limpiar");
+    openTool("Transformar columnas");
 
     fireEvent.change(screen.getByLabelText("Columna para convertir 1"), { target: { value: "codigo" } });
     fireEvent.click(screen.getByRole("button", { name: "+ Añadir conversión" }));
@@ -3037,8 +3092,8 @@ describe("App", () => {
     const applySpy = vi.spyOn(bridge, "applyTransformRecipe");
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await switchPhase("Preparar");
-    fireEvent.click(screen.getByText("Transformar columnas"));
+    await switchPhase("Limpiar");
+    openTool("Transformar columnas");
     fireEvent.change(screen.getByLabelText("Columna para convertir 1"), { target: { value: "importe" } });
     fireEvent.change(screen.getByLabelText("Tipo destino 1"), { target: { value: "decimal" } });
     fireEvent.click(screen.getByRole("button", { name: "+ Añadir conversión" }));
@@ -3086,8 +3141,8 @@ describe("App", () => {
     });
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await switchPhase("Preparar");
-    fireEvent.click(screen.getByText("Transformar columnas"));
+    await switchPhase("Limpiar");
+    openTool("Transformar columnas");
     fireEvent.click(screen.getByRole("button", { name: "+ Añadir regla" }));
     fireEvent.change(screen.getByLabelText("Columna de valores atípicos 1"), { target: { value: "valor" } });
     fireEvent.click(screen.getByRole("button", { name: "Aplicar receta" }));
@@ -3095,7 +3150,7 @@ describe("App", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirmar y aplicar" }));
 
     expect(within(await screen.findByLabelText("Resultado del último cambio")).getByText("La receta no produjo cambios en el dataset.")).toBeInTheDocument();
-    expect(within(screen.getByRole("complementary", { name: "Historial de cambios" })).getByRole("button", { name: "Deshacer" })).toHaveAttribute("aria-disabled", "true");
+    expect(within(openHistory()).getByRole("button", { name: "Deshacer" })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("confirma y aplica un resumen agrupado respetando tipos efectivos", async () => {
@@ -3118,8 +3173,8 @@ describe("App", () => {
     });
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await switchPhase("Preparar");
-    fireEvent.click(screen.getByText("Transformar columnas"));
+    await switchPhase("Limpiar");
+    openTool("Transformar columnas");
     fireEvent.change(screen.getByLabelText("Columna para convertir 1"), { target: { value: "importe" } });
     fireEvent.change(screen.getByLabelText("Tipo destino 1"), { target: { value: "decimal" } });
     fireEvent.click(screen.getByRole("checkbox", { name: "Sustituir las filas por un resumen" }));
@@ -3141,7 +3196,7 @@ describe("App", () => {
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirmar y aplicar" }));
     expect(applySpy).toHaveBeenCalledWith(expect.objectContaining({ groupSummary: { groupBy: ["region"], aggregations: [{ column: "importe", operation: "sum" }, { column: "nota", operation: "count_unique" }] } }), null);
     expect(within(await screen.findByLabelText("Resultado del último cambio")).getByText(/resumen de 2 grupos con 2 agregaciones/)).toBeInTheDocument();
-    expect(within(screen.getByRole("complementary", { name: "Historial de cambios" })).getByRole("button", { name: "Deshacer" })).toBeEnabled();
+    expect(within(openHistory()).getByRole("button", { name: "Deshacer" })).toBeEnabled();
   });
 
   it("combina contacto y extracción textual con tipos efectivos", async () => {
@@ -3160,8 +3215,8 @@ describe("App", () => {
     });
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await switchPhase("Preparar");
-    fireEvent.click(screen.getByText("Transformar columnas"));
+    await switchPhase("Limpiar");
+    openTool("Transformar columnas");
     fireEvent.change(screen.getByLabelText("Columna para convertir 1"), { target: { value: "codigo" } });
     fireEvent.click(screen.getByRole("button", { name: "+ Añadir contacto" }));
     fireEvent.change(screen.getByLabelText("Columna de contacto 1"), { target: { value: "correo" } });
@@ -3195,9 +3250,9 @@ describe("App", () => {
     }));
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await switchPhase("Preparar");
-    expect(screen.getByText("No hay espacio disponible para snapshots.")).toBeInTheDocument();
-    expect(within(screen.getByRole("complementary", { name: "Historial de cambios" })).getByRole("button", { name: "Deshacer" })).toHaveAttribute("aria-disabled", "true");
+    await switchPhase("Limpiar");
+    expect(screen.getByRole("note")).toHaveTextContent("No hay espacio disponible para snapshots.");
+    expect(within(openHistory()).getByRole("button", { name: "Deshacer" })).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("button", { name: "Rehacer" })).toHaveAttribute("aria-disabled", "true");
     expect(screen.queryByText("Ver versiones (1)")).not.toBeInTheDocument();
   });
@@ -3544,7 +3599,7 @@ describe("App", () => {
     expect(await screen.findByText("unido.csv", { selector: ".dataset-bar__name" })).toBeInTheDocument();
 
     // Preparar stays: the joined dataset is a step of its history.
-    expect(screen.getByRole("heading", { name: "Prepara datos consistentes" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Limpia tus datos" })).toBeInTheDocument();
     const compareButton = within(combine).getByRole("button", { name: "Comparar con otro archivo" });
     expect(compareButton).toBeDisabled();
     fireEvent.click(compareButton);
@@ -3564,7 +3619,7 @@ describe("App", () => {
     expect(await screen.findByText("unido-segundo.csv", { selector: ".dataset-bar__name" })).toBeInTheDocument();
   });
 
-  it("Revisar compara y descarta; Preparar consolida y une con el archivo ya comparado", async () => {
+  it("Datos y análisis compara y descarta; Limpiar consolida y une con el archivo ya comparado", async () => {
     Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
     vi.spyOn(bridge, "getAppInfo").mockResolvedValue({ name: "Columnia", version: "0.57.0", platform: "windows" });
     const dataset: DatasetPreview = {
@@ -3611,14 +3666,14 @@ describe("App", () => {
     });
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await waitFor(() => expect(screen.getByText("Comparar con otro archivo", { selector: "summary span" })).toBeInTheDocument());
+    await findProposal();
     await switchPhase("Entregar");
     fireEvent.click(screen.getByRole("checkbox", { name: "Confirmo que quiero exportar sin validar la calidad" }));
     fireEvent.change(screen.getByRole("combobox", { name: "Formato de exportación" }), { target: { value: "bundle" } });
     fireEvent.click(screen.getByRole("button", { name: "Exportar Paquete Columnia" }));
     await screen.findByRole("heading", { name: "Copia lista" });
     expect(screen.getByRole("button", { name: "Entregar" })).toHaveAttribute("aria-description", "Completada");
-    await switchPhase("Revisar");
+    await switchPhase("Datos y análisis");
     fireEvent.click(screen.getByText("Comparar con otro archivo", { selector: "summary span" }));
     fireEvent.click(screen.getByRole("checkbox", { name: /id/ }));
     fireEvent.click(screen.getByRole("button", { name: "Comparar con otro archivo" }));
@@ -3675,11 +3730,11 @@ describe("App", () => {
 
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await switchPhase("Revisar");
+    await switchPhase("Datos y análisis");
     const combine = await compareAndCombineInPrepare();
     expect(within(combine).getByText(/^Comparado con/)).toHaveTextContent("1 fila nueva");
 
-    const history = screen.getByRole("complementary", { name: "Historial de cambios" });
+    const history = openHistory();
     const clearsBefore = clearSpy.mock.calls.length;
     fireEvent.click(within(history).getByRole("button", { name: "Deshacer" }));
     // Computed again against the new data, without asking for the file.
@@ -3688,6 +3743,7 @@ describe("App", () => {
     expect(clearSpy).toHaveBeenCalledTimes(clearsBefore);
 
     fireEvent.click(within(history).getByRole("button", { name: "Deshacer" }));
+    await openToolWhenIdle("Combinar con otro archivo");
     expect(await within(combine).findByRole("note")).toHaveTextContent(
       "La comparación con nuevo.csv se descartó porque cambió la columna clave id.",
     );
@@ -3732,26 +3788,28 @@ describe("App", () => {
 
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await switchPhase("Preparar");
-    fireEvent.click(screen.getByText("Transformar columnas"));
+    await switchPhase("Limpiar");
+    openTool("Transformar columnas");
     fireEvent.change(screen.getByLabelText("Columna para renombrar 1"), { target: { value: "valor" } });
     fireEvent.change(screen.getByLabelText("Nuevo nombre 1"), { target: { value: "importe" } });
 
-    await switchPhase("Revisar");
+    await switchPhase("Datos y análisis");
     const combine = await compareAndCombineInPrepare();
     expect(within(combine).getByText(/«Deshacer» vuelve a las filas de antes y recupera lo descartado/)).toBeInTheDocument();
     fireEvent.click(within(combine).getByRole("button", { name: "Añadir 1 fila nueva" }));
     expect(await screen.findByRole("group", { name: "Resultado del último cambio" })).toHaveTextContent("Filas nuevas de «nuevo.csv» añadidas");
-    fireEvent.click(screen.getByText("Transformar columnas"));
+    openTool("Transformar columnas");
     expect(screen.getByLabelText("Nuevo nombre 1")).toHaveValue("");
 
-    fireEvent.click(within(screen.getByRole("complementary", { name: "Historial de cambios" })).getByRole("button", { name: "Deshacer" }));
+    fireEvent.click(within(openHistory()).getByRole("button", { name: "Deshacer" }));
+    await openToolWhenIdle("Transformar columnas");
     await waitFor(() => expect(screen.getByLabelText("Nuevo nombre 1")).toHaveValue("importe"));
     expect(screen.getByLabelText("Columna para renombrar 1")).toHaveValue("valor");
     // Back at the loaded data, Preparar is no longer marked as done.
-    expect(screen.getByRole("button", { name: "Preparar" })).not.toHaveAttribute("aria-description", "Completada");
+    expect(screen.getByRole("button", { name: "Limpiar" })).not.toHaveAttribute("aria-description", "Completada");
 
-    fireEvent.click(within(screen.getByRole("complementary", { name: "Historial de cambios" })).getByRole("button", { name: "Rehacer" }));
+    fireEvent.click(within(openHistory()).getByRole("button", { name: "Rehacer" }));
+    await openToolWhenIdle("Transformar columnas");
     await waitFor(() => expect(screen.getByLabelText("Nuevo nombre 1")).toHaveValue(""));
   });
 
@@ -3775,8 +3833,8 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
     await waitFor(() => expect(listProjects).toHaveBeenCalledTimes(2));
 
-    fireEvent.mouseEnter(screen.getByRole("button", { name: "Revisar" }));
-    fireEvent.focus(screen.getByRole("button", { name: "Preparar" }));
+    fireEvent.mouseEnter(screen.getByRole("button", { name: "Cargar" }));
+    fireEvent.focus(screen.getByRole("button", { name: "Limpiar" }));
     fireEvent.mouseEnter(screen.getByRole("button", { name: "Entregar" }));
     fireEvent.click(screen.getByText("Preferencias y recursos"));
     fireEvent.click(screen.getByRole("radio", { name: /^Archivo/ }));
@@ -3907,7 +3965,7 @@ describe("App", () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
     const dialog = await screen.findByRole("dialog", { name: "Revisar importación de ventas.json" });
-    expect(within(dialog).getByText(/Por bloques: cada operación lee desde el disco/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Por bloques, desde el disco/)).toBeInTheDocument();
     // UX-08: the schema is reviewed on its own; one click loads it.
     fireEvent.click(await within(dialog).findByRole("button", { name: "Cargar archivo" }));
     expect(await screen.findByText("ventas.json", { selector: ".dataset-bar__name" })).toBeInTheDocument();
@@ -3927,7 +3985,7 @@ describe("App", () => {
     const cancel = vi.spyOn(bridge, "cancelOperation").mockResolvedValue(undefined);
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    fireEvent.click(await screen.findByRole("tab", { name: "Vista previa" }));
+    await switchPhase("Datos y análisis");
     fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancelar carga" }));
     expect(cancel).toHaveBeenCalledWith("datasetPage");
@@ -4014,7 +4072,7 @@ describe("App", () => {
     expect(within(profileDialog).getByRole("heading", { name: "Perfil de importación guardado" }).parentElement)
       .toHaveTextContent("Se usará el perfil de “Cierre recurrente”");
     fireEvent.click(await within(profileDialog).findByRole("button", { name: "Cargar archivo" }));
-    expect(await screen.findByRole("heading", { name: "Prepara datos consistentes" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Limpia tus datos" })).toBeInTheDocument();
     expect(bridge.loadDatasetSelection).toHaveBeenLastCalledWith(
       "profile-json", null, null, expect.any(Function), {
         ...jsonTask.importProfile,
@@ -4028,7 +4086,7 @@ describe("App", () => {
     const secondProfileDialog = await screen.findByRole("dialog", { name: "Revisar importación de perfil.json" });
     fireEvent.click(await within(secondProfileDialog).findByRole("button", { name: "Cargar archivo" }));
     await waitFor(() => expect(bridge.loadDatasetSelection).toHaveBeenCalledTimes(2));
-    await screen.findByRole("heading", { name: "Revisa antes de modificar" });
+    await screen.findByRole("heading", { name: "Limpia tus datos" });
     fireEvent.click(screen.getByRole("button", { name: "Cargar" }));
     fireEvent.click(screen.getByRole("button", { name: "Elegir otro archivo" }));
     const cancelledProfileDialog = await screen.findByRole("dialog", { name: "Revisar importación de perfil.json" });
@@ -4094,14 +4152,14 @@ describe("App", () => {
 
     // A long analysis used to disable every phase button with no visible reason.
     await switchPhase("Cargar");
-    const toReview = screen.getByRole("button", { name: "Continuar a Revisar" });
+    const toReview = screen.getByRole("button", { name: "Continuar a Limpiar" });
     expect(toReview).toBeEnabled();
-    // Cargar carries its own «Continuar a Revisar» by the dataset name; the footer does not repeat it.
+    // Cargar carries its own «Continuar a Limpiar» by the dataset name; the footer does not repeat it.
     expect(toReview.closest("header")).toHaveClass("phase-header");
     expect(screen.queryByLabelText("Navegación entre etapas")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Elegir otro archivo" })).toHaveClass("secondary-action");
     fireEvent.click(toReview);
-    expect(await screen.findByRole("heading", { name: "Revisa antes de modificar" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Limpia tus datos" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancelar" })).toBeInTheDocument();
     await act(async () => {
       resolveProfile({ rowCount: 1, duplicateRowCount: 0, nearDuplicateRowCount: 0, duplicatePercentage: 0, columns: [] });
@@ -4161,7 +4219,7 @@ describe("App", () => {
     expect(screen.queryByRole("dialog", { name: "Consulta SQL" })).not.toBeInTheDocument();
   });
 
-  it("vuelve a la etapa anterior desde el pie de navegación y precarga la siguiente", async () => {
+  it("vuelve de una vista a Limpiar desde el pie y precarga Entregar", async () => {
     Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
     vi.spyOn(bridge, "getAppInfo").mockResolvedValue({ name: "Columnia", version: "0.57.0", platform: "windows" });
     mockDatasetLoad({
@@ -4171,15 +4229,16 @@ describe("App", () => {
 
     renderAppWithHeaderConfirmation();
     fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
-    await switchPhase("Preparar");
+    await switchPhase("Limpiar");
     const footer = screen.getByLabelText("Navegación entre etapas");
-    const next = within(footer).getByRole("button", { name: /Siguiente|Continuar|Entregar/ });
+    const next = within(footer).getByRole("button", { name: "Continuar a Entregar" });
     fireEvent.mouseEnter(next);
     fireEvent.focus(next);
 
-    fireEvent.click(within(footer).getByRole("button", { name: "Volver a Revisar" }));
-    expect(await screen.findByRole("heading", { name: "Revisa antes de modificar" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Revisar" })).toHaveAttribute("aria-current", "step");
+    await switchPhase("Datos y análisis");
+    fireEvent.click(screen.getByRole("button", { name: "Volver a Limpiar" }));
+    expect(await screen.findByRole("heading", { name: "Limpia tus datos" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Volver a Limpiar" })).not.toBeInTheDocument();
   });
 
   it("pide cancelar la exportación en curso y muestra si la cancelación falla", async () => {

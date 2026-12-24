@@ -41,12 +41,9 @@ async function installTauriProjectMock(page: Page, seedRecoveryCandidate = false
   });
 }
 
-async function selectAndConfirmDataset(page: Page) {
+async function openDataset(page: Page) {
   await page.getByRole("button", { name: "Elegir archivo" }).click();
-  const headerReview = page.getByRole("dialog", { name: "Revisar encabezados de ventas.csv" });
-  const loadButton = headerReview.getByRole("button", { name: "Cargar archivo" });
-  await expect(loadButton).toBeEnabled();
-  await loadButton.click();
+  await expect(page.getByRole("heading", { name: "Limpia tus datos" })).toBeVisible();
 }
 
 test("recorre guardar, abrir y eliminar un proyecto desde el shell Tauri simulado", async ({ page }) => {
@@ -54,9 +51,9 @@ test("recorre guardar, abrir y eliminar un proyecto desde el shell Tauri simulad
   await page.goto("/", { waitUntil: "commit" });
 
   await expect(page.getByRole("button", { name: "Elegir archivo" })).toBeVisible();
-  await selectAndConfirmDataset(page);
+  await openDataset(page);
   const workflow = page.getByRole("navigation", { name: "Flujo de preparación de datos" });
-  await expect(workflow.getByRole("button", { name: "Revisar", exact: true })).toHaveAttribute("aria-current", "step");
+  await expect(workflow.getByRole("button", { name: "Limpiar", exact: true })).toHaveAttribute("aria-current", "step");
 
   await page
     .getByRole("navigation", { name: "Flujo de preparación de datos" })
@@ -71,8 +68,8 @@ test("recorre guardar, abrir y eliminar un proyecto desde el shell Tauri simulad
   await expect(page.getByRole("list", { name: "Proyectos guardados" })).toContainText("Ventas E2E");
 
   await page.getByRole("button", { name: "Abrir" }).click();
-  await expect(workflow.getByRole("button", { name: "Revisar", exact: true })).toHaveAttribute("aria-current", "step");
-  await expect(page.getByRole("heading", { name: "Revisa antes de modificar" })).toBeVisible();
+  await expect(workflow.getByRole("button", { name: "Limpiar", exact: true })).toHaveAttribute("aria-current", "step");
+  await expect(page.getByRole("heading", { name: "Limpia tus datos" })).toBeVisible();
   await expect(page.locator(".dataset-bar__name")).toHaveText("ventas.csv");
 
   await workflow.getByRole("button", { name: "Cargar", exact: true }).click();
@@ -95,9 +92,9 @@ test("recupera la última sesión, restaura su etapa y actualiza el mismo proyec
   await expect(page.getByRole("button", { name: "Recuperar proyecto" })).toBeVisible();
   await page.getByRole("button", { name: "Recuperar proyecto" }).click();
 
-  await expect(workflow.getByRole("button", { name: "Preparar", exact: true }))
+  await expect(workflow.getByRole("button", { name: "Limpiar", exact: true }))
     .toHaveAttribute("aria-current", "step");
-  await expect(page.getByRole("heading", { name: "Prepara datos consistentes" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Limpia tus datos" })).toBeVisible();
   await expect(page.locator(".dataset-bar__name")).toHaveText("ventas.csv");
 
   await workflow.getByRole("button", { name: "Cargar", exact: true }).click();

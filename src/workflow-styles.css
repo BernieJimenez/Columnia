@@ -45,9 +45,6 @@
   padding-top: 24px;
   align-items: center;
 }
-.flow-footer__copy { min-width: 0; }
-.flow-footer__copy strong { display: block; margin-top: 4px; font-family: var(--font-display); font-size: 1.08rem; font-weight: 680; }
-.flow-footer__copy p:last-child { max-width: 58ch; margin: 4px 0 0; color: var(--text-secondary); font-size: .875rem; }
 .flow-footer__actions { display: flex; flex: 0 0 auto; gap: 8px; }
 .flow-footer__actions button { white-space: nowrap; }
 .flow-footer--terminal { justify-content: flex-end; margin-top: 24px; padding-top: 20px; }
@@ -267,10 +264,6 @@ input[type="radio"] { width: 20px; height: 20px; }
   .history-bar { position: static; }
   .history-bar--quiet { display: none; }
   .operation-progress { padding: 16px; }
-  .operation-progress__header,
-.operation-progress__footer { align-items: flex-start; flex-direction: column; gap: 9px; }
-  .operation-progress__state { white-space: normal; }
-  .operation-progress__footer button { width: 100%; }
   .delivery-route { grid-template-columns: 1fr; }
   .flow-footer__actions { display: grid; grid-template-columns: 1fr; }
   .flow-footer__actions button { width: 100%; white-space: normal; }
@@ -876,7 +869,6 @@ button:active:not(:disabled) { transform: translateY(1px); }
   border-color: var(--border-subtle);
   background: var(--surface-raised);
 }
-:root:is([data-theme="paper"], [data-theme="ocean"], [data-theme="slate"]) :is(.load-brief, .operation-progress__footer) { border-color: var(--border-subtle); }
 :root:is([data-theme="paper"], [data-theme="ocean"], [data-theme="slate"]) .operation-progress { border-inline-start-color: var(--accent); }
 :root:is([data-theme="paper"], [data-theme="ocean"], [data-theme="slate"]) .workspace .primary-action:not(:disabled) {
   border-color: var(--action-fill);
@@ -920,8 +912,6 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .prepare-proposal__row input { flex: 0 0 auto; width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
 .prepare-proposal__row label { flex: 1 1 auto; font-size: 1.05rem; font-weight: 650; cursor: pointer; }
 .prepare-proposal__hint { margin: 0 0 0 34px; color: var(--text-secondary); font-size: .9rem; }
-.prepare-proposal__examples { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; margin: 4px 0 0 34px; padding: 0; list-style: none; }
-.prepare-proposal__examples li { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--surface); font-size: .9rem; }
 .prepare-proposal__before { color: var(--text-secondary); }
 .prepare-proposal__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .prepare-proposal__primary { min-height: 48px; padding: 0 24px; border: 0; border-radius: 6px; background: var(--accent); color: var(--on-accent); font: inherit; font-size: 1.05rem; font-weight: 750; cursor: pointer; }
@@ -960,15 +950,8 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .prepare-proposal__option { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 16px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--surface-subtle); cursor: pointer; }
 .prepare-proposal__option:has(input:checked) { border: 2px solid var(--accent); }
 .prepare-proposal__option input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
-.review-more { margin-top: 20px; }
-.review-more__content { display: grid; gap: 16px; padding-top: 12px; }
 /* Content inside a disclosure is indented so nested disclosures read as children (design review). */
-.review-more__content,
 .load-secondary__content { margin-left: 6px; padding-left: 16px; border-left: 2px solid var(--border-subtle); }
-/* Entregar, step 3: format and protection side by side, everything else full width. */
-.export-controls { grid-template-columns: repeat(2, minmax(0, 20rem)); justify-content: start; align-items: start; }
-.export-controls > :not(label) { grid-column: 1 / -1; }
-.export-controls > button { justify-self: start; }
 .export-requirement { grid-column: 1 / -1; margin: 0; }
 .quality-contract__summary > button { justify-self: start; width: auto; }
 
@@ -990,41 +973,6 @@ button:active:not(:disabled) { transform: translateY(1px); }
 
 /* Revisar: one result, stated once (see the design directions of 2026-09-25). */
 .phase-meta { margin: 0; color: var(--text-secondary); font-size: .9375rem; }
-.quality-overview.quality-overview--plain {
-  margin-top: 8px;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-.quality-overview--plain > h4 { margin: 0 0 16px; font-size: 1.5rem; line-height: 1.25; font-weight: 650; }
-/* A summary to read, not options to click: a plain list, the button below acts. */
-.quality-issues {
-  display: grid;
-  gap: 8px;
-  max-width: 560px;
-  margin: 0 0 22px;
-  padding: 0;
-  list-style: none;
-}
-.quality-issues > li {
-  position: relative;
-  padding-left: 20px;
-  color: var(--text-primary);
-  font-size: 1rem;
-}
-.quality-issues > li::before {
-  content: "";
-  position: absolute;
-  top: .55em;
-  left: 4px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-.quality-overview--plain .quality-overview__continue { margin-top: 0; }
-
 /* Entregar: the confirmation sits beside the button it unlocks. */
 .export-confirmation {
   grid-column: 1 / -1;
@@ -1150,8 +1098,6 @@ button:active:not(:disabled) { transform: translateY(1px); }
   color: var(--disabled-text);
   cursor: not-allowed;
 }
-/* 2026-11-01: how the profile was computed, under the Revisar heading. */
-.quality-overview--plain > h4:has(+ .quality-overview__provenance) { margin-bottom: 4px; }
 .quality-overview__provenance { margin: 0 0 16px; color: var(--text-secondary); font-size: .8125rem; }
 
 /* 2026-11-13: «Comparar con otro archivo» in Revisar (look) and «Combinar con

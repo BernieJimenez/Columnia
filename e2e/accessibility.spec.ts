@@ -39,12 +39,9 @@ async function installTauriProjectMock(page: Page) {
   await installTauriMock(page, { dataset, project: { summary: project } });
 }
 
-async function selectAndConfirmDataset(page: Page) {
+async function openDataset(page: Page) {
   await page.getByRole("button", { name: "Elegir archivo" }).click();
-  const headerReview = page.getByRole("dialog", { name: "Revisar encabezados de ventas.csv" });
-  const loadButton = headerReview.getByRole("button", { name: "Cargar archivo" });
-  await expect(loadButton).toBeEnabled();
-  await loadButton.click();
+  await expect(page.getByRole("heading", { name: "Limpia tus datos" })).toBeVisible();
 }
 
 test.describe("contratos de accesibilidad del shell", () => {
@@ -113,7 +110,7 @@ test.describe("contratos de accesibilidad del shell", () => {
     await installTauriProjectMock(page);
     await page.goto("/", { waitUntil: "commit" });
 
-    await selectAndConfirmDataset(page);
+    await openDataset(page);
     await page
       .getByRole("navigation", { name: "Flujo de preparación de datos" })
       .getByRole("button", { name: "Cargar", exact: true })

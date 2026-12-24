@@ -11,7 +11,8 @@ import {
   replaceTableWarning,
   retargetDatabaseKind,
   databaseTargetTable,
-  deliverySummary,
+  deliveryDetails,
+  qualityLine,
   sqlServerScriptTable,
   TSQL_SCRIPT_WARNING_BYTES,
   estimateTsqlScriptBytes,
@@ -493,54 +494,25 @@ describe("resumen de la entrega", () => {
       ["id"],
     );
     expect(table).toBe("dbo.Pedidos · actualizar por clave (id)");
-    expect(deliverySummary({
-      destination: "SQL Server",
-      format: "Script T-SQL",
-      rowCount: 1_000,
-      columnCount: 1,
-      table,
-      quality: { kind: "rules", count: 3, status: "passed" },
-      privacyMode: "mask",
-      personalDataColumnCount: 2,
-    }).map((item) => [item.label, item.value])).toEqual([
-      ["Destino", "SQL Server · Script T-SQL"],
+    expect(deliveryDetails({ table }).map((item) => [item.label, item.value])).toEqual([
       ["Tabla", "dbo.Pedidos · actualizar por clave (id)"],
-      ["Datos", `${(1_000).toLocaleString("es-ES")} filas · 1 columna`],
-      ["Calidad", "3 reglas cumplidas"],
-      ["Datos personales", "enmascarados en 2 columnas"],
     ]);
   });
 
   it("la línea de calidad dice la verdad del contrato y concuerda en número", () => {
-    const base = {
-      destination: "Archivo", format: "CSV", rowCount: 2, columnCount: 4, table: null,
-      privacyMode: "none" as const, personalDataColumnCount: 0,
-    };
-    const quality = (q: Parameters<typeof deliverySummary>[0]["quality"]) =>
-      deliverySummary({ ...base, quality: q }).find((item) => item.label === "Calidad")?.value;
-    expect(quality({ kind: "rules", count: 1, status: "pending" })).toBe("1 regla, se comprueba al exportar");
-    expect(quality({ kind: "rules", count: 2, status: "pending" })).toBe("2 reglas, se comprueban al exportar");
-    expect(quality({ kind: "rules", count: 1, status: "passed" })).toBe("1 regla cumplida");
-    expect(quality({ kind: "rules", count: 3, status: "failed", failedCount: 1 }))
-      .toBe("1 regla incumplida: corrige los datos o la regla antes de exportar");
-    expect(quality({ kind: "rules", count: 3, status: "failed", failedCount: 2 }))
-      .toBe("2 reglas incumplidas: corrige los datos o las reglas antes de exportar");
+    expect(qualityLine({ kind: "rules", count: 1, status: "pending" })).toBe("1 regla se comprobará");
+    expect(qualityLine({ kind: "rules", count: 6, status: "pending" })).toBe("6 reglas se comprobarán");
+    expect(qualityLine({ kind: "rules", count: 1, status: "passed" })).toBe("1 regla cumplida");
+    expect(qualityLine({ kind: "rules", count: 3, status: "failed", failedCount: 1 })).toBe("1 regla incumplida");
+    expect(qualityLine({ kind: "rules", count: 3, status: "failed", failedCount: 2 })).toBe("2 reglas incumplidas");
+    expect(qualityLine({ kind: "rules", count: 3, status: "invalid" })).toBe("Hay una regla que corregir");
+    expect(qualityLine({ kind: "unvalidated", accepted: true, proposed: 3 })).toBe("Se exportará sin validar");
+    expect(qualityLine({ kind: "unvalidated", accepted: false, proposed: 0 })).toBe("Sin reglas");
+    expect(qualityLine({ kind: "unvalidated", accepted: false, proposed: 1 })).toBe("Sin reglas · Columnia propone 1 comprobación");
   });
 
-  it("un archivo no tiene tabla y avisa de lo que sale sin validar o sin proteger", () => {
-    const items = deliverySummary({
-      destination: "Archivo",
-      format: "CSV",
-      rowCount: 2,
-      columnCount: 4,
-      table: null,
-      quality: { kind: "unvalidated" },
-      privacyMode: "none",
-      personalDataColumnCount: 1,
-    });
-    expect(items.map((item) => item.label)).not.toContain("Tabla");
-    expect(items.find((item) => item.label === "Calidad")?.value).toBe("sin validar");
-    expect(items.find((item) => item.label === "Datos personales")?.value).toBe("sin proteger en 1 columna");
+  it("un archivo sin origen especial no añade líneas y la tabla toma el nombre del archivo", () => {
+    expect(deliveryDetails({ table: null })).toEqual([]);
     expect(sqlServerScriptTable({ schema: "", table: "", mode: "create", keyColumns: [], textSize: "fitted" }, []))
       .toBe("dbo.dataset · crear tabla nueva");
     expect(sqlServerScriptTable({ schema: "", table: "", mode: "create", keyColumns: [], textSize: "fitted" }, [], "ventas 2026.csv"))

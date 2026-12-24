@@ -199,13 +199,13 @@ impl TsqlTarget {
             let length = column.name.chars().count();
             if length == 0 || length > MAX_IDENTIFIER_CHARS {
                 return Err(format!(
-                    "La columna «{}» tiene un nombre vacío o de más de 128 caracteres; cámbiale el nombre en Preparar antes de exportar a SQL Server.",
+                    "La columna «{}» tiene un nombre vacío o de más de 128 caracteres; cámbiale el nombre en Limpiar antes de exportar a SQL Server.",
                     column.name.escape_debug()
                 ));
             }
             if breaks_a_line(&column.name) {
                 return Err(format!(
-                    "La columna «{}» tiene un salto de línea o un carácter de control en el nombre; cámbiale el nombre en Preparar antes de exportar a SQL Server.",
+                    "La columna «{}» tiene un salto de línea o un carácter de control en el nombre; cámbiale el nombre en Limpiar antes de exportar a SQL Server.",
                     column.name.escape_debug()
                 ));
             }

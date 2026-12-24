@@ -1,11 +1,9 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 
 import type { DatasetPreview, DatasetProfile } from "../../bridge";
 import { createReadyDatasetStatus } from "../load/loadModel";
 import { ReviewPhase } from "./ReviewPhase";
-import { byImpact } from "./proposalImpact";
-import { buildPrepareProposal, defaultProposalSelection, proposalItemTitle } from "../prepare/proposalModel";
 
 const dataset: DatasetPreview = {
   fileName: "calidad.csv",
@@ -53,9 +51,7 @@ const profile: DatasetProfile = {
 };
 
 describe("ReviewPhase design", () => {
-  it("prioriza el resumen y permite continuar a Preparar sin recorrer el detalle", () => {
-    const onContinueToPrepare = vi.fn();
-
+  it("enseña el análisis directamente, sin correcciones ni acciones que ya viven en Limpiar", () => {
     render(
       <ReviewPhase
         datasetStatus={createReadyDatasetStatus(dataset)}
@@ -64,7 +60,6 @@ describe("ReviewPhase design", () => {
         onTabChange={() => undefined}
         onPageChange={() => undefined}
         onCancelProfile={() => undefined}
-        onContinueToPrepare={onContinueToPrepare}
         comparison={{
           status: { kind: "idle" },
           keyColumns: [],
@@ -82,38 +77,12 @@ describe("ReviewPhase design", () => {
       />,
     );
 
-    // Revisar announces exactly what Preparar will propose for this profile.
-    const proposal = buildPrepareProposal(profile, dataset);
-    const selection = defaultProposalSelection(proposal);
-    expect(proposal.length).toBeGreaterThan(0);
-    expect(screen.getByRole("heading", {
-      name: `${proposal.length} ${proposal.length === 1 ? "cosa se puede corregir" : "cosas se pueden corregir"} con la propuesta`,
-    })).toBeInTheDocument();
-    const issues = screen.getByLabelText("Resumen de calidad del dataset");
-    // Most serious first; every item names what it does to an analysis.
-    const items = within(issues).getAllByRole("listitem");
-    expect(items.map((item) => item.querySelector(".quality-issue__title")?.textContent)).toEqual(
-      byImpact(proposal).map((item) => proposalItemTitle(item, selection)),
-    );
-    for (const item of items) expect(item.querySelector(".quality-issue__impact")?.textContent).toBeTruthy();
-    expect(within(issues).queryByText(/duplicad/)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Resumen del dataset")).not.toBeInTheDocument();
-    expect(screen.getByText("Más análisis y herramientas").closest("details")).not.toHaveAttribute("open");
-    expect(screen.getByRole("heading", { name: "Configuración del análisis" })).toBeInTheDocument();
-
-    // One list on top; what the proposal does not fix goes below, with its own actions.
-    expect(screen.queryByRole("list", { name: "Prioridades de revisión" })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Vista rápida de calidad")).not.toBeInTheDocument();
-    const uncorrected = screen.getByRole("list", { name: "Lo que no se corrige solo" });
-    expect(uncorrected).toHaveTextContent("1 nulo en 1 columna");
-    expect(uncorrected).toHaveTextContent("1 valor incompatible con el tipo sugerido en 1 columna");
-    // The links to Preparar are tertiary (text), so the one primary stays «Ver cambios propuestos».
-    expect(screen.getByRole("button", { name: "Ver nulos en Preparar" })).toHaveClass("quality-uncorrected__action");
-    expect(screen.getByRole("button", { name: "Ver nulos en Preparar" })).not.toHaveClass("secondary-action");
-    fireEvent.click(screen.getByRole("button", { name: "Ver nulos en Preparar" }));
-    expect(onContinueToPrepare).toHaveBeenLastCalledWith("missingValues");
-    fireEvent.click(screen.getByRole("button", { name: "Ver cambios propuestos" }));
-    // Without a signal focus, Preparar opens on the proposal, not the advanced tools.
-    expect(onContinueToPrepare).toHaveBeenCalledWith();
+    expect(screen.getByRole("heading", { level: 2, name: "Datos y análisis" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Completitud global" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Perfil por columna" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Configuración del análisis" })).toBeVisible();
+    expect(screen.queryByText(/por corregir|cosas? que decides tú/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Ver cambios propuestos|Ver nulos/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Comparar con otro archivo", { selector: "summary span" }).closest("details")).not.toHaveAttribute("open");
   });
 });

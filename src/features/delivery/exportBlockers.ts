@@ -23,7 +23,7 @@ export function exportBlockers(flags: ExportBlockerFlags): string[] {
   return [
     flags.busy && "espera a que termine la operación en curso",
     flags.validationError && "corrige la regla marcada en el contrato",
-    failed.length > 0 && `corrige los datos en Preparar o ajusta ${ruleList(failed)}`,
+    failed.length > 0 && `corrige los datos en Limpiar o ajusta ${ruleList(failed)}`,
     flags.missingSqlServerKey && "elige al menos una columna clave para actualizar por clave",
     flags.needsPersonalDataConfirmation && "elige una protección de datos personales o confirma que los exportas sin proteger",
     flags.needsUnvalidatedConfirmation && "confirma que exportas sin validar",

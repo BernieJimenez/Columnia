@@ -1495,7 +1495,7 @@ impl ProjectStore {
         let explore_filters_json = (!workspace.explore_filters.is_empty())
             .then(|| serde_json::to_string(&workspace.explore_filters))
             .transpose()
-            .map_err(|_| "No se pudieron validar los filtros de Explorar.".to_owned())?;
+            .map_err(|_| "No se pudieron validar los filtros de Gráficos.".to_owned())?;
         let import_origin_json = workspace
             .import_origin
             .as_ref()
@@ -2441,10 +2441,10 @@ fn decode_workspace(stored: &StoredProject) -> Result<ProjectWorkspace, String> 
         .as_deref()
         .map(serde_json::from_str)
         .transpose()
-        .map_err(|_| "Los filtros de Explorar guardados no son válidos.".to_owned())?
+        .map_err(|_| "Los filtros de Gráficos guardados no son válidos.".to_owned())?
         .unwrap_or_default();
     crate::dataset::validate_explore_filters(&explore_filters)
-        .map_err(|_| "Los filtros de Explorar guardados no son válidos.".to_owned())?;
+        .map_err(|_| "Los filtros de Gráficos guardados no son válidos.".to_owned())?;
     // AUD-061: it is only a notice; a damaged one is dropped, not a reason to
     // refuse the project.
     let import_origin =

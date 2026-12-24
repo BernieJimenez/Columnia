@@ -11,6 +11,7 @@ export function HistoryBar({
   busy,
   latestChange,
   latestUnchanged = false,
+  announce = true,
   onUndo,
   onRedo,
 }: {
@@ -19,6 +20,8 @@ export function HistoryBar({
   latestChange?: string;
   /** The latest change touched nothing: the summary below belongs to the one before. */
   latestUnchanged?: boolean;
+  /** False when the caller has its own live region, outside this panel. */
+  announce?: boolean;
   onUndo: () => void;
   onRedo: () => void;
 }) {
@@ -156,9 +159,9 @@ export function HistoryBar({
       {/* The message is shown once, in the result line where the change was
           made; here it is only announced (one live region), and the visible
           block keeps the summary that line does not carry. */}
-      {latestChange && (
-        <div className={summaryShown ? "version-history__latest" : "visually-hidden"} role="status">
-          <span className="visually-hidden">{latestChange}</span>
+      {latestChange && (announce || summaryShown) && (
+        <div className={summaryShown ? "version-history__latest" : "visually-hidden"} role={announce ? "status" : undefined}>
+          {announce && <span className="visually-hidden">{latestChange}</span>}
           {summaryShown && status.lastChange != null && (
             <>
               <span>Último resultado</span>

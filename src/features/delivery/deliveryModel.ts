@@ -6,7 +6,6 @@ import type {
   QualityRule,
   QualityRuleKind,
   ImportOrigin,
-  PrivacyMode,
   SqlServerScriptOptions,
 } from "../../bridge";
 import { QUALITY_DATASET_COLUMN } from "../../bridge";
@@ -157,7 +156,6 @@ interface DeliveryFormatOption {
 interface DeliveryDestinationOption {
   id: DeliveryDestination;
   label: string;
-  description: string;
   formats: readonly DeliveryFormatOption[];
 }
 
@@ -165,7 +163,6 @@ export const DELIVERY_DESTINATIONS: readonly DeliveryDestinationOption[] = [
   {
     id: "file",
     label: "Archivo",
-    description: "CSV, Excel, Parquet y otros formatos",
     formats: [
       { format: "csv_excel", label: "CSV para Excel", description: "Se abre con doble clic en Excel: punto y coma, coma decimal y tildes correctas." },
       { format: "csv", label: "CSV", description: "Separado por comas, para otras herramientas. Si lo abrirás en Excel, elige «CSV para Excel»." },
@@ -180,7 +177,6 @@ export const DELIVERY_DESTINATIONS: readonly DeliveryDestinationOption[] = [
   {
     id: "sqlserver",
     label: "SQL Server",
-    description: "Con un script, por conexión o con BULK INSERT",
     formats: [
       { format: "sqlserver_script", label: "Script T-SQL", description: "Un .sql que ejecutas en SSMS o sqlcmd. Columnia no necesita conectarse al servidor." },
       { format: "sqlserver", label: "Conectar y escribir la tabla", description: "Columnia se conecta por ODBC y crea o completa la tabla directamente." },
@@ -190,7 +186,6 @@ export const DELIVERY_DESTINATIONS: readonly DeliveryDestinationOption[] = [
   {
     id: "powerbi",
     label: "Power BI",
-    description: "Exporta y lo abre en Power BI Desktop",
     formats: [
       { format: "parquet", label: "Parquet", description: "Recomendado: Power BI lee los tipos de columna sin adivinarlos." },
       { format: "csv", label: "CSV", description: "Power BI detectará los tipos al importarlo." },
@@ -200,7 +195,6 @@ export const DELIVERY_DESTINATIONS: readonly DeliveryDestinationOption[] = [
   {
     id: "database",
     label: "Otra base de datos",
-    description: "PostgreSQL o MySQL por ODBC",
     formats: [
       { format: "postgresql", label: "PostgreSQL", description: "Columnia se conecta por ODBC y crea o completa la tabla." },
       { format: "mysql", label: "MySQL", description: "Columnia se conecta por ODBC y crea o completa la tabla." },
@@ -224,21 +218,11 @@ interface DeliverySummaryItem {
   value: string;
 }
 
-interface DeliverySummaryInput {
-  /** The destination and format labels, as the cards and the select show them. */
-  destination: string;
-  format: string;
-  rowCount: number;
-  columnCount: number;
+interface DeliveryDetailsInput {
   /** Where the rows land in a database, already described; null for a file. */
   table: string | null;
   /** A direct database delivery: server, database and sign-in (`databaseConnectionSummary`). */
   connection?: readonly DeliverySummaryItem[];
-  quality:
-    | { kind: "rules"; count: number; status: "passed" | "failed" | "pending"; failedCount?: number }
-    | { kind: "unvalidated" };
-  privacyMode: PrivacyMode;
-  personalDataColumnCount: number;
   /** AUD-061: the dataset came from part of a database table, or had texts changed. */
   importOrigin?: ImportOrigin | null;
 }
@@ -331,53 +315,38 @@ export function databaseConnectionSummary(connection: DatabaseConnection | null)
   ];
 }
 
-/** The «Calidad» line says the truth about the contract: met, broken or not checked yet. */
-function qualitySummaryValue(quality: DeliverySummaryInput["quality"]): string {
-  if (quality.kind === "unvalidated") return "sin validar";
+type QualityLineInput =
+  | { kind: "rules"; count: number; status: "passed" | "failed" | "pending" | "invalid"; failedCount?: number }
+  /** `accepted`: «Exportar sin validar» was chosen or confirmed; `proposed`: checks Columnia suggests. */
+  | { kind: "unvalidated"; accepted: boolean; proposed: number };
+
+/** The «Calidad» line says the truth about the contract: met, broken, not checked yet or skipped. */
+export function qualityLine(quality: QualityLineInput): string {
+  if (quality.kind === "unvalidated") {
+    if (quality.accepted) return "Se exportará sin validar";
+    return quality.proposed > 0
+      ? `Sin reglas · Columnia propone ${plural(quality.proposed, "comprobación", "comprobaciones")}`
+      : "Sin reglas";
+  }
+  if (quality.status === "invalid") return "Hay una regla que corregir";
   if (quality.status === "passed") return plural(quality.count, "regla cumplida", "reglas cumplidas");
   if (quality.status === "failed") {
-    const failed = quality.failedCount ?? quality.count;
-    return failed === 1
-      ? "1 regla incumplida: corrige los datos o la regla antes de exportar"
-      : `${plural(failed, "regla", "reglas")} incumplidas: corrige los datos o las reglas antes de exportar`;
+    return plural(quality.failedCount ?? quality.count, "regla incumplida", "reglas incumplidas");
   }
-  return quality.count === 1
-    ? "1 regla, se comprueba al exportar"
-    : `${plural(quality.count, "regla", "reglas")}, se comprueban al exportar`;
+  return quality.count === 1 ? "1 regla se comprobará" : `${plural(quality.count, "regla", "reglas")} se comprobarán`;
 }
 
 /**
- * What the export will do, in a few lines beside its button (2026-11-01):
- * where the copy goes, which table, how many rows, what was validated and how
- * personal data leaves.
+ * The lines beside the export button that the sentence «filas · columnas · formato»
+ * does not cover, only when they apply: the server and table of a database
+ * delivery, and where a partial or altered import came from.
  */
-export function deliverySummary(input: DeliverySummaryInput): DeliverySummaryItem[] {
-  const items: DeliverySummaryItem[] = [
-    { label: "Destino", value: `${input.destination} · ${input.format}` },
+export function deliveryDetails(input: DeliveryDetailsInput): DeliverySummaryItem[] {
+  return [
+    ...(input.connection ?? []),
+    ...(input.table ? [{ label: "Tabla", value: input.table }] : []),
+    ...importOriginSummaryItems(input.importOrigin),
   ];
-  if (input.connection) items.push(...input.connection);
-  if (input.table) items.push({ label: "Tabla", value: input.table });
-  items.push({
-    label: "Datos",
-    value: `${plural(input.rowCount, "fila", "filas")} · ${plural(input.columnCount, "columna", "columnas")}`,
-  });
-  items.push(...importOriginSummaryItems(input.importOrigin));
-  items.push({
-    label: "Calidad",
-    value: qualitySummaryValue(input.quality),
-  });
-  const columns = plural(input.personalDataColumnCount, "columna", "columnas");
-  items.push({
-    label: "Datos personales",
-    value: input.personalDataColumnCount === 0
-      ? "no se detectaron"
-      : input.privacyMode === "mask"
-        ? `enmascarados en ${columns}`
-        : input.privacyMode === "hash"
-          ? `seudonimizados en ${columns}`
-          : `sin proteger en ${columns}`,
-  });
-  return items;
 }
 
 /** AUD-030: the problem with a remote target and the field it belongs to. */

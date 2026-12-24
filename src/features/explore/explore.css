@@ -9,7 +9,6 @@
 .explore__message { display: flex; flex: 1 1 14rem; flex-wrap: wrap; align-items: center; gap: 0 4px; min-width: 0; }
 .explore__summary { min-width: 0; margin: 0; }
 .explore__summary > span + span::before { content: " "; }
-.explore__hint { color: var(--text-secondary); font-size: .85rem; }
 .explore__customize { margin-left: auto; }
 .explore__custom { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 20px; padding: 14px 16px; border: 1px solid var(--border-subtle); border-radius: 10px; font-size: .85rem; }
 .explore__custom fieldset { flex: 1 1 100%; min-width: 0; margin: 0; padding: 0; border: 0; }

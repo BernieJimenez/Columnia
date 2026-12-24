@@ -17,6 +17,8 @@ import {
   createReadyDatasetStatus,
   dateLikeTextColumns,
   delimitedHeaderInspection,
+  directLoadDecision,
+  directLoadInspection,
   needsResourcePreflight,
   requestDatasetLoadCancellation,
   restoreDatasetAfterLoadFailure,
@@ -312,5 +314,116 @@ describe("modelo de Cargar sin cubrir (QA-38)", () => {
     expect(recoverDatasetLoadCancellationFailure(loading, "no respondió")).toMatchObject({ cancelRequested: false, cancellationError: "no respondió" });
     const idle = { kind: "idle" } as never;
     expect(recoverDatasetLoadCancellationFailure(idle, "x")).toBe(idle);
+  });
+});
+
+describe("decisión de carga directa", () => {
+  const source = (overrides: Partial<DatasetSourceInspection> = {}): DatasetSourceInspection => ({
+    selectionId: "directa",
+    fileName: "ventas.csv",
+    fileSizeBytes: 100,
+    format: "csv",
+    sheets: [],
+    defaultSheetId: null,
+    isCompressedContainer: false,
+    resourceEstimate: { processingPath: "inMemory", estimatedMaterializationRamBytes: 1, estimatedTemporaryDiskBytes: 1 },
+    ...overrides,
+  });
+  const book = (overrides: Partial<DatasetSourceInspection> = {}) => source({
+    format: "excel",
+    isCompressedContainer: true,
+    sheets: [{ id: "s1", name: "Hoja1", hidden: false, mergedCellCount: 0 }],
+    ...overrides,
+  });
+  const columns = (names: string[]) => names.map((name) => ({ name, dataType: "String" }));
+  const review = (names = ["cliente", "total"], rows = [["Ana", "10.5"]], raw: Array<string | null> = names) => ({
+    delimiter: ",",
+    firstRow: { headerMode: "firstRow" as const, columns: columns(names), rows, includesFirstRow: false, sampleTruncated: false },
+    generated: { headerMode: "generated" as const, columns: columns(raw.map((_, i) => `column_${i + 1}`)), rows: [raw as string[], ...rows], includesFirstRow: true, sampleTruncated: false },
+  });
+  const schema = (names = ["cliente", "total"]) => ({ rowCount: 1, columns: columns(names), schemaMismatch: null });
+  const direct = (input: DatasetSourceInspection, patch: object = {}, header: ReturnType<typeof review> | null = review()) => {
+    const state = directLoadInspection(workbookInspection(input));
+    return directLoadDecision({ ...state, headerReview: header, schemaPreview: schema(), ...patch } as typeof state);
+  };
+
+  it("carga sin preguntar un CSV, un Excel de una hoja, un Parquet y un JSON sin dudas", () => {
+    expect(direct(source())).toBe("load");
+    expect(direct(source({ format: "tsv" }))).toBe("load");
+    expect(direct(book(), {}, null)).toBe("load");
+    expect(direct(source({ format: "parquet" }), {}, null)).toBe("load");
+    expect(direct(source({ format: "json" }), {}, null)).toBe("load");
+  });
+
+  it("espera mientras faltan los encabezados o el esquema", () => {
+    expect(direct(source(), {}, null)).toBe("wait");
+    expect(direct(source(), { headerReviewLoading: true })).toBe("wait");
+    expect(direct(source(), { schemaPreview: null })).toBe("wait");
+    expect(direct(source(), { schemaPreviewLoading: true })).toBe("wait");
+    expect(direct(book(), { schemaPreview: null }, null)).toBe("wait");
+    expect(direct(source({ format: "parquet" }), { schemaPreview: null }, null)).toBe("wait");
+  });
+
+  it("no decide nada si no es una carga directa", () => {
+    expect(directLoadDecision({ kind: "idle" })).toBeNull();
+    expect(directLoadDecision(workbookInspection(source()))).toBeNull();
+  });
+
+  it.each([
+    ["error de lectura", { error: "no se pudo" }],
+    ["codificación heredada", { schemaPreviewError: `${LEGACY_ENCODING_PREFIX}x` }],
+    ["perfil guardado aplicable", { profileCanBeApplied: true }],
+    ["esquema distinto", { schemaPreview: { ...schema(), schemaMismatch: { code: "importProfileSchemaMismatch", missingColumns: ["a"], addedColumns: [], changedTypes: [] } } }],
+    ["columnas sin convertir", { schemaPreview: { ...schema(), unconvertedColumns: [{ column: "total", convention: "number", invalidCount: 1, example: "x" }] } }],
+    ["filas de título", { schemaPreview: { ...schema(), titleRowCount: 1 } }],
+  ])("pregunta por %s", (_, patch) => {
+    expect(direct(source(), patch)).toBe("review");
+  });
+
+  it("pregunta si el archivo es grande o se lee por bloques", () => {
+    const sourceBacked = { processingPath: "sourceBacked" as const, estimatedMaterializationRamBytes: 1, estimatedTemporaryDiskBytes: null };
+    for (const make of [source, book]) {
+      expect(direct(make({ fileSizeBytes: 64 * 1024 * 1024 }))).toBe("review");
+      expect(direct(make({ resourceEstimate: sourceBacked }))).toBe("review");
+    }
+    expect(direct(source({ isCompressedContainer: true }))).toBe("review");
+  });
+
+  it("pregunta si el libro tiene varias hojas, alguna oculta o ninguna", () => {
+    const sheet = { id: "s1", name: "Hoja1", hidden: false, mergedCellCount: 0 };
+    expect(direct(book({ sheets: [sheet, { ...sheet, id: "s2" }] }))).toBe("review");
+    expect(direct(book({ sheets: [{ ...sheet, hidden: true }] }))).toBe("review");
+    expect(direct(book({ sheets: [] }))).toBe("review");
+  });
+
+  it.each([
+    ["una sola columna", review(["cliente;total"], [["Ana;10"]])],
+    ["ninguna fila de datos", review(["cliente", "total"], [])],
+    ["encabezado vacío", review(["cliente", "column_2"], [["Ana", "1"]], ["cliente", null])],
+    ["nombre repetido por el motor", review(["total", "total_duplicated_0"], [["1", "2"]], ["total", "total"])],
+    ["número como encabezado", review(["cliente", "2024"])],
+    ["fecha como encabezado", review(["cliente", "31/12/2024"])],
+    ["nombre generado", review(["cliente", "column_2"])],
+    ["fila de título", review(["Informe anual", "column_2", "column_3"], [["a", "b", "c"]], ["Informe anual", null, null])],
+    ["carácter de sustituci\u00f3n en un nombre", review(["cliente", "ciudad\uFFFD"])],
+    ["mojibake en una celda", review(["cliente", "ciudad"], [["Ana", "BogotÃ¡"]])],
+    ["coma decimal", review(["cliente", "total"], [["Ana", "1.234,56"], ["Eva", "12,5"]])],
+  ])("pregunta por %s", (_, header) => {
+    expect(direct(source(), {}, header)).toBe("review");
+  });
+
+  it("no confunde una coma decimal aislada ni un nombre con número final", () => {
+    expect(direct(source(), {}, review(["cliente", "nota"], [["Ana", "1,5"], ["Eva", "sin nota"], ["Luis", "otra"]]))).toBe("load");
+    expect(direct(source(), {}, review(["ventas_1", "ventas_2"], [["a", "b"]]))).toBe("load");
+  });
+
+  it.each([
+    ["sin filas", { ...schema(), rowCount: 0 }],
+    ["sin columnas", schema([])],
+    ["encabezado repetido", schema(["total", "total_2"])],
+    ["número como encabezado", schema(["cliente", "10,5"])],
+    ["nombre generado", schema(["cliente", "column_2"])],
+  ])("pregunta por un Excel %s", (_, preview) => {
+    expect(direct(book(), { schemaPreview: preview }, null)).toBe("review");
   });
 });

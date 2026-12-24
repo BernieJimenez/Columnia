@@ -141,7 +141,7 @@ que es pseudonimización, no anonimización: valores predecibles pueden probarse
 por diccionario. La salida debe revisarse antes de compartirla. Las pruebas
 verifican hashes coherentes entre las rutas eager y source-backed para texto,
 enteros, flotantes, fechas y timestamps.
-Las consultas `JOIN` compatibles de Revisar pueden registrar un `DataFrame`
+Las consultas `JOIN` compatibles de la consulta SQL pueden registrar un `DataFrame`
 activo junto con el snapshot Parquet de la comparación. Así se evita cargar de
 nuevo todas las filas comparadas cuando el activo ya está transformado; si la
 fuente no es compatible, se conserva el fallback materializado.

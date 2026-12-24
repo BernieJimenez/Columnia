@@ -1041,7 +1041,7 @@ fn duckdb_tsql_value(value: ValueRef<'_>) -> Result<crate::tsql_script::TsqlValu
         // already cast them to VARCHAR, so they arrive as `Text`.
         other => {
             return Err(format!(
-                "SQL Server no admite una columna de tipo {:?}; conviértela a texto en Preparar.",
+                "SQL Server no admite una columna de tipo {:?}; conviértela a texto en Limpiar.",
                 other.data_type()
             ))
         }

@@ -177,6 +177,11 @@ function getStateStatus(): HTMLElement {
   return status;
 }
 
+/** The folded «Calidad» line, the only part of the block in view until «Cambiar». */
+function qualitySummary(): HTMLElement {
+  return document.querySelector<HTMLElement>(".delivery-quality > summary")!;
+}
+
 describe("compuerta de calidad y editor de reglas (QA-11)", () => {
   it("vuelve a validar al exportar cuando el resultado quedó desactualizado", async () => {
     const validate = vi.spyOn(bridge, "validateQualityRules").mockResolvedValue(passingNotNull);
@@ -395,7 +400,7 @@ describe("comprobaciones propuestas en Entregar", () => {
 
     expect(screen.queryByRole("group", { name: /Columnia propone/ })).not.toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /^Validar calidad/ })).toBeChecked();
-    expect(screen.getByText("2 reglas se comprobarán antes de guardar la copia.")).toBeInTheDocument();
+    expect(qualitySummary()).toHaveTextContent("2 reglas se comprobarán");
     expect(screen.getByRole("button", { name: "Validar y exportar CSV" })).not.toHaveAttribute("aria-disabled", "true");
   });
 
@@ -405,10 +410,10 @@ describe("comprobaciones propuestas en Entregar", () => {
     fireEvent.click(within(proposal).getByRole("checkbox", { name: /estado/ }));
     fireEvent.click(within(proposal).getByRole("checkbox", { name: /único|unique|repet/i }));
     fireEvent.click(within(proposal).getByRole("button", { name: "Usar esta comprobación" }));
-    expect(screen.getByText("1 regla se comprobará antes de guardar la copia.")).toBeInTheDocument();
+    expect(qualitySummary()).toHaveTextContent("1 regla se comprobará");
 
     fireEvent.click(screen.getByRole("button", { name: "Añadir las 2 comprobaciones sugeridas que faltan" }));
-    expect(screen.getByText("3 reglas se comprobarán antes de guardar la copia.")).toBeInTheDocument();
+    expect(qualitySummary()).toHaveTextContent("3 reglas se comprobarán");
     expect(screen.queryByRole("button", { name: /sugeridas que faltan|sugerida que falta/ })).not.toBeInTheDocument();
   });
 
@@ -612,7 +617,6 @@ describe("señales de datos personales en Entregar", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Protección de datos personales" }), { target: { value: "mask" } });
 
     expect(screen.queryByRole("checkbox", { name: /sin enmascarar ni aplicar hash/ })).not.toBeInTheDocument();
-    expect(screen.getByText("La protección elegida se aplicará a estas columnas en la copia.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
     expect(onExport).toHaveBeenCalledWith(expect.objectContaining({ privacyMode: "mask" }));
   });
@@ -1228,7 +1232,7 @@ describe("DeliveryPhase", () => {
     });
   });
 
-  it("un contrato fallido ofrece Corregir en Preparar si hay adónde ir", () => {
+  it("un contrato fallido ofrece Corregir en Limpiar si hay adónde ir", () => {
     const onReview = vi.fn();
     render(<DeliveryPhase
       dataset={dataset}
@@ -1243,7 +1247,7 @@ describe("DeliveryPhase", () => {
       onCancelExport={vi.fn()}
       onReviewPreparation={onReview}
     />);
-    fireEvent.click(screen.getByRole("button", { name: "Corregir en Preparar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Corregir en Limpiar" }));
     expect(onReview).toHaveBeenCalledOnce();
   });
 
@@ -1254,7 +1258,7 @@ describe("DeliveryPhase", () => {
       rules: [{ column: "total", kind: "not_null", maxInvalid: 0 }],
       gate: { kind: "idle" },
     }} />);
-    expect(screen.queryByRole("button", { name: "Corregir en Preparar" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Corregir en Limpiar" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Validar y exportar CSV" }));
     const title = await screen.findByRole("heading", { name: "Contrato fallido" });
     await waitFor(() => expect(title).toHaveFocus());
@@ -1276,24 +1280,23 @@ describe("DeliveryPhase", () => {
     const title = await screen.findByRole("heading", { name: "Contrato fallido" });
     await waitFor(() => expect(title).toHaveFocus());
     expect(reason).toHaveAttribute("aria-live", "off");
-    expect(reason).toHaveTextContent("corrige los datos en Preparar o ajusta la regla 1");
-    // The summary beside the button says the contract failed instead of «se comprueban al exportar».
-    expect(screen.getByText("Calidad").nextElementSibling)
-      .toHaveTextContent("1 regla incumplida: corrige los datos o la regla antes de exportar");
+    expect(reason).toHaveTextContent("corrige los datos en Limpiar o ajusta la regla 1");
+    // The «Calidad» line says the contract failed instead of «se comprobará».
+    expect(qualitySummary()).toHaveTextContent("1 regla incumplida");
     fireEvent.blur(title);
     expect(reason).not.toHaveAttribute("aria-live");
   });
 
-  it("«Vas a exportar» dice la verdad de la calidad: sin validar aún, concordancia singular y aprobado", async () => {
+  it("la línea «Calidad» dice la verdad: sin validar aún, concordancia singular y aprobado", async () => {
     vi.spyOn(bridge, "validateQualityRules").mockResolvedValue(passingNotNull);
     render(<DeliveryHarness onExport={vi.fn()} initialContract={{
       kind: "with_contract",
       rules: [{ column: "total", kind: "not_null", maxInvalid: 0 }],
       gate: { kind: "idle" },
     }} />);
-    expect(screen.getByText("Calidad").nextElementSibling).toHaveTextContent("1 regla, se comprueba al exportar");
+    expect(qualitySummary()).toHaveTextContent("1 regla se comprobará");
     fireEvent.click(screen.getByRole("button", { name: "Validar y exportar CSV" }));
-    await waitFor(() => expect(screen.getByText("Calidad").nextElementSibling).toHaveTextContent("1 regla cumplida"));
+    await waitFor(() => expect(qualitySummary()).toHaveTextContent("1 regla cumplida"));
   });
 
   it("«Validar calidad» solo dice «Recomendado» si Columnia propone comprobaciones", () => {
@@ -1759,7 +1762,7 @@ describe("DeliveryPhase", () => {
     const validateButton = screen.getByRole("button", { name: "Validar y exportar CSV" });
     expect(validateButton).toHaveAttribute("aria-disabled", "true");
     expect(document.getElementById("export-blocked-reason"))
-      .toHaveTextContent("Para exportar, corrige los datos en Preparar o ajusta la regla 1.");
+      .toHaveTextContent("Para exportar, corrige los datos en Limpiar o ajusta la regla 1.");
     fireEvent.click(validateButton);
     expect(bridge.validateQualityRules).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Revisar regla 1" }));
@@ -1862,7 +1865,7 @@ describe("DeliveryPhase", () => {
     expect(again).toHaveClass("secondary-action");
     expect(again).not.toHaveClass("primary-action");
     expect(screen.getByRole("button", { name: "Abrir carpeta" })).toHaveClass("primary-action");
-    fireEvent.click(within(result).getByText("Ver los cambios de Preparar incluidos (2)"));
+    fireEvent.click(within(result).getByText("Ver los cambios de Limpiar incluidos (2)"));
     expect(within(result).getByText("Espacios exteriores recortados")).toBeInTheDocument();
     const openLastExport = vi.spyOn(bridge, "openLastExport").mockResolvedValue(undefined);
     fireEvent.click(screen.getByRole("button", { name: "Abrir carpeta" }));
@@ -2173,34 +2176,81 @@ describe("DeliveryPhase", () => {
 });
 
 describe("recorrido en una columna (2026-11-14)", () => {
-  it("muestra los cuatro pasos numerados en orden y a la vez, sin «Siguiente»", () => {
+  it("no numera pasos ni pide «Siguiente»", () => {
     render(<DeliveryHarness onExport={vi.fn()} />);
-    const steps = screen.getAllByRole("heading", { level: 3 })
-      .map((heading) => heading.textContent ?? "")
-      .filter((text) => /^\d\. /.test(text));
-    expect(steps).toEqual(["1. Destino", "2. Reglas de calidad", "3. Formato y protección", "4. Confirmar y exportar"]);
-    for (const step of steps) {
-      expect(screen.getByRole("region", { name: step })).toBeInTheDocument();
-    }
+    expect(screen.getByRole("heading", { level: 2, name: "Guarda una copia" })).toBeInTheDocument();
+    const numbered = screen.getAllByRole("heading").filter((heading) => /^\d\. /.test(heading.textContent ?? ""));
+    expect(numbered).toEqual([]);
     expect(screen.queryByRole("button", { name: /^Siguiente/ })).not.toBeInTheDocument();
-    expect(document.querySelector(".delivery-layout")).toBeNull();
   });
 
-  it("el resumen y el único botón primario están en el paso 4, el botón después del resumen", () => {
+  it("el único botón primario va después de la frase de lo que se exporta", () => {
     render(<DeliveryHarness onExport={vi.fn()} />);
-    const confirm = screen.getByRole("region", { name: "4. Confirmar y exportar" });
     const primaries = document.querySelectorAll(".primary-action");
     expect(primaries).toHaveLength(1);
-    expect(confirm).toContainElement(primaries[0] as HTMLElement);
-    const summary = within(confirm).getByRole("region", { name: "Vas a exportar" });
+    const summary = screen.getByRole("region", { name: "Vas a exportar" });
+    expect(summary).toHaveTextContent("2 filas · 4 columnas · CSV");
+    expect(summary).toHaveTextContent("El original no se modifica.");
+    expect(summary.querySelector("dl")).toBeNull();
     expect(summary.compareDocumentPosition(primaries[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // No fixed copy of the button and no height published for one.
     expect(document.documentElement.style.getPropertyValue("--delivery-commit-height")).toBe("");
   });
+});
 
-  it("con una base de datos de destino el paso 3 se llama «Formato y conexión»", () => {
+describe("Entregar en una pantalla (tres pasos)", () => {
+  const rules: QualityRule[] = [{ column: "total", kind: "not_null", maxInvalid: 0 }];
+  const fold = (name: string) => document.querySelector<HTMLDetailsElement>(`details.delivery-${name}`)!;
+
+  it("pliega «Cambiar» y «Más opciones», y la línea «Calidad» dice el estado", () => {
+    render(<DeliveryHarness onExport={vi.fn()} initialContract={{ kind: "with_contract", rules, gate: { kind: "idle" } }} />);
+    expect(fold("quality").open).toBe(false);
+    expect(fold("more").open).toBe(false);
+    expect(qualitySummary()).toHaveTextContent("Calidad 1 regla se comprobará");
+    expect(screen.getByRole("button", { name: "Editar reglas" })).not.toBeVisible();
+    expect(screen.getByRole("button", { name: "Validar y exportar CSV" })).toBeVisible();
+  });
+
+  it("deja a la vista la confirmación de exportar sin validar", () => {
     render(<DeliveryHarness onExport={vi.fn()} />);
-    fireEvent.click(screen.getByRole("radio", { name: /^Otra base de datos/ }));
-    expect(screen.getByRole("heading", { level: 3, name: "3. Formato y conexión" })).toBeInTheDocument();
+    expect(qualitySummary()).toHaveTextContent("Sin reglas");
+    const confirmation = screen.getByRole("checkbox", { name: "Confirmo que quiero exportar sin validar la calidad" });
+    expect(confirmation).toBeVisible();
+    expect(confirmation).not.toBeChecked();
+    fireEvent.click(confirmation);
+    expect(qualitySummary()).toHaveTextContent("Se exportará sin validar");
+  });
+
+  it("deja fuera del desplegable la regla inválida y el contrato fallido, y «Revisar regla» lo abre", () => {
+    const failing: QualityRule[] = [{ column: "total", kind: "regex", pattern: "" }];
+    const { unmount } = render(<DeliveryHarness onExport={vi.fn()} initialContract={{ kind: "with_contract", rules: failing, gate: { kind: "idle" } }} />);
+    expect(screen.getByRole("alert")).toBeVisible();
+    expect(qualitySummary()).toHaveTextContent("Hay una regla que corregir");
+    unmount();
+
+    render(<DeliveryHarness onExport={vi.fn()} initialContract={{ kind: "with_contract", rules, gate: { kind: "ready", result: failingNotNull } }} />);
+    expect(screen.getByRole("heading", { name: "Contrato fallido" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Revisar regla 1" }));
+    expect(fold("quality").open).toBe(true);
+    expect(document.activeElement).toBe(document.getElementById("quality-rule-1"));
+  });
+
+  it("sin columnas detectadas la protección queda en «Más opciones» y no hay sección de datos personales", () => {
+    render(<DeliveryHarness onExport={vi.fn()} />);
+    const select = screen.getByRole("combobox", { name: "Protección de datos personales" });
+    expect(fold("more")).toContainElement(select);
+    expect(screen.queryByRole("region", { name: "Datos personales" })).not.toBeInTheDocument();
+    fireEvent.change(select, { target: { value: "mask" } });
+    expect(screen.getByRole("combobox", { name: "Protección de datos personales" })).toBe(select);
+    expect(fold("more").querySelector("summary")).toHaveTextContent("protección de datos activada");
+  });
+
+  it("con columnas detectadas muestra protección y confirmación sin marcar, fuera de los desplegables", () => {
+    render(<DeliveryHarness onExport={vi.fn()} personalDataColumns={["email"]} />);
+    const section = screen.getByRole("region", { name: "Datos personales" });
+    expect(section).toHaveTextContent("email");
+    expect(section).toContainElement(screen.getByRole("combobox", { name: "Protección de datos personales" }));
+    expect(within(section).getByRole("checkbox", { name: /sin enmascarar ni aplicar hash/ })).not.toBeChecked();
+    expect(fold("more")).not.toContainElement(section);
   });
 });

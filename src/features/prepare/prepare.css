@@ -1,0 +1,36 @@
+/* Limpiar: the proposal as plain rows, the decisions left, and the tools opened from «Más».
+   Selectors are doubled on purpose: they must beat the shared card styles whatever the load order. */
+.prepare-proposal .prepare-proposal__list { gap: 0; border-top: 1px solid var(--border-subtle); }
+.prepare-proposal .prepare-proposal__item { gap: 0; padding: 0; border: 0; border-bottom: 1px solid var(--border-subtle); border-radius: 0; background: transparent; }
+.prepare-proposal .prepare-proposal__row label { display: flex; align-items: center; min-width: 0; min-height: 44px; font-size: 1rem; overflow-wrap: anywhere; }
+.prepare-proposal .prepare-proposal__hint { margin: 0 0 6px 34px; }
+.prepare-proposal__detail { margin: 0 0 8px 34px; }
+.prepare-proposal__detail > p { margin: 0 0 6px; color: var(--text-secondary); font-size: .9rem; }
+.prepare-proposal__item > .prepare-proposal__date-order { margin: 0 0 8px 34px; }
+.workspace .prepare-proposal .prepare-proposal__link {
+  min-width: 44px; min-height: 44px; padding: 0 4px; border: 0; border-radius: 2px; background: transparent;
+  color: var(--accent); font: inherit; font-size: .9rem; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+}
+.workspace .prepare-proposal .prepare-proposal__link:hover { color: var(--text-primary); }
+.workspace .prepare-proposal .prepare-proposal__link[aria-disabled="true"] { color: var(--disabled-text); cursor: not-allowed; }
+.prepare-proposal__link:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+
+/* The result already offers «Continuar a Entregar» as its primary action. */
+.workspace--prepare:has(#prepare-result-title) .flow-footer { display: none; }
+
+.prepare-decide { max-width: 860px; margin-top: 20px; border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle); }
+.prepare-decide > summary { min-height: 44px; padding: 12px 4px; font-weight: 600; cursor: pointer; }
+.prepare-decide > summary:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.prepare-decide ul { margin: 0; padding: 0; list-style: none; }
+.prepare-decide li { display: grid; justify-items: start; gap: 2px; padding: 10px 4px; border-top: 1px solid var(--border-subtle); }
+.prepare-decide li strong { overflow-wrap: anywhere; }
+.prepare-decide li span { color: var(--text-secondary); font-size: .875rem; line-height: 1.4; }
+
+.prepare-frame__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.prepare-frame__head h3 { margin: 0; font-size: 1.25rem; }
+.prepare-frame__head h3:focus-visible, .prepare-layout__aside:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.prepare-frame__close { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+[id^="prepare-tool-"] { scroll-margin-top: calc(var(--topbar-height, 88px) + 16px); }
+/* Without the history beside it there is no second column. */
+.prepare-layout.prepare-layout--single { grid-template-columns: minmax(0, 1fr); }
+.prepare-layout.prepare-layout--single .prepare-layout__aside { position: static; max-height: none; max-width: 860px; }

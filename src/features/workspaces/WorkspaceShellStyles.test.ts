@@ -18,9 +18,7 @@ describe("estilos del shell", () => {
     expect(shell).toMatch(/\.flow-nav__copy strong\s*\{[^}]*overflow-wrap:\s*normal/);
   });
 
-  it("en compacto «Revisar de nuevo» se ve como punto y subrayado discontinuo, y el ✓ sobrevive bajo 700 px (AUD-065)", () => {
-    expect(shell).toMatch(/\.flow-nav__item:has\(\.flow-nav__badge\)::after\s*\{[^}]*position:\s*absolute[^}]*background:\s*var\(--accent\)/);
-    expect(shell).toMatch(/\.flow-nav__copy:has\(\.flow-nav__badge\) strong\s*\{[^}]*text-decoration:\s*underline dashed/);
+  it("el ✓ de un paso terminado sobrevive bajo 700 px (AUD-065)", () => {
     expect(shell).toMatch(/@media \(max-width: 700px\)\s*\{[^@]*\.flow-nav__item--complete \.flow-nav__marker\s*\{[^}]*display:\s*block[^}]*position:\s*absolute/);
   });
 

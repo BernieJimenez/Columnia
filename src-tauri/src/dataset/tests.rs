@@ -23799,7 +23799,7 @@ fn comparing_a_file_with_its_prepared_copy_has_no_conflicts() {
         error.contains("'id' es un número entero en el dataset activo y texto en el comparado"),
         "{error}"
     );
-    assert!(error.contains("Preparar"), "{error}");
+    assert!(error.contains("Limpiar"), "{error}");
 }
 
 /// FUN-41: the result says how the compared file was read.

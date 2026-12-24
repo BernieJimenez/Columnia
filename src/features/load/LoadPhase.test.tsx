@@ -9,6 +9,7 @@ import {
   completeDelimitedHeaderReview,
   completeSchemaPreview,
   delimitedHeaderInspection,
+  directLoadInspection,
   LEGACY_ENCODING_PREFIX,
   workbookInspection,
 } from "./loadModel";
@@ -100,7 +101,9 @@ describe("LoadPhase", () => {
 
     const sources = screen.getByRole("group", { name: "¿De dónde vienen los datos?" });
     expect(within(sources).getAllByRole("radio").map((radio) => radio.getAttribute("value")))
-      .toEqual(["file", "database", "sample", "project"]);
+      .toEqual(["file", "database", "project"]);
+    const samples = screen.getByText("Datos de ejemplo").closest("details");
+    expect(samples).not.toHaveAttribute("open");
     expect(screen.getByRole("radio", { name: /^Archivo/ })).toBeChecked();
     expect(screen.getByRole("button", { name: "Elegir archivo" })).toBeInTheDocument();
     expect(screen.queryByText("Panel de SQL Server")).not.toBeInTheDocument();
@@ -281,17 +284,15 @@ describe("LoadPhase", () => {
     );
 
     expect(screen.getByRole("heading", { name: "Elige un archivo o arrástralo a esta ventana" })).toBeInTheDocument();
-    expect(screen.getByText(/de 512 MiB o más se leen por bloques/)).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Elegir hoja de libro.xlsx" })).toHaveAttribute(
       "aria-describedby",
       "sheet-description",
     );
     const summary = within(screen.getByRole("region", { name: "Resumen antes de cargar" }));
-    expect(summary.getByText(/2[.,]0 KiB/)).toBeInTheDocument();
-    expect(summary.getByText("Enero")).toBeInTheDocument();
+    expect(summary.getAllByText(/2[.,]0 KiB/)[0]).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Hoja" })).toHaveDisplayValue("Enero");
     expect(screen.getByRole("radio", { name: "Usar la primera fila como encabezados" })).toBeChecked();
-    expect(screen.getByText(/tipos se calculan .* antes de cargar/)).toBeInTheDocument();
-    expect(screen.getByText(/pueden ocupar bastante más memoria/)).toBeInTheDocument();
+    expect(screen.getByText(/puede ocupar bastante más memoria/)).toBeInTheDocument();
     const resourceSummary = screen.getByRole("region", { name: "Estimación de recursos" });
     expect(resourceSummary).toHaveTextContent("Aprox. 256 MiB (4 veces el archivo + 256 MiB)");
     expect(within(resourceSummary).getByText(/Copia de trabajo e historial inicial/)).toBeInTheDocument();
@@ -431,9 +432,7 @@ describe("LoadPhase", () => {
         {...loadPhaseProps({ sampleDatasets: samples, onSelectSample })}
       />,
     );
-    fireEvent.click(screen.getByRole("radio", { name: /^Ejemplo/ }));
-
-    expect(screen.getByRole("heading", { name: "Explora con un dataset de ejemplo" })).toBeInTheDocument();
+    expect(screen.getByText("Datos de ejemplo").closest("details")).not.toHaveAttribute("open");
     fireEvent.click(screen.getByRole("button", { name: /Clientes · señales de calidad/ }));
     expect(onSelectSample).toHaveBeenCalledWith("quality");
   });
@@ -471,8 +470,7 @@ describe("LoadPhase", () => {
       />,
     );
 
-    const summary = within(screen.getByRole("region", { name: "Resumen antes de cargar" }));
-    expect(summary.getByText("Febrero")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Hoja" })).toHaveDisplayValue("Febrero");
     expect(screen.getByRole("radio", { name: "Generar encabezados (column_1, column_2…)" })).toBeChecked();
   });
 
@@ -499,9 +497,9 @@ describe("LoadPhase", () => {
     );
 
     const dialog = screen.getByRole("dialog", { name: "Memoria y disco que usará la carga" });
-    expect(within(dialog).getByText(/Por bloques: cada operación lee desde el disco/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Por bloques, desde el disco/)).toBeInTheDocument();
     expect(dialog).toHaveTextContent(localeText("Aprox. 2.3 GiB"));
-    expect(within(dialog).getByText(/no crea otra copia de los datos/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/No crea otra copia/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Continuar con la carga" }));
     expect(onResourcePreflightAction).toHaveBeenCalledWith({ kind: "confirmed" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
@@ -521,9 +519,9 @@ describe("LoadPhase: ramas de error, cancelación, codificación y perfil (QA-12
     const onDismissPreviousExit = vi.fn();
     const view = render(<LoadPhase {...loadPhaseProps({ previousExitUnclean: true, onDismissPreviousExit })} lastSavedProject={undefined} />);
     expect(screen.getByRole("heading", { name: "La sesión anterior se cerró de forma inesperada" })).toBeInTheDocument();
-    expect(screen.getByText(/Si guardaste uno, puedes recuperarlo/)).toBeInTheDocument();
+    expect(screen.getByText(/Lo que no estaba guardado se perdió/)).toBeInTheDocument();
     view.rerender(<LoadPhase {...loadPhaseProps({ previousExitUnclean: true, onDismissPreviousExit })} lastSavedProject={null} />);
-    expect(screen.getByText(/No había ningún proyecto guardado/)).toBeInTheDocument();
+    expect(screen.getByText(/No había proyectos guardados/)).toBeInTheDocument();
     view.rerender(<LoadPhase
       {...loadPhaseProps({ previousExitUnclean: true, onDismissPreviousExit })}
       lastSavedProject={{ name: "Ventas", updatedAt: "2026-10-02T10:00:00Z" }}
@@ -808,7 +806,6 @@ describe("LoadPhase: ramas de error, cancelación, codificación y perfil (QA-12
     fireEvent.change(screen.getByRole("combobox", { name: "Separador" }), { target: { value: "|" } });
     fireEvent.click(screen.getByRole("button", { name: "Volver a leer" }));
     view.rerender(<LoadPhase {...minimal} inspection={{ kind: "idle" }} sampleDatasets={[{ id: "s", name: "Clientes de prueba", format: "csv", description: "d" }]} />);
-    fireEvent.click(screen.getByRole("radio", { name: /^Ejemplo/ }));
     fireEvent.click(screen.getByRole("button", { name: /Clientes de prueba/ }));
     expect(screen.getByRole("button", { name: /Clientes de prueba/ })).toBeEnabled();
   });
@@ -910,14 +907,12 @@ describe("LoadPhase: ramas de error, cancelación, codificación y perfil (QA-12
     expect(select).not.toBeDisabled();
     fireEvent.click(select);
     expect(onSelect).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("radio", { name: /^Ejemplo/ }));
     const sample = screen.getByRole("button", { name: /Clientes/ });
     expect(sample).toBeDisabled();
     expect(sample).toHaveAttribute("aria-describedby", "busy-reason");
 
     rerender(<LoadPhase {...loadPhaseProps({ disabled: false, onSelect, onSelectSample, sampleDatasets })} />);
     expect(screen.getByRole("button", { name: /Clientes/ })).not.toHaveAttribute("aria-describedby");
-    fireEvent.click(screen.getByRole("radio", { name: /^Archivo/ }));
     const ready = screen.getByRole("button", { name: "Elegir archivo" });
     expect(ready).not.toHaveAttribute("aria-disabled");
     expect(ready).not.toHaveAttribute("aria-describedby");
@@ -941,7 +936,7 @@ describe("LoadPhase: dataset cargado, errores, atajo y diálogo (crítica del 20
     pageLoading: false,
   };
 
-  it("con un dataset pone nombre, cifras y «Continuar a Revisar» arriba, y debajo «Cambiar de datos»", () => {
+  it("con un dataset pone nombre, cifras y «Continuar a Limpiar» arriba, y debajo «Cambiar de datos»", () => {
     const onContinue = vi.fn();
     render(
       <LoadPhase
@@ -956,7 +951,7 @@ describe("LoadPhase: dataset cargado, errores, atajo y diálogo (crítica del 20
     expect(header?.nextElementSibling).toBe(metrics);
     const primaries = document.querySelectorAll(".primary-action");
     expect(primaries).toHaveLength(1);
-    const toReview = within(header as HTMLElement).getByRole("button", { name: "Continuar a Revisar" });
+    const toReview = within(header as HTMLElement).getByRole("button", { name: "Continuar a Limpiar" });
     expect(primaries[0]).toBe(toReview);
     fireEvent.click(toReview);
     expect(onContinue).toHaveBeenCalledOnce();
@@ -976,19 +971,19 @@ describe("LoadPhase: dataset cargado, errores, atajo y diálogo (crítica del 20
     fireEvent.click(screen.getByRole("radio", { name: /^Base de datos/ }));
     expect(screen.queryByRole("button", { name: "Elegir otro archivo" })).not.toBeInTheDocument();
     expect(screen.queryByText(/También puedes arrastrar/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Continuar a Revisar" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continuar a Limpiar" })).toBeInTheDocument();
   });
 
-  it("deshabilita «Continuar a Revisar» con el motivo mientras hay trabajo en curso", () => {
+  it("deshabilita «Continuar a Limpiar» con el motivo mientras hay trabajo en curso", () => {
     render(<LoadPhase {...loadPhaseProps({ onContinue: () => undefined, continueDisabled: true })} datasetStatus={loaded} />);
-    const toReview = screen.getByRole("button", { name: "Continuar a Revisar" });
+    const toReview = screen.getByRole("button", { name: "Continuar a Limpiar" });
     expect(toReview).toBeDisabled();
     expect(toReview).toHaveAttribute("aria-describedby", "busy-reason");
   });
 
   it("sin dataset no ofrece continuar", () => {
     render(<LoadPhase {...loadPhaseProps({ onContinue: () => undefined })} />);
-    expect(screen.queryByRole("button", { name: "Continuar a Revisar" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Continuar a Limpiar" })).not.toBeInTheDocument();
     expect(screen.queryByText("Cambiar de datos")).not.toBeInTheDocument();
   });
 
@@ -1049,7 +1044,10 @@ describe("LoadPhase: dataset cargado, errores, atajo y diálogo (crítica del 20
     fireEvent.keyDown(document.body, { key: "o" });
     expect(onSelect).toHaveBeenCalledOnce();
 
-    fireEvent.click(screen.getByRole("radio", { name: /^Base de datos/ }));
+    const database = screen.getByRole("radio", { name: /^Base de datos/ });
+    fireEvent.mouseEnter(database.closest("label")!);
+    fireEvent.focus(database);
+    fireEvent.click(database);
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Servidor" }), { key: "o", ctrlKey: true });
     fireEvent.keyDown(document.body, { key: "o", ctrlKey: true });
     expect(onSelect).toHaveBeenCalledOnce();
@@ -1068,7 +1066,6 @@ describe("LoadPhase: dataset cargado, errores, atajo y diálogo (crítica del 20
       onSelectSample,
       sampleDatasets: [{ id: "quality", name: "Clientes", format: "csv", description: "Nulos." }],
     })} />);
-    fireEvent.click(screen.getByRole("radio", { name: /^Ejemplo/ }));
     const row = screen.getByText("Clientes").closest("li");
     expect(row).toHaveClass("recent-datasets__item");
     expect(row).toHaveTextContent("Nulos. · CSV");
@@ -1108,19 +1105,19 @@ describe("LoadPhase: dataset cargado, errores, atajo y diálogo (crítica del 20
     expect(hint).toHaveTextContent("«Interpretación de fechas y números (opcional)»");
     expect(hint).not.toHaveClass("notice");
     // The options follow the hint and come before the column table.
-    const options = screen.getByText("Interpretación de fechas y números (opcional)").closest("details") as HTMLDetailsElement;
-    const columnsToggle = screen.getByText("Ver columnas y tipos");
+    const options = screen.getByText("Interpretación de fechas y números (opcional)").closest("fieldset") as HTMLFieldSetElement;
+    const columnsToggle = screen.getByLabelText("Columnas y tipos detectados");
     expect(hint!.compareDocumentPosition(options) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(options.compareDocumentPosition(columnsToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(hint).toHaveTextContent("aquí debajo");
 
-    // Read by blocks, the conventions are not available: the hint points to Preparar.
+    // Read by blocks, the conventions are not available: the hint points to Limpiar.
     const sourceBacked = {
       ...reviewed,
       source: { ...reviewed.source, resourceEstimate: { ...reviewed.source.resourceEstimate, processingPath: "sourceBacked" as const } },
     };
     view.rerender(<LoadPhase {...loadPhaseProps()} inspection={sourceBacked} />);
-    expect(screen.getByText(/Estas columnas parecen de fechas/).closest("p")).toHaveTextContent("conviértelas después en Preparar");
+    expect(screen.getByText(/Estas columnas parecen de fechas/).closest("p")).toHaveTextContent("conviértelas después en Limpiar");
 
     view.rerender(<LoadPhase {...loadPhaseProps()} inspection={{ ...reviewed, dateConvention: "dmy" }} />);
     expect(screen.queryByText(/parecen de fechas/)).not.toBeInTheDocument();
@@ -1168,13 +1165,72 @@ describe("LoadPhase: dataset cargado, errores, atajo y diálogo (crítica del 20
     expect(screen.getByRole("dialog")).toHaveTextContent("Tu dataset actual no cambia hasta que confirmes.");
   });
 
-  it("dice qué formatos se leen por bloques y cómo decide el motor si cabe en memoria", () => {
-    render(<LoadPhase {...loadPhaseProps()} inspection={{ kind: "resource_preflight", source: delimitedSource }} />);
-    expect(screen.getByText(/CSV · TSV · TXT · JSON · Parquet · Excel · ODS\./)).not.toHaveTextContent("512 MiB");
-    expect(screen.getByText(/Los de 512 MiB o más se leen por bloques/)).toHaveClass("load-brief__note");
-    expect(screen.getByText(/Los de 512 MiB o más se leen por bloques/)).toHaveTextContent(
-      "Los de 512 MiB o más se leen por bloques desde el disco. En CSV, TSV y TXT de ese tamaño, las fechas y los números no se convierten al cargar.",
+  it("solo habla de la lectura por bloques con un archivo que la use", () => {
+    const view = render(<LoadPhase {...loadPhaseProps()} />);
+    expect(screen.getByText(/CSV · TSV · TXT · JSON · Parquet · Excel · ODS\./)).toBeInTheDocument();
+    expect(screen.queryByText(/512 MiB|por bloques/)).not.toBeInTheDocument();
+    const inspection = delimitedHeaderInspection(delimitedSource);
+    if (inspection.kind !== "sheet") throw new Error("estado inesperado");
+    view.rerender(<LoadPhase {...loadPhaseProps()} inspection={inspection} />);
+    expect(screen.queryByText(/Este archivo se lee por bloques/)).not.toBeInTheDocument();
+    const resourceEstimate = { ...delimitedSource.resourceEstimate, processingPath: "sourceBacked" as const };
+    view.rerender(<LoadPhase {...loadPhaseProps()} inspection={{ ...inspection, source: { ...delimitedSource, resourceEstimate } }} />);
+    expect(screen.getByText(/Este archivo se lee por bloques/).closest("details")).toHaveAttribute("open");
+  });
+
+  it("un aviso que llega después abre los detalles que se cerraron sin aviso", () => {
+    const reviewed = completeSchemaPreview(
+      completeDelimitedHeaderReview(delimitedHeaderInspection(delimitedSource), delimitedHeaderReview),
+      { rowCount: 2, columns: delimitedHeaderReview.firstRow.columns, schemaMismatch: null },
     );
-    expect(screen.getByRole("dialog")).toHaveTextContent("el motor comprueba la RAM libre y, si no alcanza, no la ejecuta");
+    if (reviewed.kind !== "sheet" || !reviewed.schemaPreview) throw new Error("estado inesperado");
+    const view = render(<LoadPhase {...loadPhaseProps()} inspection={reviewed} />);
+    const details = document.querySelector("details.sheet-import-options") as HTMLDetailsElement;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    details.open = false;
+    fireEvent(details, new Event("toggle"));
+    const schemaPreview = { ...reviewed.schemaPreview, unconvertedColumns: [{ column: "id", convention: "number" as const, invalidCount: 1, example: "x" }] };
+    view.rerender(<LoadPhase {...loadPhaseProps()} inspection={{ ...reviewed, schemaPreview }} />);
+    expect(details).toHaveAttribute("open");
+  });
+
+  it("en una carga directa no abre el diálogo: avisa de la lectura y deja cancelar", () => {
+    const onSheetAction = vi.fn();
+    render(<LoadPhase {...loadPhaseProps({ onSheetAction })} inspection={directLoadInspection(delimitedHeaderInspection(delimitedSource))} />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("comprobando su formato");
+    expect(screen.getByRole("button", { name: "Comprobando el archivo…" })).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(onSheetAction).toHaveBeenCalledWith({ kind: "cancelled" });
+  });
+
+  it("con un dataset cargado permite abrirlo de nuevo revisando la lectura", () => {
+    const onReviewReading = vi.fn();
+    const view = render(<LoadPhase {...loadPhaseProps({ onReviewReading })} />);
+    expect(screen.queryByRole("button", { name: /Columnas mal leídas/ })).not.toBeInTheDocument();
+    view.rerender(<LoadPhase {...loadPhaseProps({ onReviewReading })} datasetStatus={loaded} />);
+    fireEvent.click(screen.getByRole("button", { name: "¿Columnas mal leídas? Ábrelo revisando la lectura" }));
+    expect(onReviewReading).toHaveBeenCalledOnce();
+  });
+
+  it("deja los detalles cerrados sin avisos y los abre si hay algo que avisar", () => {
+    const reviewed = completeSchemaPreview(
+      completeDelimitedHeaderReview(delimitedHeaderInspection(delimitedSource), delimitedHeaderReview),
+      { rowCount: 2, columns: delimitedHeaderReview.firstRow.columns, schemaMismatch: null },
+    );
+    if (reviewed.kind !== "sheet" || !reviewed.schemaPreview) throw new Error("estado inesperado");
+    const details = () => document.querySelector("details.sheet-import-options") as HTMLDetailsElement;
+    const open = (selectionId: string, inspection: typeof reviewed) => {
+      cleanup();
+      render(<LoadPhase {...loadPhaseProps()} inspection={{ ...inspection, source: { ...inspection.source, selectionId } }} />);
+      return details().open;
+    };
+    expect(open("limpio", reviewed)).toBe(false);
+    expect(open("desajuste", { ...reviewed, schemaPreview: { ...reviewed.schemaPreview, schemaMismatch: { code: "importProfileSchemaMismatch", missingColumns: ["a"], addedColumns: [], changedTypes: [] } } })).toBe(true);
+    expect(open("texto", { ...reviewed, schemaPreview: { ...reviewed.schemaPreview, unconvertedColumns: [{ column: "id", convention: "number", invalidCount: 1, example: "x" }] } })).toBe(true);
+    const comma = { ...delimitedHeaderReview, firstRow: { ...delimitedHeaderReview.firstRow, rows: [["12,5"]] } };
+    expect(open("coma", { ...reviewed, headerReview: comma })).toBe(true);
+    expect(screen.getByText(/Hay números con coma decimal/)).toBeInTheDocument();
   });
 });

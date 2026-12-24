@@ -1516,6 +1516,17 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Mejorado
 
+- La aplicación pasa de cinco etapas a tres pasos: Cargar, Limpiar y Entregar.
+  Revisar y Preparar mostraban la misma lista de correcciones; ahora está una
+  sola vez, en Limpiar. Los datos y su análisis, los gráficos, la consulta SQL,
+  el historial y las demás herramientas siguen disponibles en el menú «Más». Los
+  proyectos y las tareas guardados se abren igual que antes.
+- Un archivo sin dudas se abre directamente, sin diálogo. Una línea dice cómo se
+  leyó y permite corregirlo. Columnia sigue preguntando si hay varias hojas,
+  encabezados dudosos, coma decimal, texto mal decodificado, un esquema distinto
+  del guardado o un archivo muy grande.
+- Entregar cabe en una pantalla: destino, formato, una línea de calidad y un solo
+  botón. Con datos personales sigue siendo obligatorio protegerlos o confirmarlo.
 - El historial de Preparar ya no retira el dataset original al llegar a su
   límite de 12 versiones o 1 GiB: retira primero los cambios intermedios más
   antiguos, así que siempre se puede deshacer hasta el principio. El panel

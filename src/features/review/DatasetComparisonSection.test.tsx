@@ -31,9 +31,9 @@ function renderSection(overrides: Partial<ReviewComparison> = {}, onCombineInPre
   return { ...props, onCombineInPrepare };
 }
 
-const keyTypeMessage = "La columna clave 'id' es un número entero en el dataset activo y texto en el comparado. Conviértela al mismo tipo en Preparar (por ejemplo, a texto) y vuelve a comparar.";
+const keyTypeMessage = "La columna clave 'id' es un número entero en el dataset activo y texto en el comparado. Conviértela al mismo tipo en Limpiar (por ejemplo, a texto) y vuelve a comparar.";
 
-describe("DatasetComparisonSection (Revisar)", () => {
+describe("DatasetComparisonSection (Datos y análisis)", () => {
   it("primer paso: clave, qué cuenta como igual y una sola acción primaria", () => {
     const props = renderSection({ status: { kind: "idle" } });
     expect(screen.getByRole("heading", { name: "Elige la clave y el otro archivo" })).toBeInTheDocument();
@@ -42,7 +42,7 @@ describe("DatasetComparisonSection (Revisar)", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /Ignorar mayúsculas/ }));
     expect(props.onOptionsChange).toHaveBeenCalledWith({ numericTolerance: false, ignoreCase: true, trimSpaces: false });
     const compare = screen.getByRole("button", { name: "Comparar con otro archivo" });
-    // Inside Revisar the primary action is «Ver cambios propuestos», not this button.
+    // The compare button is not the screen's primary action.
     expect(compare).toHaveClass("secondary-action");
     expect(document.querySelectorAll(".primary-action")).toHaveLength(0);
     fireEvent.click(compare);
@@ -67,7 +67,7 @@ describe("DatasetComparisonSection (Revisar)", () => {
     expect(screen.queryByRole("navigation", { name: "Paginación de conflictos" })).not.toBeInTheDocument();
   });
 
-  it("no ofrece unir, consolidar ni resolver: Revisar no cambia el dataset", () => {
+  it("no ofrece unir, consolidar ni resolver: esta vista no cambia el dataset", () => {
     renderSection({ status: { kind: "ready", comparison: withConflicts } });
     for (const name of [/Unir/, /Consolidar/, /Resolver conflictos/, /Elegir fuente/]) {
       expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
@@ -91,7 +91,7 @@ describe("DatasetComparisonSection (Revisar)", () => {
     expect(within(counts).getByText("Filas que faltan (solo en tu dataset)").nextElementSibling).toHaveTextContent("2");
     expect(within(counts).getByText(/^Conflictos/).nextElementSibling).toHaveTextContent("60");
     expect(screen.getByText(/importe:/)).toHaveTextContent("importe: 10 en tu dataset, 12 en el otro archivo");
-    fireEvent.click(screen.getByRole("button", { name: "Combinar en Preparar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Combinar en Limpiar" }));
     expect(props.onCombineInPrepare).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "Descartar comparación" }));
     expect(props.onClear).toHaveBeenCalledOnce();
@@ -131,7 +131,7 @@ describe("DatasetComparisonSection (Revisar)", () => {
     renderSection({ status: { kind: "error", message: keyTypeMessage } });
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("No se pudo comparar el archivo");
-    expect(alert).toHaveTextContent("Conviértela al mismo tipo en Preparar");
+    expect(alert).toHaveTextContent("Conviértela al mismo tipo en Limpiar");
   });
 
   it("explica la cancelación pendiente y avisa si falla", () => {
@@ -190,7 +190,14 @@ describe("DatasetComparisonSection (Revisar)", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Cancelar carga" })).not.toBeInTheDocument());
   });
 
-  it("asocia el motivo de ocupado mientras Preparar combina (AUD-059)", () => {
+  it("vuelve a los conflictos anteriores", () => {
+    const onConflictPageChange = vi.fn();
+    renderSection({ status: { kind: "ready", comparison: { ...withConflicts, conflictOffset: 1, conflictsTruncated: true } }, onConflictPageChange });
+    fireEvent.click(screen.getByRole("button", { name: "Conflictos anteriores" }));
+    expect(onConflictPageChange).toHaveBeenCalledWith(0);
+  });
+
+  it("asocia el motivo de ocupado mientras Limpiar combina (AUD-059)", () => {
     renderSection({ mutationStatus: { kind: "running", mutation: "join", cancellation: "available" } });
     const discard = screen.getByRole("button", { name: "Descartar comparación" });
     expect(discard).toBeDisabled();

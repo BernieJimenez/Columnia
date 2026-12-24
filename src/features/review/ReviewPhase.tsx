@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { busyDescribedBy } from "../../busyReasons";
 import { useLatest } from "../../useLatest";
@@ -32,14 +32,6 @@ import {
 } from "./reviewModel";
 import { DatasetComparisonSection } from "./DatasetComparisonSection";
 import { QualitySnapshot } from "./QualitySnapshot";
-import { allRows, buildUncorrectedIssues } from "./qualityActionPlan";
-import { byImpact, proposalImpact } from "./proposalImpact";
-import {
-  buildPrepareProposal,
-  defaultProposalSelection,
-  proposalItemTitle,
-} from "../prepare/proposalModel";
-import type { QualityActionTarget } from "./qualityActionPlan";
 import type { ReviewComparison } from "./useReviewController";
 import { formatDataType, formatDecimal, formatNumber, formatPercent } from "../../format";
 import { isRowAuditColumn } from "../../rowAudit";
@@ -52,6 +44,7 @@ import {
   profileColumnTypeLabel,
   suggestedTypeLabel,
 } from "./ReviewCharts";
+import "./review.css";
 import { plural } from "../../plural";
 import { errorMessage } from "../../bridge/errors";
 
@@ -64,16 +57,13 @@ interface ReviewPhaseProps {
   onCancelPageChange?: () => void;
   pageCancellationPending?: boolean;
   onCancelProfile: () => void;
-  onContinueToPrepare?: (target?: QualityActionTarget) => void;
-  /** «Volver a cargar con coma decimal»: goes back to Cargar. Without it the action is not offered. */
-  onReturnToLoad?: () => void;
   /** Runs the quality analysis again; the profile error carries this button. */
   onRetryProfile?: () => void;
   comparison: ReviewComparison;
-  /** «Combinar en Preparar»: Revisar compares; Preparar joins and consolidates. */
+  /** «Combinar en Limpiar»: this view compares; Limpiar joins and consolidates. */
   onCombineInPrepare?: () => void;
   datasetRevision?: number;
-  /** Label of the current version once Preparar changed the data. */
+  /** Label of the current version once Limpiar changed the data. */
   currentChange?: string | null;
   analysisSampleRows?: AnalysisSampleRows;
   onAnalysisSampleRowsChange?: (sampleRows: AnalysisSampleRows) => void;
@@ -88,8 +78,6 @@ export function ReviewPhase({
   onCancelPageChange = () => undefined,
   pageCancellationPending = false,
   onCancelProfile,
-  onContinueToPrepare = () => undefined,
-  onReturnToLoad,
   onRetryProfile,
   comparison,
   onCombineInPrepare,
@@ -112,14 +100,13 @@ export function ReviewPhase({
     <>
       <header className="phase-header phase-header--compact">
         <div>
-          <h2>Revisa antes de modificar</h2>
-          <p className="phase-lead">Entiende la calidad y la estructura de los datos. Nada cambia hasta que apruebes una corrección.</p>
+          <h2>Datos y análisis</h2>
         </div>
       </header>
       {/* The figures are recalculated after each change; say which version they describe. */}
       {currentChange && (
         <p className="notice notice--info" role="note">
-          Los datos cambiaron en Preparar: estas cifras son de la versión actual («{currentChange}»), no del archivo que cargaste.
+          Los datos cambiaron en Limpiar: estas cifras son de la versión actual («{currentChange}»), no del archivo que cargaste.
         </p>
       )}
       <ReviewTabList activeTab={reviewTab} onTabChange={onTabChange} />
@@ -130,8 +117,6 @@ export function ReviewPhase({
             status={profileStatus}
             dataset={datasetStatus.dataset}
             onCancel={onCancelProfile}
-            onContinueToPrepare={onContinueToPrepare}
-            onReturnToLoad={onReturnToLoad}
             onRetryProfile={onRetryProfile}
             analysisSampleRows={selectedAnalysisSampleRows}
             onAnalysisSampleRowsChange={(sampleRows) => {
@@ -179,8 +164,6 @@ export function ReviewPhase({
 function QualitySection({
   status,
   onCancel,
-  onContinueToPrepare,
-  onReturnToLoad,
   onRetryProfile,
   analysisSampleRows,
   onAnalysisSampleRowsChange,
@@ -190,14 +173,12 @@ function QualitySection({
   status: ProfileStatus;
   dataset: DatasetPreview;
   onCancel: () => void;
-  onContinueToPrepare: (target?: QualityActionTarget) => void;
-  onReturnToLoad?: () => void;
   onRetryProfile?: () => void;
   analysisSampleRows: AnalysisSampleRows;
   onAnalysisSampleRowsChange: (sampleRows: AnalysisSampleRows) => void;
   datasetRevision: number;
 }) {
-  // One level inside «Más análisis y herramientas»: sections with a heading, not nested disclosures.
+  // One level: sections with a heading, no disclosures.
   // The SQL query lives in the top bar («Consulta SQL»), not here.
   const tools = (
     <section className="review-more__section quality-settings" aria-labelledby="quality-settings-title">
@@ -255,18 +236,12 @@ function QualitySection({
         </div>
       )}
       {status.kind === "error" && <ProfileErrorNotice message={status.message} onRetry={onRetryProfile} />}
-      {status.kind === "ready" ? (
-        <QualityProfile
-          profile={status.profile}
-          dataset={dataset}
-          onContinueToPrepare={onContinueToPrepare}
-          onReturnToLoad={onReturnToLoad}
-          datasetRevision={datasetRevision}
-          extraTools={tools}
-        />
-      ) : (
-        <ReviewMoreTools>{tools}</ReviewMoreTools>
-      )}
+      <div className="review-analysis">
+        {status.kind === "ready" && (
+          <QualityProfile profile={status.profile} datasetRevision={datasetRevision} />
+        )}
+        {tools}
+      </div>
     </section>
   );
 }
@@ -773,115 +748,23 @@ export function DatasetPreviewPanel({
   );
 }
 
-/** One disclosure for everything beyond the summary, so Revisar shows one decision. */
-function ReviewMoreTools({ children }: { children: ReactNode }) {
-  return (
-    <details className="review-tool review-more">
-      <summary>
-        <span>Más análisis y herramientas</span>
-        <small>Detalle, perfil por columna y configuración</small>
-      </summary>
-      <div className="review-more__content">{children}</div>
-    </details>
-  );
-}
-
 function QualityProfile({
   profile,
-  dataset,
-  onContinueToPrepare,
-  onReturnToLoad,
   datasetRevision,
-  extraTools,
 }: {
   profile: DatasetProfile;
-  dataset: DatasetPreview;
-  onContinueToPrepare: (target?: QualityActionTarget) => void;
-  onReturnToLoad?: () => void;
   datasetRevision: number;
-  extraTools: ReactNode;
 }) {
   const userColumns = profile.columns.filter((column) => !isRowAuditColumn(column.name));
   const textColumns = userColumns.filter((column) => column.emptyCount !== null);
   const numericColumns = userColumns.filter((column) => column.outlierCount !== null);
   const columnsWithNulls = profile.columns.filter((column) => column.nullCount > 0 && !isRowAuditColumn(column.name));
   const totalNullCount = columnsWithNulls.reduce((total, column) => total + column.nullCount, 0);
-  // The list lists exactly what Preparar will propose, so Revisar never
-  // announces a problem the proposal does not address, or hides one it does;
-  // what the proposal leaves alone goes in «No se corrige solo».
-  const proposal = buildPrepareProposal(profile, dataset);
-  const proposalSelection = defaultProposalSelection(proposal);
-  const priorityCount = proposal.length;
-  // The nulls the proposal offers to fill are counted there, not again in «No se corrige solo».
-  const uncorrected = buildUncorrectedIssues(profile, proposal.find((item) => item.id === "impute"));
   const markerCount = userColumns.reduce((total, column) => total + Math.max(0, column.sentinelCount ?? 0), 0);
   const provenance = profileProvenanceText(profile);
   return (
     <>
-      <section className="quality-overview quality-overview--plain" aria-labelledby="quality-overview-title">
-        <h4 id="quality-overview-title">
-          {priorityCount > 0
-            ? `${priorityCount} ${priorityCount === 1 ? "cosa se puede corregir" : "cosas se pueden corregir"} con la propuesta`
-            : uncorrected.length > 0
-              ? "No hay correcciones automáticas"
-              : "No encontramos nada que arreglar"}
-        </h4>
-        {provenance && <p className="quality-overview__provenance">{provenance}</p>}
-        {proposal.length > 0 && (
-          <ul className="quality-issues" aria-label="Resumen de calidad del dataset">
-            {byImpact(proposal).map((item) => {
-              const impact = proposalImpact(item, profile);
-              return (
-                <li key={item.id} className={`quality-issue quality-issue--${impact.level}`}>
-                  <span className="quality-issue__title">{proposalItemTitle(item, proposalSelection)}</span>
-                  <span className="quality-issue__impact">
-                    {impact.label}{impact.detail ? ` · ${impact.detail}` : ""}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        {/* No signal focus: the proposal opens on its own, without the advanced tools. */}
-        <button
-          className="primary-action quality-overview__continue"
-          type="button"
-          onClick={() => onContinueToPrepare()}
-        >
-          {proposal.length > 0 ? "Ver cambios propuestos" : "Continuar a Preparar"}
-        </button>
-        {uncorrected.length > 0 && (
-          <section className="quality-uncorrected" aria-labelledby="quality-uncorrected-title">
-            <h5 id="quality-uncorrected-title">No se corrige solo</h5>
-            <p className="quality-uncorrected__lead">
-              La propuesta de Preparar no toca esto; las cifras cuentan {allRows(profile.rowCount)}.
-            </p>
-            <ul className="quality-uncorrected__list" aria-label="Lo que no se corrige solo">
-              {uncorrected.map((issue) => (
-                <li key={issue.id} className="quality-uncorrected__item">
-                  <span className="quality-uncorrected__title">{issue.title}</span>
-                  <span className="quality-uncorrected__detail">{issue.detail}</span>
-                  {issue.action?.kind === "prepare" && (
-                    <button
-                      type="button"
-                      className="quality-uncorrected__action"
-                      onClick={() => onContinueToPrepare(issue.action?.kind === "prepare" ? issue.action.target : undefined)}
-                    >
-                      {issue.action.label}
-                    </button>
-                  )}
-                  {issue.action?.kind === "load" && onReturnToLoad && (
-                    <button type="button" className="quality-uncorrected__action" onClick={onReturnToLoad}>
-                      {issue.action.label}
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-      </section>
-      <ReviewMoreTools>
+      {provenance && <p className="quality-overview__provenance">{provenance}</p>}
         <section className="review-more__section" aria-labelledby="quality-completeness-global-title">
           <h4 id="quality-completeness-global-title">Completitud global</h4>
           <QualitySnapshot
@@ -1039,8 +922,6 @@ function QualityProfile({
         </>
       )}
         </section>
-      {extraTools}
-      </ReviewMoreTools>
     </>
   );
 }

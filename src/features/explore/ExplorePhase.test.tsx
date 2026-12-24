@@ -147,8 +147,8 @@ describe("ExplorePhase", () => {
     expect(within(chart).getByText("CA")).toHaveAttribute("title", "CA");
     expect(within(chart).getByText("nulo")).not.toHaveAttribute("title");
     expect(screen.getByText("Mediana de precio")).toBeInTheDocument();
-    // The hint no longer says what a bar counts: each bar chart says it in its own heading.
-    expect(screen.getByText("Pulsa una barra para filtrar todo el panel.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Gráficos" })).toBeInTheDocument();
+    // Each bar chart says in its own heading what a bar counts.
     expect(within(chart).getByText("Filas por valor")).toBeInTheDocument();
     expect(getPanel).toHaveBeenCalledWith([], {});
 
@@ -158,7 +158,9 @@ describe("ExplorePhase", () => {
     expect(screen.getByRole("button", { name: "Quitar filtro estado: FL" })).toBeInTheDocument();
     // With a filter, the numbers say which rows they count.
     expect(screen.getByText("Columnia eligió estos gráficos sobre 3 de 8 filas (filtradas).")).toBeInTheDocument();
-    expect(screen.getByText("Los gráficos usan todas las filas que cumplen los filtros, no una muestra. Nada sale de tu equipo.")).toBeInTheDocument();
+    // Said once, in the header; the live region only speaks the filtered count.
+    expect(screen.queryByText(/Los gráficos usan todas las filas/)).not.toBeInTheDocument();
+    expect(screen.getByText("3 filas de 8 cumplen los filtros.")).toHaveClass("visually-hidden");
 
     fireEvent.click(screen.getByRole("button", { name: /precio de 450 a 800/ }));
     await waitFor(() => expect(getPanel).toHaveBeenLastCalledWith([
@@ -323,12 +325,11 @@ describe("ExplorePhase", () => {
     const notice = (await screen.findByText(/Con una sola fila no hay distribución que mostrar/)).closest(".explore__info")! as HTMLElement;
     expect(notice).toHaveTextContent(/«fecha» parece una fecha guardada como texto/);
     expect(screen.queryByRole("button", { name: "Personalizar" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/Pulsa una barra para filtrar todo el panel/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Los gráficos usan todas las filas/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/cumplen los filtros/)).not.toBeInTheDocument();
     expect(within(notice).queryByRole("button")).not.toBeInTheDocument();
   });
 
-  it("offers a button to Preparar when a date is saved as text and nothing can be charted", async () => {
+  it("offers a button to Limpiar when a date is saved as text and nothing can be charted", async () => {
     vi.spyOn(bridge, "getExplorePanel").mockResolvedValue({
       ...panel(5),
       categories: [],
@@ -338,7 +339,7 @@ describe("ExplorePhase", () => {
     });
     const onGoToPrepare = vi.fn();
     render(<ExplorePhase dataset={dataset} datasetRevision={1} profileReady onGoToPrepare={onGoToPrepare} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Interpretar fechas en Preparar" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Interpretar fechas en Limpiar" }));
     expect(onGoToPrepare).toHaveBeenCalledTimes(1);
   });
 
@@ -515,7 +516,7 @@ describe("ExplorePhase", () => {
   it("notes the busiest period like the tallest bin", async () => {
     vi.spyOn(bridge, "getExplorePanel").mockResolvedValue(panel(8));
     render(<ExplorePhase dataset={dataset} datasetRevision={1} profileReady />);
-    expect(await screen.findByText(/el periodo con más filas es 2025-02, con 6 filas/)).toBeInTheDocument();
+    expect(await screen.findByText(/El periodo con más filas es 2025-02, con 6 filas/)).toBeInTheDocument();
   });
 
   it("offers «Deshacer» after the measure change removed a filter, and restores measure and filter", async () => {
@@ -541,7 +542,7 @@ describe("ExplorePhase", () => {
     expect(screen.queryByRole("button", { name: "Deshacer" })).not.toBeInTheDocument();
   });
 
-  it("retires a plain announcement after a few seconds without losing the summary", async () => {
+  it("retires a plain announcement after a few seconds", async () => {
     vi.spyOn(bridge, "getExplorePanel").mockResolvedValue(panel(3));
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
@@ -555,7 +556,7 @@ describe("ExplorePhase", () => {
       expect(screen.getByRole("status")).toHaveTextContent("Filtro quitado: estado: FL.");
       act(() => { vi.advanceTimersByTime(6500); });
       expect(screen.getByRole("status")).not.toHaveTextContent("Filtro quitado");
-      expect(screen.getByRole("status")).toHaveTextContent("Pulsa una barra para filtrar todo el panel.");
+      expect(screen.getByRole("status")).toBeEmptyDOMElement();
     } finally {
       vi.useRealTimers();
     }
@@ -575,11 +576,11 @@ describe("ExplorePhase", () => {
     const block = undo.parentElement!;
     expect(block).toHaveClass("explore__message");
     expect(within(block).getByRole("status")).toHaveTextContent(/^Se quitó el filtro precio: 450 a 800 al cambiar la medida\.$/);
-    expect(block.querySelector(".explore__hint")).toBeNull();
+    expect(within(block).queryByText(/cumplen los filtros/)).not.toBeInTheDocument();
     expect(block).not.toContainElement(screen.getByRole("button", { name: "Personalizar" }));
     fireEvent.click(undo);
-    // Back to the plain summary: no announcement with «Deshacer», so the hint returns.
-    expect(await screen.findByText(/de 8 cumplen los filtros/)).toHaveClass("explore__hint");
+    // Back to the plain summary: no announcement with «Deshacer», so the count returns.
+    expect(await screen.findByText(/de 8 cumplen los filtros/)).toHaveClass("visually-hidden");
   });
 
   it("offers «Deshacer» after «Quitar filtros» and restores the filters", async () => {

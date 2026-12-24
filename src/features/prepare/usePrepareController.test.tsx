@@ -244,7 +244,7 @@ describe("usePrepareController", () => {
     expect(callbacks.onDatasetChanged).toHaveBeenCalledOnce();
   });
 
-  it("un cambio que no toca ninguna celda no ofrece Deshacer ni invalida Revisar y Entregar", async () => {
+  it("un cambio que no toca ninguna celda no ofrece Deshacer ni invalida el análisis ni la entrega", async () => {
     vi.spyOn(bridge, "trimTextValues").mockResolvedValue({
       dataset,
       affectedRowCount: 0,
@@ -973,5 +973,48 @@ describe("usePrepareController", () => {
     expect(callbacks.onDatasetChanged).not.toHaveBeenCalled();
     expect(callbacks.onProfileInvalidated).not.toHaveBeenCalled();
     expect(callbacks.onDeliveryInvalidated).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Duplicar", "removeDuplicates"],
+    ["Parecidos", "removeNearDuplicates"],
+    ["Filas vacías", "removeEmptyRows"],
+    ["Constantes", "removeConstantColumns"],
+    ["Recomendadas", "applySafeCorrections"],
+    ["Receta", "applyTransformRecipe"],
+    ["Deshacer controlador", "undoLastChange"],
+    ["Rehacer controlador", "redoLastChange"],
+  ] as const)("si falla «%s», dice el error y no toca el dataset ni la entrega", async (button, command) => {
+    vi.spyOn(bridge, command).mockRejectedValue(new Error("disco lleno"));
+    const callbacks = { onDatasetChanged: vi.fn(), onProfileInvalidated: vi.fn(), onDeliveryInvalidated: vi.fn() };
+    render(<ControllerHarness {...callbacks} />);
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    await waitFor(() => expect(screen.getByTestId("change-status")).toHaveTextContent("error"));
+    for (const callback of Object.values(callbacks)) expect(callback).not.toHaveBeenCalled();
+  });
+
+  it("«Rellenar» de una columna dice cuántos nulos rellenó y dónde, o que no quedaba ninguno", async () => {
+    const result = {
+      dataset, changedCellCount: 0, renamedColumnCount: 0, removedRowCount: 0,
+      typedColumnCount: 0, datedColumnCount: 0, imputedCellCount: 7,
+    } as Awaited<ReturnType<typeof bridge.applySafeCorrections>>;
+    const apply = vi.spyOn(bridge, "applySafeCorrections").mockResolvedValue(result);
+    vi.spyOn(bridge, "getHistoryState").mockResolvedValue(history);
+    const onDatasetChanged = vi.fn();
+    const { result: hook } = renderHook(() => usePrepareController({
+      activeDataset: dataset, onDatasetChanged, onProfileInvalidated: vi.fn(), onDeliveryInvalidated: vi.fn(),
+    }));
+    const onlyFill = {
+      trimText: false, normalizeSentinels: false, normalizeColumnNames: false, removeDuplicates: false,
+      imputeMissing: true, imputeColumns: ["nombre"],
+    };
+    await act(() => hook.current.applyRecommendedCorrections(onlyFill));
+    expect(hook.current.changeStatus).toMatchObject({ kind: "applied", message: "Se rellenaron 7 nulos en nombre." });
+    expect(onDatasetChanged).toHaveBeenCalledOnce();
+
+    apply.mockResolvedValue({ ...result, imputedCellCount: 0 });
+    await act(() => hook.current.applyRecommendedCorrections(onlyFill));
+    expect(hook.current.changeStatus).toMatchObject({ message: "No quedaba ningún nulo que rellenar.", unchanged: true });
+    expect(onDatasetChanged).toHaveBeenCalledOnce();
   });
 });

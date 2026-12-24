@@ -1,48 +1,34 @@
 import type { ProjectActivePhase } from "../../bridge/project-contracts";
 
+/**
+ * Every screen the app can show. Saved projects keep these ids, so a screen
+ * that stops being a step (Revisar, Explorar) stays here as a view.
+ */
 export type WorkflowPhase = ProjectActivePhase;
 
-export const workflowPhases = [
-  { id: "load", number: "01", label: "Cargar", description: "Elegir de dónde vienen los datos" },
-  { id: "review", number: "02", label: "Revisar", description: "Entender señales y calidad" },
-  { id: "prepare", number: "03", label: "Preparar", description: "Corregir y transformar" },
-  { id: "explore", number: "04", label: "Explorar", description: "Ver los datos en gráficos" },
-  { id: "deliver", number: "05", label: "Entregar", description: "Validar y exportar" },
-] as const satisfies readonly {
-  id: ProjectActivePhase;
-  number: string;
-  label: string;
-  description: string;
-}[];
+/** The three steps of the flow, in order. */
+export const workflowSteps = [
+  { id: "load", label: "Cargar", description: "Elegir los datos" },
+  { id: "prepare", label: "Limpiar", description: "Corregir lo que haga falta" },
+  { id: "deliver", label: "Entregar", description: "Guardar una copia" },
+] as const satisfies readonly { id: WorkflowPhase; label: string; description: string }[];
 
-export const workflowPhaseIds = workflowPhases.map(({ id }) => id);
+type WorkflowStep = (typeof workflowSteps)[number]["id"];
 
-export const workspaces = [
-  { id: "analyze", label: "Analizar", status: "Actual", available: true },
-  {
-    id: "automate",
-    label: "Automatizar",
-    status: "CLI disponible · Interfaz en preparación",
-    available: false,
-  },
-  {
-    id: "bi",
-    label: "Preparar para BI",
-    status: "Interfaz planificada",
-    available: false,
-  },
-] as const;
+export const phaseLabels: Record<WorkflowPhase, string> = {
+  load: "Cargar",
+  review: "Datos y análisis",
+  prepare: "Limpiar",
+  explore: "Gráficos",
+  deliver: "Entregar",
+};
 
-type WorkspaceId = (typeof workspaces)[number]["id"];
+/** The step a screen belongs to: the views opened from «Más» are part of Limpiar. */
+export function stepForPhase(phase: WorkflowPhase): WorkflowStep {
+  return phase === "review" || phase === "explore" ? "prepare" : phase;
+}
 
-export const workspaceByPhase = {
-  load: "analyze",
-  review: "analyze",
-  prepare: "analyze",
-  explore: "analyze",
-  deliver: "analyze",
-} as const satisfies Record<ProjectActivePhase, WorkspaceId>;
-
-export function workspaceForPhase(phase: WorkflowPhase): WorkspaceId {
-  return workspaceByPhase[phase];
+/** Where a saved project opens: Revisar was a step and is now part of Limpiar. */
+export function openingPhase(phase: WorkflowPhase | undefined): WorkflowPhase {
+  return phase === undefined || phase === "review" ? "prepare" : phase;
 }

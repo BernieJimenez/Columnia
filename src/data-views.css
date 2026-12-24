@@ -67,24 +67,6 @@ html[data-density="compact"] .col-profile { min-height: calc(30px + 4.05 * .75re
   .col-profile__signal::before { background: CanvasText; forced-color-adjust: none; }
 }
 
-/* Revisar: each problem says what it does to an analysis. The marker shape
-   repeats the level (filled = results, outlined = format, thin = optional);
-   the text below the title always names it. */
-.quality-issues:has(.quality-issue) { gap: 12px; max-width: 680px; }
-.quality-issues > li.quality-issue { display: grid; gap: 2px; padding-left: 22px; }
-.quality-issues > li.quality-issue::before { top: .45em; width: 9px; height: 9px; }
-.quality-issue__title { font-weight: 600; }
-.quality-issue__impact { color: var(--text-secondary); font-size: .875rem; line-height: 1.4; }
-.quality-issues > li.quality-issue--results::before { background: var(--danger); }
-.quality-issues > li.quality-issue--matching::before { background: var(--warning); }
-.quality-issues > li.quality-issue--format::before { background: transparent; box-shadow: inset 0 0 0 2px var(--accent); }
-.quality-issues > li.quality-issue--optional::before { background: transparent; box-shadow: inset 0 0 0 1px var(--text-secondary); }
-
-@media (forced-colors: active) {
-  .quality-issues > li.quality-issue::before { forced-color-adjust: none; background: Canvas; box-shadow: inset 0 0 0 2px CanvasText; }
-  .quality-issues > li.quality-issue--results::before { background: CanvasText; }
-}
-
 /* Preparar: the work on the left, the versions in view on the right. */
 .prepare-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; align-items: start; }
 /* The work column measures itself: with the history beside it, it is about
@@ -371,42 +353,6 @@ p.quality-snapshot {
   font-size: .875rem;
 }
 p.quality-snapshot > span { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
-/* Informative tone: a quiet block below the primary action; its links are tertiary (text, 44 px target). */
-.quality-uncorrected {
-  display: grid;
-  gap: 8px;
-  max-width: 680px;
-  margin-top: 24px;
-  padding: 14px 16px;
-  background: var(--surface-subtle);
-}
-.quality-uncorrected h5 { margin: 0; color: var(--text-primary); font-size: .9375rem; }
-.quality-uncorrected__lead { margin: 0; color: var(--text-secondary); font-size: .875rem; line-height: 1.4; }
-.quality-uncorrected__list { display: grid; gap: 0; margin: 4px 0 0; padding: 0; list-style: none; }
-.quality-uncorrected__item {
-  display: grid;
-  justify-items: start;
-  gap: 2px;
-  padding: 10px 0;
-  border-top: 1px solid var(--border-subtle);
-}
-.quality-uncorrected__title { font-weight: 600; overflow-wrap: anywhere; }
-.quality-uncorrected__detail { color: var(--text-secondary); font-size: .875rem; line-height: 1.4; }
-.quality-uncorrected__action {
-  min-height: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: 2px;
-  background: transparent;
-  color: var(--accent);
-  font-size: .875rem;
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-.quality-uncorrected__action:hover { color: var(--text-primary); }
-.quality-uncorrected__action:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
 /* A «sin dato» marker the completeness figure counts as a value (Más análisis). */
 .quality-marker-note { display: block; margin-top: 2px; color: var(--text-secondary); font-size: .75rem; line-height: 1.4; }
 .quality-visuals__caveat { margin: 10px 0 0; color: var(--text-secondary); font-size: .78rem; line-height: 1.5; }
@@ -417,7 +363,3 @@ p.quality-snapshot > span { color: var(--text-secondary); font-variant-numeric: 
 .profile-error { display: grid; justify-items: start; gap: 8px; }
 .profile-error p { margin: 0; }
 .profile-error:focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }
-@media (forced-colors: active) {
-  .quality-uncorrected__item { border-top-color: CanvasText; }
-  .quality-uncorrected__action { color: LinkText; }
-}

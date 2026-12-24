@@ -22,7 +22,7 @@ const sourcePath = requestedDatasetPath
   : resolve(projectRoot, "fixtures", "automation", "input.csv");
 const sourceFileName = basename(sourcePath);
 // --prepare-flow drives the real UI with the given dataset: import, open the
-// Preparar proposal, apply it and time get_app_info meanwhile (T10-16).
+// Limpiar proposal, apply it and time get_app_info meanwhile (T10-16).
 const prepareFlow = process.argv.includes("--prepare-flow");
 const helperTimeoutMs = 100_000;
 const probeTimeoutMs = 150_000;
@@ -591,17 +591,16 @@ async function readFillPreview(page) {
   const title = page.locator("label[for='prepare-item-impute']");
   await page.getByRole("checkbox", { name: /^Rellenar (\d|valores vacíos: no queda)/ })
     .waitFor({ state: "visible", timeout: analysisTimeoutMs });
-  const toggle = page.getByRole("button", { name: "Ver antes y después" });
+  const toggle = page.getByRole("button", { name: /^Ver antes y después: Rellenar/ });
   const columns = [];
   if (await toggle.isVisible().catch(() => false)) {
     await toggle.click();
-    for (const row of await page.locator("#prepare-before-after tbody tr").all()) {
+    for (const row of await page.locator("#prepare-detail-impute tbody tr").all()) {
       const cells = await row.locator("td, th").allInnerTexts();
-      if (!cells[0]?.startsWith("Rellenar")) continue;
-      columns.push({ column: cells[1], cells: cells[3]?.split(" · ").at(-1) ?? null });
+      columns.push({ column: cells[0], cells: cells[2]?.split(" · ").at(-1) ?? null });
     }
     await capturePhase(page, "prepare-fill-preview");
-    await page.getByRole("button", { name: "Ocultar antes y después" }).click();
+    await toggle.click();
   }
   const announced = (await title.innerText()).trim();
   await fill.uncheck();
@@ -641,22 +640,24 @@ async function announcedVersusApplied(page, { proposal, fillPreview, typesBefore
       applied: rows ? countIn(rows[1]) - countIn(rows[2]) : null,
     });
   }
-  const types = proposal.find((label) => /^Convertir \d+ columnas? a número$/.test(label));
+  const types = proposal.find((label) => /^Convertir (\d+ columnas?|«.*») a número$/.test(label));
   if (types) {
     const typesAfter = await columnTypes(page);
     checks.push({
       change: "types",
-      announced: countIn(types),
+      // A single column is announced by its name, not by a figure.
+      announced: types.startsWith("Convertir «") ? 1 : countIn(types),
       applied: Object.entries(typesAfter)
         .filter(([name, type]) => typesBefore[name] === "str" && /^(i|u|f)\d+$/.test(type)).length,
     });
   }
-  const dates = proposal.find((label) => /^Convertir \d+ columnas? a fecha$/.test(label));
+  const dates = proposal.find((label) => /^Convertir (\d+ columnas?|«.*») a fecha$/.test(label));
   if (dates) {
     const typesAfter = await columnTypes(page);
     checks.push({
       change: "dates",
-      announced: countIn(dates),
+      // A single column is announced by its name, not by a figure.
+      announced: dates.startsWith("Convertir «") ? 1 : countIn(dates),
       applied: Object.entries(typesAfter)
         .filter(([name, type]) => typesBefore[name] === "str" && /^(date|datetime)/.test(type)).length,
     });
@@ -744,11 +745,10 @@ async function readSaveCheck(page, result) {
 
 // RV19: in Entregar, choosing Excel says beforehand whether the dataset fits.
 async function readExcelCheck(page) {
-  // EX01: Explorar sits between Preparar and Entregar; its panel must load.
-  await page.getByRole("button", { name: "Continuar a Explorar" }).click();
-  await page.getByRole("heading", { name: "Explora los datos limpios" }).waitFor({ state: "visible", timeout: probeTimeoutMs });
+  // EX01: Gráficos is optional and lives in «Más»; its panel must load.
+  await openFromMore(page, "Gráficos");
   await page.locator(".explore__kpi").first().waitFor({ state: "visible", timeout: analysisTimeoutMs });
-  await capturePhase(page, "5-explorar");
+  await capturePhase(page, "5-graficos");
   // «Personalizar»: dropping a chart recomputes the panel, and the automatic
   // choice comes back with one click.
   await page.getByRole("button", { name: "Personalizar" }).click();
@@ -762,15 +762,17 @@ async function readExcelCheck(page) {
       chartCount - 1,
       { timeout: analysisTimeoutMs },
     );
-    await capturePhase(page, "5-explorar-personalizado");
+    await capturePhase(page, "5-graficos-personalizado");
     await page.getByRole("button", { name: "Volver a lo automático" }).click();
     await page.getByText("Columnia eligió estos gráficos").waitFor({ state: "visible", timeout: probeTimeoutMs });
   }
+  await page.getByRole("button", { name: "Volver a Limpiar" }).click();
   await page.getByRole("button", { name: "Continuar a Entregar" }).click();
   const format = page.getByRole("combobox", { name: "Formato de exportación" });
   await format.waitFor({ state: "visible", timeout: probeTimeoutMs });
   await capturePhase(page, "6-entregar");
   // UX-01: Entregar starts validating with the checks the data already meets.
+  await page.locator(".delivery-quality > summary").click();
   const validatesByDefault = await page.getByRole("radio", { name: /Validar calidad/ }).isChecked();
   await format.selectOption("excel");
   const notice = page.getByRole("alert").filter({ hasText: "Este dataset no cabe en Excel." });
@@ -795,6 +797,48 @@ async function readExcelCheck(page) {
   return { validatesByDefault, blocked, issues, exportDisabled, parquetBytes: parquet.fileSizeBytes };
 }
 
+async function openFromMore(page, name) {
+  await page.locator(".more-menu > summary").click({ timeout: probeTimeoutMs });
+  await page.locator(".more-menu").getByRole("button", { name, exact: true }).click({ timeout: probeTimeoutMs });
+}
+
+// Everything outside the three steps stays reachable: open each entry of
+// «Más», wait for its content and leave Limpiar as it was.
+async function openEveryMoreEntry(page) {
+  const opened = [];
+  const visible = (locator) => locator.waitFor({ state: "visible", timeout: probeTimeoutMs });
+  await openFromMore(page, "Datos y análisis");
+  await visible(page.locator('.table-region[aria-label="Vista previa del dataset"]'));
+  // A small file has one page and nothing to turn.
+  const next = page.getByRole("button", { name: "Siguiente" });
+  if (await next.isVisible() && await next.isEnabled()) {
+    await next.click();
+    await visible(page.getByText(/^Filas 51/));
+  }
+  await capturePhase(page, "7-datos-vista-previa");
+  await page.getByRole("tab", { name: "Diagnóstico" }).click();
+  await visible(page.getByRole("region", { name: "Perfil de calidad por columna" }));
+  await capturePhase(page, "7-datos-diagnostico");
+  opened.push("Datos y análisis");
+  await page.getByRole("button", { name: "Volver a Limpiar" }).click();
+  for (const tool of ["Corregir columna por columna", "Limpiar texto y filas", "Transformar columnas", "Combinar con otro archivo", "Medir el efecto de los cambios"]) {
+    await openFromMore(page, tool);
+    await visible(page.getByRole("button", { name: `Cerrar «${tool}»` }));
+    opened.push(tool);
+  }
+  await openFromMore(page, "Historial");
+  await visible(page.getByRole("complementary", { name: "Historial de cambios" }));
+  opened.push("Historial");
+  await openFromMore(page, "Consulta SQL");
+  const query = page.getByRole("dialog", { name: "Consulta SQL" });
+  await query.getByRole("button", { name: "Ejecutar consulta" }).click({ timeout: probeTimeoutMs });
+  await visible(query.getByRole("region", { name: "Resultado de consulta SQL" }));
+  await capturePhase(page, "7-sql");
+  await query.getByRole("button", { name: "Cerrar", exact: true }).click();
+  opened.push("Consulta SQL");
+  return opened;
+}
+
 // COLUMNIA_PROBE_SCREENSHOT_DIR: optional folder for one screenshot per phase,
 // used to review the real screens; nothing is captured when it is unset.
 async function capturePhase(page, name) {
@@ -808,11 +852,12 @@ async function runPrepareFlowSteps(page) {
   await capturePhase(page, "0-cargar");
   await selectDatasetFromApp(page, sourcePath);
   const dialog = importDialogFor(page, sourcePath);
-  await dialog.waitFor({ state: "visible", timeout: probeTimeoutMs });
-  await capturePhase(page, "1-importar");
+  // A file without doubts opens on its own; the dialog only asks when there are.
+  const cleaning = page.getByRole("heading", { name: "Limpia tus datos" });
+  await dialog.or(cleaning).first().waitFor({ state: "visible", timeout: analysisTimeoutMs });
+  const askedBeforeLoading = !(await cleaning.isVisible());
+  if (askedBeforeLoading) await capturePhase(page, "1-importar");
   const reviewSchema = dialog.getByRole("button", { name: "Revisar esquema" });
-  const reviewHeading = page.getByRole("heading", { name: "Revisa antes de modificar" });
-  const toReview = page.getByRole("button", { name: "Continuar a Revisar" });
   const load = dialog.getByRole("button", { name: "Cargar archivo" });
   // A Windows-1252 file (Excel on Windows) is read through a UTF-8 copy
   // after one approval, like a person would give it; the copy gets its own
@@ -822,42 +867,29 @@ async function runPrepareFlowSteps(page) {
     && (await locator.isEnabled({ timeout: 100 }).catch(() => false));
   const importDeadline = performance.now() + analysisTimeoutMs;
   let convertedEncoding = false;
-  for (;;) {
-    if (performance.now() > importDeadline) throw new Error("import_dialog_stuck");
-    if (await ready(load)) {
-      await load.click();
-      break;
+  if (askedBeforeLoading) {
+    for (;;) {
+      if (performance.now() > importDeadline) throw new Error("import_dialog_stuck");
+      if (await ready(load)) {
+        await load.click();
+        break;
+      }
+      if (!convertedEncoding && await ready(convert)) {
+        await convert.click();
+        convertedEncoding = true;
+      } else if (await ready(reviewSchema)) {
+        await reviewSchema.click();
+      }
+      await sleep(250);
     }
-    if (!convertedEncoding && await ready(convert)) {
-      await convert.click();
-      convertedEncoding = true;
-    } else if (await ready(reviewSchema)) {
-      await reviewSchema.click();
-    }
-    await sleep(250);
   }
-  // After loading, the app opens Revisar; continue from Cargar only if it stayed there.
-  await reviewHeading.or(toReview).first().waitFor({ state: "visible", timeout: probeTimeoutMs });
-  // The footer of Cargar can flash "Continuar a Revisar" while the load
-  // finishes and the app switches to Revisar on its own.
-  const reachedReview = await reviewHeading.waitFor({ state: "visible", timeout: 5_000 })
-    .then(() => true, () => false);
-  if (!reachedReview) {
-    // The button may already be gone because the app switched on its own.
-    if (await toReview.isVisible().catch(() => false)) {
-      await toReview.click({ timeout: 5_000 }).catch(() => {});
-    }
-    await reviewHeading.waitFor({ state: "visible", timeout: probeTimeoutMs });
-  }
+  await cleaning.waitFor({ state: "visible", timeout: analysisTimeoutMs });
   // The quality analysis of a large file can take minutes in a debug build.
-  const proposalEntry = page.getByRole("button", { name: /^(Ver cambios propuestos|Continuar a Preparar)$/ });
-  await proposalEntry.waitFor({ state: "visible", timeout: analysisTimeoutMs });
-  const loadAndAnalyzeMs = performance.now() - startedAt;
-  await capturePhase(page, "2-revisar");
-  await proposalEntry.click();
   const apply = page.getByRole("button", { name: /^Aplicar \d+ cambios?$/ });
-  await apply.waitFor({ state: "visible", timeout: probeTimeoutMs });
-  await capturePhase(page, "3-preparar");
+  await apply.waitFor({ state: "visible", timeout: analysisTimeoutMs });
+  const loadAndAnalyzeMs = performance.now() - startedAt;
+  await capturePhase(page, "2-limpiar");
+  const moreEntries = await openEveryMoreEntry(page);
   const proposal = await page.locator(".prepare-proposal__item label").allInnerTexts();
   const fillPreview = await readFillPreview(page);
   const applyLabel = (await apply.textContent())?.trim() ?? "";
@@ -901,6 +933,8 @@ async function runPrepareFlowSteps(page) {
     phase: "native_prepare_flow",
     fileName: sourceFileName,
     sizeBytes: statSync(sourcePath).size,
+    askedBeforeLoading,
+    moreEntries,
     convertedEncoding,
     loadAndAnalyzeMs: round(loadAndAnalyzeMs),
     proposal,

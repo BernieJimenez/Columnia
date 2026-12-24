@@ -39,8 +39,8 @@ describe("exportBlockers", () => {
 
   it("un contrato fallido dice qué hacer y nombra las reglas", () => {
     expect(exportBlockers({ ...flagsFor(0), failedRuleNumbers: [2] }))
-      .toEqual(["corrige los datos en Preparar o ajusta la regla 2"]);
+      .toEqual(["corrige los datos en Limpiar o ajusta la regla 2"]);
     expect(exportBlockers({ ...flagsFor(0), failedRuleNumbers: [1, 3, 4] }))
-      .toEqual(["corrige los datos en Preparar o ajusta las reglas 1, 3 y 4"]);
+      .toEqual(["corrige los datos en Limpiar o ajusta las reglas 1, 3 y 4"]);
   });
 });

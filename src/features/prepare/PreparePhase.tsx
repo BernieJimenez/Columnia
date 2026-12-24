@@ -18,6 +18,8 @@ import {
   changeProgressMessage,
   conversionNullEstimate,
   type ChangeStatus,
+  formatChangeSummary,
+  type PrepareTool,
   type TypeConversionKind,
 } from "./prepareModel";
 import {
@@ -34,7 +36,8 @@ import {
   type FixAction,
   type SharedActionId,
 } from "./columnFixes";
-import { qualityActionTargetDomId, unfilledNulls, type QualityActionTarget } from "../review/qualityActionPlan";
+import { buildUncorrectedIssues, qualityActionTargetDomId, unfilledNulls, type QualityActionTarget } from "../review/qualityActionPlan";
+import "./prepare.css";
 
 import { plural } from "../../plural";
 import { isTextType } from "../../dataTypes";
@@ -43,8 +46,6 @@ import { isRowAuditColumn } from "../../rowAudit";
 interface PreparePhaseProps {
   dataset: DatasetPreview;
   datasetRevision?: number;
-  initialQualityFocus?: QualityActionTarget | null;
-  onQualityFocusHandled?: () => void;
   profileStatus: ProfileStatus;
   changeStatus: ChangeStatus;
   historyStatus: HistoryState;
@@ -87,23 +88,27 @@ interface PreparePhaseProps {
   onUndo: () => void;
   onRedo: () => void;
   /**
-   * The comparison with another file, shared with Revisar: joining,
+   * The comparison with another file, shared with «Datos y análisis»: joining,
    * consolidating and resolving conflicts are done here, with history.
    */
   comparison?: ReviewComparison;
-  /** «Combinar en Preparar» from Revisar: open and focus that section. */
-  focusCombine?: boolean;
-  onCombineFocusHandled?: () => void;
+  /** Only the proposal shows; each tool appears when «Más» asks for it. */
+  collapseTools?: boolean;
+  /** The tool chosen in «Más»: open it, focus it and call `onRequestedToolHandled`. */
+  requestedTool?: PrepareTool | null;
+  onRequestedToolHandled?: () => void;
+  /** «Volver a cargar con coma decimal»: goes back to Cargar. */
+  onReturnToLoad?: () => void;
   /** Runs the quality analysis again after it failed or was cancelled. */
   onRetryProfile?: () => void;
-  /** «Continuar a Explorar» from the result of the proposal. */
+  /** «Continuar a Entregar» from the result of the proposal. */
   onContinue?: () => void;
 }
 
 /** The target sits inside «Corregir columna por columna»: open it first, then focus it. */
-function focusQualityTarget(focus: QualityActionTarget) {
+function focusQualityTarget(focus: QualityActionTarget): boolean {
   const target = document.getElementById(qualityActionTargetDomId(focus));
-  if (!target) return;
+  if (!target) return false;
   let ancestor = target.parentElement;
   while (ancestor) {
     if (ancestor instanceof HTMLDetailsElement) ancestor.open = true;
@@ -111,13 +116,12 @@ function focusQualityTarget(focus: QualityActionTarget) {
   }
   target.focus({ preventScroll: true });
   target.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  return true;
 }
 
 export function PreparePhase({
   dataset,
   datasetRevision = 0,
-  initialQualityFocus = null,
-  onQualityFocusHandled = () => undefined,
   profileStatus,
   changeStatus,
   historyStatus,
@@ -153,8 +157,10 @@ export function PreparePhase({
   onUndo,
   onRedo,
   comparison,
-  focusCombine = false,
-  onCombineFocusHandled = () => undefined,
+  collapseTools = false,
+  requestedTool = null,
+  onRequestedToolHandled,
+  onReturnToLoad,
   onRetryProfile,
   onContinue,
 }: PreparePhaseProps) {
@@ -367,23 +373,81 @@ export function PreparePhase({
   const proposalImpute = proposalItems.find((item) => item.id === "impute") ?? null;
   const emptyRowBound = profileStatus.kind === "ready" ? emptyRowUpperBound(profileStatus.profile) : null;
 
-  useEffect(() => {
-    if (!focusCombine) return;
-    const target = document.getElementById("combine-title");
-    if (target) {
-      const disclosure = target.parentElement;
-      if (disclosure instanceof HTMLDetailsElement) disclosure.open = true;
-      target.focus({ preventScroll: true });
-      target.scrollIntoView?.({ behavior: "smooth", block: "start" });
-    }
-    onCombineFocusHandled();
-  }, [focusCombine, onCombineFocusHandled]);
+  // The tool shown while the tools are collapsed, and the one waiting for focus.
+  const [openTool, setOpenTool] = useState<PrepareTool | null>(null);
+  const [pendingFocus, setPendingFocus] = useState<{ tool: PrepareTool; target?: QualityActionTarget } | null>(null);
+  // What opened a tool from this screen, so «Cerrar» can give the focus back.
+  const openerRef = useRef<HTMLElement | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  function showTool(tool: PrepareTool, target?: QualityActionTarget) {
+    // «Combinar» needs a comparison and the others need something to work on.
+    if (tool === "combine" && !comparison) return;
+    setOpenTool(tool);
+    if (tool === "transform") setTransformOpen(true);
+    setPendingFocus(target ? { tool, target } : { tool });
+  }
+
+  function showNulls(target: QualityActionTarget | undefined) {
+    openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    showTool("columns", target);
+  }
+
+  function closeTool() {
+    setOpenTool(null);
+    const opener = openerRef.current;
+    const fallback = document.querySelector<HTMLElement>(".prepare-proposal__title[tabindex]") ?? headingRef.current;
+    (opener?.isConnected ? opener : fallback)?.focus();
+  }
 
   useEffect(() => {
-    if (!initialQualityFocus) return;
-    focusQualityTarget(initialQualityFocus);
-    onQualityFocusHandled();
-  }, [initialQualityFocus, onQualityFocusHandled]);
+    if (!requestedTool) return;
+    openerRef.current = null;
+    showTool(requestedTool);
+    onRequestedToolHandled?.();
+    // Only a new request opens a tool.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestedTool, onRequestedToolHandled]);
+
+  // After the render that shows the tool: a hidden element cannot take focus.
+  useEffect(() => {
+    if (!pendingFocus) return;
+    setPendingFocus(null);
+    const { tool, target } = pendingFocus;
+    if (target && focusQualityTarget(target)) return;
+    const frame = document.getElementById(`prepare-tool-${tool}`);
+    if (!frame) {
+      // Nothing to work on (no text columns, no rows): no tool is open.
+      setOpenTool(null);
+      return;
+    }
+    if (frame instanceof HTMLDetailsElement) frame.open = true;
+    const title = tool === "history" ? frame : frame.querySelector<HTMLElement>("summary, h3");
+    title?.focus({ preventScroll: true });
+    frame.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }, [pendingFocus]);
+
+  const issues = profileStatus.kind === "ready"
+    ? buildUncorrectedIssues(profileStatus.profile, proposalImpute ?? undefined)
+    : [];
+  // With nothing to propose, the proposal already tells the nulls left.
+  const decisions = proposalItems.length === 0 && currentPlanComparison === null
+    ? issues.filter((issue) => issue.id !== "nulls")
+    : issues;
+  const proposalShown = (profileStatus.kind === "ready" || currentPlanComparison !== null) && hasColumns;
+  const latestChange = changeStatus.kind === "applied" ? changeStatus.message : undefined;
+  const latestUnchanged = changeStatus.kind === "applied" && changeStatus.unchanged === true;
+  // Tied to the change only: opening or closing a tool must not announce it again.
+  const spokenSummary = latestChange && !latestUnchanged && historyStatus.lastChange
+    ? formatChangeSummary(historyStatus.lastChange)
+    : null;
+  const frame = (tool: PrepareTool) => ({
+    id: tool,
+    collapsed: collapseTools,
+    active: openTool === tool,
+    busy: changing,
+    onClose: closeTool,
+  });
 
   const unfilled = profileStatus.kind === "ready" ? unfilledNulls(profileStatus.profile, proposalImpute ?? undefined) : null;
 
@@ -391,13 +455,16 @@ export function PreparePhase({
     <>
       <header className="phase-header phase-header--compact">
         <div>
-          <h2>Prepara datos consistentes</h2>
-          <p className="phase-lead">Corrige y transforma con historial: cada cambio se puede deshacer.</p>
+          <h2 ref={headingRef} tabIndex={-1}>Limpia tus datos</h2>
         </div>
       </header>
-      <div className="prepare-layout">
+      <div className={collapseTools ? "prepare-layout prepare-layout--single" : "prepare-layout"}>
       <div className="prepare-layout__main">
       <ChangeFeedback status={changeStatus} onCancel={onCancelPrepare} />
+      {/* Losing «Deshacer» must be seen before changing anything, with the history closed. */}
+      {collapseTools && openTool !== "history" && historyStatus.degradedReason && (
+        <p className="notice" role="note">{historyStatus.degradedReason}</p>
+      )}
       {/* AUD-057: the proposal already shows its own result with «Deshacer». */}
       {resultLineShown && (
         <ChangeResultLine
@@ -421,23 +488,18 @@ export function PreparePhase({
         </section>
       )}
       {profileStatus.kind === "loading" && (
-        <section className="prepare-analysis-prompt" aria-labelledby="prepare-analysis-loading-title">
-          <div>
-            <h3 id="prepare-analysis-loading-title">Actualizando el análisis</h3>
-          </div>
-          <OperationProgressView
-            progress={profileStatus.progress}
-            cancellation={profileStatus.cancelRequested
-              ? { kind: "requested" }
-              : {
-                  kind: "available",
-                  onCancel: onCancelProfile,
-                  ...(profileStatus.cancellationError ? { error: profileStatus.cancellationError } : {}),
-                }}
-          />
-        </section>
+        <OperationProgressView
+          progress={profileStatus.progress}
+          cancellation={profileStatus.cancelRequested
+            ? { kind: "requested" }
+            : {
+                kind: "available",
+                onCancel: onCancelProfile,
+                ...(profileStatus.cancellationError ? { error: profileStatus.cancellationError } : {}),
+              }}
+        />
       )}
-      {/* As in Revisar, the way to try again sits in the notice itself. */}
+      {/* The way to try again sits in the notice itself. */}
       {profileStatus.kind === "error" && (
         <div className="notice notice--error profile-error" role="alert">
           <p>No se pudo analizar la calidad: {profileStatus.message}</p>
@@ -459,7 +521,7 @@ export function PreparePhase({
           )}
         </div>
       )}
-      {(profileStatus.kind === "ready" || currentPlanComparison !== null) && hasColumns && (
+      {proposalShown && (
         <PrepareProposal
           items={proposalItems}
           columnCount={dataset.columns.length}
@@ -474,28 +536,64 @@ export function PreparePhase({
           onDismissResult={() => setPlanComparison(null)}
           onContinue={onContinue}
           unfilledNulls={unfilled && unfilled.count > 0 ? { count: unfilled.count, columns: unfilled.columns.length } : null}
-          onShowNulls={() => focusQualityTarget("missingValues")}
+          onShowNulls={() => showNulls("missingValues")}
+          pendingDecisions={issues.length > 0}
         />
       )}
-      {/* One level of disclosures under the proposal: each is a kind of change. */}
-      <section className="prepare-more" aria-labelledby="prepare-more-title">
-        <div className="prepare-more__heading">
-          <h3 id="prepare-more-title">Más cambios</h3>
-          <p>Correcciones sueltas, transformaciones y combinaciones. Cada cambio queda en el historial.</p>
-        </div>
+      {proposalShown && decisions.length > 0 && (
+        <details className="prepare-decide">
+          <summary>{plural(decisions.length, "cosa que decides tú", "cosas que decides tú")}</summary>
+          <ul aria-label="Cosas que decides tú">
+            {decisions.map((issue) => {
+              const action = issue.action;
+              return (
+                <li key={issue.id}>
+                  <strong>{issue.title}</strong>
+                  <span>{issue.detail}</span>
+                  {action?.kind === "prepare" && (
+                    <button type="button" className="secondary-action" onClick={() => showNulls(action.target)}>
+                      {action.label}
+                    </button>
+                  )}
+                  {action?.kind === "load" && onReturnToLoad && (
+                    <button type="button" className="secondary-action" onClick={onReturnToLoad}>
+                      {action.label}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </details>
+      )}
+      {/* One stable live region for the last change, also while the history is hidden. */}
+      <p className="visually-hidden" role="status">
+        {latestChange}
+        {spokenSummary && ` ${spokenSummary}`}
+      </p>
+      {/* One level of disclosures under the proposal: each is a kind of change.
+          Collapsed, only the one asked for shows; the rest stay mounted, hidden. */}
+      <section
+        className={!collapseTools || openTool ? "prepare-more" : undefined}
+        aria-labelledby={collapseTools ? undefined : "prepare-more-title"}
+      >
+        {!collapseTools && (
+          <div className="prepare-more__heading">
+            <h3 id="prepare-more-title">Más cambios</h3>
+            <p>Correcciones sueltas, transformaciones y combinaciones. Cada cambio queda en el historial.</p>
+          </div>
+        )}
         {hasColumns && (
-          <details className="prepare-tool prepare-tool--signals" aria-describedby={busyDescribedBy(changing)}>
-            <summary>
-              <span>Corregir columna por columna</span>
-              <small>
-                {profileStatus.kind === "ready"
-                  ? "Nulos, duplicados, tipos, privacidad y valores atípicos"
-                  : profileStatus.kind === "idle" || profileStatus.kind === "loading"
-                    ? "Disponible cuando termine el análisis"
-                    : "Necesita el análisis de calidad"}
-              </small>
-            </summary>
-            <div className="prepare-tool__content">
+          <ToolShell
+            {...frame("columns")}
+            title="Corregir columna por columna"
+            hint={profileStatus.kind === "ready"
+              ? "Nulos, duplicados, tipos, privacidad y valores atípicos"
+              : profileStatus.kind === "idle" || profileStatus.kind === "loading"
+                ? "Disponible cuando termine el análisis"
+                : "Necesita el análisis de calidad"}
+            className="prepare-tool--signals"
+          >
               {profileStatus.kind === "ready" ? (
                 <>
                   <CleaningSignals
@@ -517,16 +615,10 @@ export function PreparePhase({
                     : "Sin el análisis de calidad no hay señales por columna. Reinténtalo arriba."}
                 </p>
               )}
-            </div>
-          </details>
+          </ToolShell>
         )}
         {(textColumns.length > 0 || hasRowsAndColumns) && (
-          <details className="prepare-tool" aria-describedby={busyDescribedBy(changing)}>
-            <summary>
-              <span>Limpiar texto y filas</span>
-              <small>Normalizar texto, quitar filas vacías y anotar cambios por fila</small>
-            </summary>
-            <div className="prepare-tool__content">
+          <ToolShell {...frame("text")} title="Limpiar texto y filas" hint="Normalizar texto, quitar filas vacías y anotar cambios por fila">
               {textColumns.length > 0 && (
                 <section className="prepare-card prepare-card--stacked" aria-labelledby="normalize-text-title">
                   <div>
@@ -633,86 +725,86 @@ export function PreparePhase({
                   )}
                 </section>
               )}
-            </div>
-          </details>
+          </ToolShell>
         )}
         {/* The editor mounts only while open; an unfinished edit is kept
-            above it (UX-13), so closing the disclosure never loses it. */}
-        <details
-          className="prepare-tool prepare-tool--transform"
+            above it (UX-13), so closing it never loses it. */}
+        <ToolShell
+          {...frame("transform")}
+          title="Transformar columnas"
+          hint="Renombrar, convertir, filtrar y más, en una receta"
+          className="prepare-tool--transform"
           open={transformOpen}
-          onToggle={(event) => setTransformOpen(event.currentTarget.open)}
-          aria-describedby={busyDescribedBy(changing)}
+          onOpenChange={setTransformOpen}
         >
-          <summary
-            onClick={(event) => {
-              event.preventDefault();
-              setTransformOpen((current) => !current);
-            }}
-          >
-            <span>Transformar columnas</span>
-            <small>Renombrar, convertir, filtrar y más, en una receta</small>
-          </summary>
-          {transformOpen && (
-            <div className="prepare-tool__content">
-              <TransformRecipeEditor
-                key={recipeSession}
-                dataset={dataset}
-                datasetRevision={datasetRevision}
-                busy={changing}
-                initialDraft={unfinishedEdit ?? recipeDraft}
-                onApply={onApplyTransforms}
-                onDraftChange={onRecipeDraftChange}
-                onUnfinishedChange={changeUnfinishedEdit}
-              />
-            </div>
-          )}
-        </details>
-        {comparison && (
-          <details className="prepare-tool prepare-combine" aria-describedby={busyDescribedBy(changing)}>
-            {/* «Combinar en Preparar» opens this and focuses its summary. */}
-            <summary id="combine-title">
-              <span>Combinar con otro archivo</span>
-              <small>Unir por clave, añadir filas nuevas o resolver conflictos</small>
-            </summary>
-            <div className="prepare-tool__content">
-              <CombineWithFileSection
-                comparison={comparison}
-                datasetColumns={dataset.columns}
-                datasetRevision={datasetRevision}
-                historyStatus={historyStatus}
-                busy={changing}
-              />
-            </div>
-          </details>
-        )}
-        <details className="prepare-tool prepare-revision-comparison" aria-describedby={busyDescribedBy(changing)}>
-          <summary>
-            <span>Medir el efecto de los cambios</span>
-            <small>Comparar métricas entre dos versiones del historial</small>
-          </summary>
-          <div className="prepare-tool__content">
-            <RevisionComparison
-              historyStatus={historyStatus}
-              qualityRules={qualityRules}
+          {(collapseTools ? openTool === "transform" : transformOpen) && (
+            <TransformRecipeEditor
+              key={recipeSession}
+              dataset={dataset}
               datasetRevision={datasetRevision}
-              busy={changing || profileStatus.kind === "loading"}
+              busy={changing}
+              initialDraft={unfinishedEdit ?? recipeDraft}
+              onApply={onApplyTransforms}
+              onDraftChange={onRecipeDraftChange}
+              onUnfinishedChange={changeUnfinishedEdit}
             />
-          </div>
-        </details>
+          )}
+        </ToolShell>
+        {comparison && (
+          <ToolShell
+            {...frame("combine")}
+            title="Combinar con otro archivo"
+            hint="Unir por clave, añadir filas nuevas o resolver conflictos"
+            className="prepare-combine"
+          >
+            <CombineWithFileSection
+              comparison={comparison}
+              datasetColumns={dataset.columns}
+              datasetRevision={datasetRevision}
+              historyStatus={historyStatus}
+              busy={changing}
+            />
+          </ToolShell>
+        )}
+        <ToolShell
+          {...frame("measure")}
+          title="Medir el efecto de los cambios"
+          hint="Comparar métricas entre dos versiones del historial"
+          className="prepare-revision-comparison"
+        >
+          <RevisionComparison
+            historyStatus={historyStatus}
+            qualityRules={qualityRules}
+            datasetRevision={datasetRevision}
+            busy={changing || profileStatus.kind === "loading"}
+          />
+        </ToolShell>
       </section>
       </div>
-      {/* The history stays in view: every change here can be undone from it. */}
-      <aside className="prepare-layout__aside" aria-label="Historial de cambios" aria-describedby={busyDescribedBy(changing)}>
-        <HistoryBar
-          status={historyStatus}
-          busy={changing}
-          latestChange={changeStatus.kind === "applied" ? changeStatus.message : undefined}
-          latestUnchanged={changeStatus.kind === "applied" && changeStatus.unchanged === true}
-          onUndo={onUndo}
-          onRedo={onRedo}
-        />
-      </aside>
+      {/* Every change can be undone from the history. */}
+        <aside
+          hidden={collapseTools && openTool !== "history"}
+          id="prepare-tool-history"
+          tabIndex={-1}
+          className="prepare-layout__aside"
+          aria-label="Historial de cambios"
+          aria-describedby={busyDescribedBy(changing)}
+        >
+          {collapseTools && (
+            <div className="prepare-frame__close">
+              <button type="button" className="secondary-action" aria-label="Cerrar historial" onClick={closeTool}>Cerrar</button>
+            </div>
+          )}
+          <HistoryBar
+            status={historyStatus}
+            busy={changing}
+            latestChange={latestChange}
+            latestUnchanged={latestUnchanged}
+            announce={false}
+            onUndo={onUndo}
+            onRedo={onRedo}
+          />
+        </aside>
       </div>
       {nearDuplicateConfirmation && nearDuplicateCount !== null && nearDuplicateCount > 0 && (
         <ModalDialog
@@ -1026,7 +1118,74 @@ export function PreparePhase({
 }
 
 /**
- * A Preparar action that stays in the tab order while it cannot run
+ * One tool: a disclosure or, while the tools are collapsed, a titled section
+ * with «Cerrar» that only shows when it was asked for.
+ */
+function ToolShell({
+  id,
+  title,
+  hint,
+  className,
+  collapsed,
+  active,
+  busy,
+  open,
+  onOpenChange,
+  onClose,
+  children,
+}: {
+  id: PrepareTool;
+  title: string;
+  hint: string;
+  className?: string;
+  collapsed: boolean;
+  active: boolean;
+  busy: boolean;
+  /** Controlled disclosure; without it the browser keeps it. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const classes = className ? `prepare-tool ${className}` : "prepare-tool";
+  if (collapsed) {
+    return (
+      // The wrapper carries `hidden`: a class with its own `display` would undo it.
+      <div hidden={!active}>
+        <div id={`prepare-tool-${id}`} className={classes}>
+          <div className="prepare-frame__head">
+            <h3 id={`prepare-tool-${id}-title`} tabIndex={-1}>{title}</h3>
+            <button type="button" className="secondary-action" aria-label={`Cerrar «${title}»`} onClick={onClose}>Cerrar</button>
+          </div>
+          <div className="prepare-tool__content">{children}</div>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <details
+      id={`prepare-tool-${id}`}
+      className={classes}
+      open={open}
+      onToggle={(event) => onOpenChange?.(event.currentTarget.open)}
+      aria-describedby={busyDescribedBy(busy)}
+    >
+      <summary
+        onClick={onOpenChange && ((event) => {
+          event.preventDefault();
+          onOpenChange(!open);
+        })}
+      >
+        <span>{title}</span>
+        <small>{hint}</small>
+      </summary>
+      <div className="prepare-tool__content">{children}</div>
+    </details>
+  );
+}
+
+/**
+ * A Limpiar action that stays in the tab order while it cannot run
  * (aria-disabled, with the reason read with it), so pressing it never sends
  * the focus to the page body.
  */

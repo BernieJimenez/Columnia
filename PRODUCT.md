@@ -31,8 +31,9 @@ las reglas que ella misma fijó.
 ## Positioning
 
 Todo ocurre en el equipo: no hay cuenta, inicio de sesión, telemetría ni
-sincronización remota. El trabajo sigue un flujo fijo de cinco etapas, Cargar,
-Revisar, Preparar, Explorar y Entregar, y la entrega pasa por un contrato de
+sincronización remota. El trabajo sigue un flujo fijo de tres pasos, Cargar,
+Limpiar y Entregar, pensado para cualquier persona: Columnia propone y la
+persona acepta. Lo demás se abre desde «Más». La entrega pasa por un contrato de
 calidad antes de exportar.
 
 ## Operating Context
@@ -71,7 +72,8 @@ Otros hechos:
 - Los espacios Automatizar y Preparar para BI no tienen interfaz todavía; hoy
   solo existe Analizar.
 
-Terminología fija: Cargar, Revisar, Preparar, Explorar, Entregar; «nulo» para
+Terminología fija: Cargar, Limpiar, Entregar; «Datos y análisis» y «Gráficos»
+para las vistas de «Más»; «nulo» para
 la celda sin valor; «Consulta SQL»; «contrato» para las reglas de aceptación.
 El glosario está en `docs/reference/glosario.md`.
 

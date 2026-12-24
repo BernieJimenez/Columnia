@@ -10,13 +10,11 @@ import type {
 } from "../../bridge";
 import * as bridge from "../../bridge";
 import { useState } from "react";
-import { buildPrepareProposal } from "../prepare/proposalModel";
 import type { DatasetQueryEngine, SqlQueryHistoryEntry } from "../../bridge";
 import { DatasetPreviewPanel, LocalQueryPanel, ReviewPhase, sqlIdentifier, type SqlQueryDraft } from "./ReviewPhase";
 import { formatNumber } from "../../format";
 import { formatStatistic, readsAsCode } from "./ReviewCharts";
 import { createReadyDatasetStatus } from "../load/loadModel";
-import type { QualityActionTarget } from "./qualityActionPlan";
 import { beginProfileAnalysis, type ProfileStatus } from "./reviewModel";
 
 afterEach(() => {
@@ -351,7 +349,6 @@ const temporalMeanSeries: TemporalAggregationSeries = {
 function temporalTrendElement(
   profileForTest: DatasetProfile = numericTemporalProfile,
   datasetRevision = 17,
-  onContinueToPrepare?: (target?: QualityActionTarget) => void,
 ) {
   return (
     <ReviewPhase
@@ -361,7 +358,6 @@ function temporalTrendElement(
       onTabChange={() => undefined}
       onPageChange={() => undefined}
       onCancelProfile={() => undefined}
-      onContinueToPrepare={onContinueToPrepare}
       datasetRevision={datasetRevision}
       comparison={{
         status: { kind: "idle" },
@@ -429,7 +425,7 @@ describe("formatStatistic", () => {
         standardDeviation: 8.5,
       }],
     };
-    render(temporalTrendElement(years, 17, vi.fn()));
+    render(temporalTrendElement(years, 17));
     const grouped = (2013).toLocaleString("es-ES");
     for (const table of screen.getAllByRole("table")) {
       if (grouped !== "2013") expect(table).not.toHaveTextContent(grouped);
@@ -454,66 +450,29 @@ const baseComparison = {
 };
 
 describe("ReviewPhase", () => {
-  it("una sola lista arriba y un bloque «No se corrige solo» con la acción de cada elemento", () => {
-    const onContinueToPrepare = vi.fn();
-    render(temporalTrendElement(profile, 17, onContinueToPrepare));
+  it("Diagnóstico enseña el análisis sin repetir las correcciones de Limpiar", () => {
+    render(temporalTrendElement(profile, 17));
 
+    expect(screen.getByRole("heading", { level: 2, name: "Datos y análisis" })).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Prioridades de revisión" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Vista rápida de calidad")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "No se corrige solo" })).toBeInTheDocument();
-    const block = screen.getByRole("list", { name: "Lo que no se corrige solo" });
-    expect(block).toHaveTextContent("6 nulos en 1 columna");
-    expect(block).toHaveTextContent("6 valores incompatibles con el tipo sugerido en 1 columna");
-    expect(block).toHaveTextContent("puede ser válido");
-    expect(block).not.toHaveTextContent(/sin valor|sin dato/);
-    fireEvent.click(within(block).getByRole("button", { name: "Ver nulos en Preparar" }));
-    expect(onContinueToPrepare).toHaveBeenLastCalledWith("missingValues");
-    fireEvent.click(within(block).getByRole("button", { name: "Ver incompatibles en Preparar" }));
-    expect(onContinueToPrepare).toHaveBeenLastCalledWith("incompatibleTypes");
-    fireEvent.click(screen.getByRole("button", { name: "Ver cambios propuestos" }));
-    expect(onContinueToPrepare).toHaveBeenLastCalledWith();
+    expect(screen.queryByRole("list", { name: "Resumen de calidad del dataset" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "No se corrige solo" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ver cambios propuestos" })).not.toBeInTheDocument();
   });
 
-  it("la columna de auditoría _cambios no cuenta en el resumen ni aparece en el perfil (FUN-49)", () => {
+  it("la columna de auditoría _cambios no aparece en el perfil (FUN-49)", () => {
     const withAudit = {
       ...profile,
       columns: [...profile.columns, { ...profile.columns[0], name: "_cambios", nullCount: 100, completenessPercentage: 16.7 }],
     };
-    render(temporalTrendElement(withAudit, 17, vi.fn()));
-    expect(screen.getByRole("list", { name: "Lo que no se corrige solo" })).toHaveTextContent("6 nulos en 1 columna");
-    expect(screen.queryByRole("cell", { name: "_cambios" })).not.toBeInTheDocument();
+    render(temporalTrendElement(withAudit, 17));
+    const table = screen.getByRole("region", { name: "Perfil de calidad por columna" });
+    expect(within(table).queryByRole("cell", { name: "_cambios" })).not.toBeInTheDocument();
+    expect(within(table).queryByRole("rowheader", { name: /_cambios/ })).not.toBeInTheDocument();
   });
 
-  it("sugiere la convención de coma decimal para varias columnas (PROD-04)", () => {
-    const commaProfile = {
-      ...profile,
-      columns: profile.columns.map((column, index) =>
-        index < 2 ? { ...column, nullCount: 0, emptyCount: 0, commaDecimalCount: profile.rowCount } : column,
-      ),
-    };
-    const onReturnToLoad = vi.fn();
-    render(
-      <ReviewPhase
-        datasetStatus={createReadyDatasetStatus(dataset)}
-        profileStatus={{ kind: "ready", profile: commaProfile }}
-        reviewTab="diagnosis"
-        onTabChange={() => undefined}
-        onPageChange={() => undefined}
-        onCancelProfile={() => undefined}
-        onReturnToLoad={onReturnToLoad}
-        comparison={baseComparison}
-      />,
-    );
-    const block = screen.getByRole("list", { name: "Lo que no se corrige solo" });
-    expect(block).toHaveTextContent(
-      `${(profile.rowCount * 2).toLocaleString("es-ES")} celdas con coma decimal leídas como texto en «${profile.columns[0].name}», «${profile.columns[1].name}»`,
-    );
-    expect(block).toHaveTextContent("«Decimal coma · miles punto»");
-    fireEvent.click(within(block).getByRole("button", { name: "Volver a cargar con coma decimal" }));
-    expect(onReturnToLoad).toHaveBeenCalledOnce();
-  });
-
-  it("avisa de que las cifras son de la versión actual tras cambiar los datos en Preparar", () => {
+  it("avisa de que las cifras son de la versión actual tras cambiar los datos en Limpiar", () => {
     const element = (currentChange?: string) => (
       <ReviewPhase
         datasetStatus={createReadyDatasetStatus(dataset)}
@@ -522,41 +481,18 @@ describe("ReviewPhase", () => {
         onTabChange={() => undefined}
         onPageChange={() => undefined}
         onCancelProfile={() => undefined}
-        onReturnToLoad={() => undefined}
         comparison={baseComparison}
         currentChange={currentChange}
       />
     );
     const { rerender } = render(element());
-    expect(screen.queryByText(/Los datos cambiaron en Preparar/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Los datos cambiaron en Limpiar/)).not.toBeInTheDocument();
     rerender(element("Rellenar nulos de cpu_usage"));
-    expect(screen.getByText(/Los datos cambiaron en Preparar/)).toHaveTextContent(
-      "Los datos cambiaron en Preparar: estas cifras son de la versión actual («Rellenar nulos de cpu_usage»), no del archivo que cargaste.",
+    expect(screen.getByText(/Los datos cambiaron en Limpiar/)).toHaveTextContent(
+      "Los datos cambiaron en Limpiar: estas cifras son de la versión actual («Rellenar nulos de cpu_usage»), no del archivo que cargaste.",
     );
     // Informative, not a warning: neutral style without the amber side accent.
     expect(screen.getByRole("note")).toHaveClass("notice--info");
-  });
-
-  it("los datos personales y los valores no finitos entran en el bloque", () => {
-    const personalProfile = {
-      ...profile,
-      columns: profile.columns.map((column, index) =>
-        index === 0 ? { ...column, privacySignal: "email" as const, nonFiniteCount: 2 } : column,
-      ),
-    };
-    render(temporalTrendElement(personalProfile, 17, vi.fn()));
-    const block = screen.getByRole("list", { name: "Lo que no se corrige solo" });
-    expect(block).toHaveTextContent(`1 columna con datos personales: «${profile.columns[0].name}»`);
-    expect(block).toHaveTextContent(`2 valores no finitos (NaN o infinito) en «${profile.columns[0].name}»`);
-  });
-
-  it("sin nada que quede fuera de la propuesta no hay bloque", () => {
-    const clean = {
-      ...profile,
-      columns: profile.columns.map((column) => ({ ...column, nullCount: 0, invalidTypeCount: 0 })),
-    };
-    render(temporalTrendElement(clean, 17, vi.fn()));
-    expect(screen.queryByRole("heading", { name: "No se corrige solo" })).not.toBeInTheDocument();
   });
 
   it("el error del perfil lleva dentro «Reintentar análisis», una causa probable y el foco", () => {
@@ -602,32 +538,33 @@ describe("ReviewPhase", () => {
     expect(onRetryProfile).toHaveBeenCalledOnce();
   });
 
-  it("«Más análisis y herramientas» tiene un solo nivel: secciones con encabezado, sin plegables anidados ni la consulta SQL", () => {
-    render(temporalTrendElement(profile, 17, () => undefined));
+  it("el análisis se ve sin plegables: secciones con encabezado y sin la consulta SQL", () => {
+    render(temporalTrendElement(profile, 17));
 
-    const more = screen.getByText("Más análisis y herramientas").closest("details") as HTMLElement;
-    // Nothing inside is a disclosure that structures the page; only the «Ver datos exactos» alternates remain.
-    const nested = [...more.querySelectorAll("details")].filter((details) => !details.classList.contains("quality-data-details"));
+    const analysis = document.querySelector(".review-analysis") as HTMLElement;
+    expect(screen.queryByText("Más análisis y herramientas")).not.toBeInTheDocument();
+    // Only the «Ver datos exactos» alternates remain as disclosures.
+    const nested = [...analysis.querySelectorAll("details")].filter((details) => !details.classList.contains("quality-data-details"));
     expect(nested).toEqual([]);
     for (const name of ["Completitud global", "Señales del perfil", "Perfil por columna", "Configuración del análisis"]) {
-      expect(within(more).getByRole("heading", { level: 4, name })).toBeInTheDocument();
+      expect(within(analysis).getByRole("heading", { level: 4, name })).toBeVisible();
     }
     expect(screen.queryByText("Ver análisis detallado")).not.toBeInTheDocument();
     expect(screen.queryByText("Ver perfil por columna")).not.toBeInTheDocument();
-    expect(within(more).queryByRole("textbox", { name: "Consulta SQL" })).not.toBeInTheDocument();
-    expect(within(more).queryByText("Filas analizadas")).not.toBeInTheDocument();
+    expect(within(analysis).queryByRole("textbox", { name: "Consulta SQL" })).not.toBeInTheDocument();
+    expect(within(analysis).queryByText("Filas analizadas")).not.toBeInTheDocument();
     // The exact-data tables stay as helpers of one table, closed.
-    for (const details of more.querySelectorAll("details.quality-data-details")) expect(details).not.toHaveAttribute("open");
+    for (const details of analysis.querySelectorAll("details.quality-data-details")) expect(details).not.toHaveAttribute("open");
   });
 
   it("«Completitud por columna» solo dibuja las columnas incompletas y resume las demás en una línea", () => {
-    render(temporalTrendElement(profile, 17, () => undefined));
+    render(temporalTrendElement(profile, 17));
     const group = screen.getByRole("group", { name: "Completitud por columna" });
     const items = within(screen.getByRole("list", { name: "Completitud por columna" })).getAllByRole("listitem");
     const incomplete = profile.columns.filter((column) => column.completenessPercentage < 100).length;
     expect(items).toHaveLength(incomplete);
     expect(group).toHaveTextContent(new RegExp(`Se omiten ${profile.columns.length - incomplete} columnas? completas?`));
-    // The «Más análisis» section is not a box inside the disclosure.
+    // The analysis section is not a box inside another one.
     expect(screen.getByRole("heading", { name: "Señales del perfil" }).closest("section")).toHaveClass("quality-visuals");
   });
 
@@ -637,58 +574,11 @@ describe("ReviewPhase", () => {
       columns: profile.columns.map((column, index) =>
         index === 0 ? { ...column, dataType: "Date", minimum: null, maximum: null } : column),
     };
-    render(temporalTrendElement(withoutRange, 18, () => undefined));
+    render(temporalTrendElement(withoutRange, 18));
     const table = screen.getByRole("table", { name: "Tabla de cobertura temporal" });
     expect(within(table).getAllByText("No disponible")).toHaveLength(1);
     expect(table).not.toHaveTextContent(/Rango parcial/);
     expect(table).not.toHaveTextContent("→");
-  });
-
-  it("los nulos que la propuesta rellena no se cuentan otra vez en «No se corrige solo»", () => {
-    const base = profile.columns.find((column) => column.name === "nombre")!;
-    const filled = {
-      ...base,
-      name: "categoria",
-      dataType: "String",
-      nullCount: 4,
-      sentinelCount: 0,
-      suggestedType: null,
-      invalidTypeCount: 0,
-      uniqueCount: 3,
-      averageLength: 5,
-      emptyCount: 0,
-    };
-    const unfilled = { ...base, name: "comentario", nullCount: 9, sentinelCount: 0, suggestedType: null, invalidTypeCount: 0, uniqueCount: 100, averageLength: 80, emptyCount: 0 };
-    const mixed: DatasetProfile = {
-      ...profile,
-      columns: [...profile.columns.filter((column) => column.name !== "nombre"), filled, unfilled],
-    };
-    const mixedDataset: DatasetPreview = {
-      ...dataset,
-      columns: [...dataset.columns, { name: "categoria", dataType: "String" }, { name: "comentario", dataType: "String" }],
-      rows: dataset.rows.map((row) => [...row, "a", "b"]),
-    };
-    const proposal = buildPrepareProposal(mixed, mixedDataset);
-    const impute = proposal.find((item) => item.id === "impute");
-    expect(impute?.columns?.map((column) => column.name)).toEqual(["categoria"]);
-
-    render(
-      <ReviewPhase
-        datasetStatus={createReadyDatasetStatus(mixedDataset)}
-        profileStatus={{ kind: "ready", profile: mixed }}
-        reviewTab="diagnosis"
-        onTabChange={() => undefined}
-        onPageChange={() => undefined}
-        onCancelProfile={() => undefined}
-        comparison={baseComparison}
-      />,
-    );
-    // Above: «Rellenar 4 nulos»; below, only the 9 nulls the proposal leaves alone.
-    expect(within(screen.getByLabelText("Resumen de calidad del dataset")).getByText(/Rellenar 4 nulos en 1 columna/)).toBeInTheDocument();
-    const block = screen.getByRole("list", { name: "Lo que no se corrige solo" });
-    expect(block).toHaveTextContent("9 nulos en 1 columna que la propuesta no rellena");
-    expect(block).toHaveTextContent("Son distintos de los 4 que la propuesta ofrece rellenar");
-    expect(block).not.toHaveTextContent("13 nulos");
   });
 
   it("marca las columnas con marcadores «sin dato» donde la completitud podría engañar", () => {
@@ -776,7 +666,7 @@ describe("ReviewPhase", () => {
     expect(onAnalysisSampleRowsChange).toHaveBeenCalledWith(10_000);
   });
 
-  it("muestra el resultado de comparar con otro archivo y lleva a Preparar para combinar", () => {
+  it("muestra el resultado de comparar con otro archivo y lleva a Limpiar para combinar", () => {
     const onCombineInPrepare = vi.fn();
     const onCompare = vi.fn();
     const onClearComparison = vi.fn();
@@ -838,11 +728,11 @@ describe("ReviewPhase", () => {
 
     expect(screen.getByText("actualizacion.csv")).toBeInTheDocument();
     expect(screen.getByText("Coinciden")).toBeInTheDocument();
-    // Revisar only looks: joining and consolidating moved to Preparar.
+    // Revisar only looks: joining and consolidating moved to Limpiar.
     expect(screen.queryByRole("button", { name: "Consolidar filas" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Unir/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: /\(left\)/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Combinar en Preparar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Combinar en Limpiar" }));
     expect(onCombineInPrepare).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "Descartar comparación" }));
     expect(onClearComparison).toHaveBeenCalledOnce();

@@ -1132,7 +1132,7 @@ pub(super) fn validate_key_columns(
         if !same_family {
             // UX-06: name the column, both types and the way out.
             return Err(format!(
-                "La columna clave '{key}' es {} en el dataset activo y {} en el comparado. Conviértela al mismo tipo en Preparar (por ejemplo, a texto) y vuelve a comparar.",
+                "La columna clave '{key}' es {} en el dataset activo y {} en el comparado. Conviértela al mismo tipo en Limpiar (por ejemplo, a texto) y vuelve a comparar.",
                 key_type_name(current_type),
                 key_type_name(compared_type)
             ));

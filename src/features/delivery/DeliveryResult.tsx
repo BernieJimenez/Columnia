@@ -201,7 +201,7 @@ export function DeliveryResult({
       </dl>
       {preparationChanges.length > 0 && (
         <details className="delivery-result__changes">
-          <summary>Ver los cambios de Preparar incluidos ({preparationChanges.length.toLocaleString("es-ES")})</summary>
+          <summary>Ver los cambios de Limpiar incluidos ({preparationChanges.length.toLocaleString("es-ES")})</summary>
           <ol>{preparationChanges.map((change, index) => <li key={`${index}-${change}`}>{change}</li>)}</ol>
         </details>
       )}

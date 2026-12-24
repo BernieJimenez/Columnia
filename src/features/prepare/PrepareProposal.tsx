@@ -5,6 +5,7 @@ import { busyDescribedBy } from "../../busyReasons";
 import { plural } from "../../plural";
 import { CellText } from "../../components/CellText";
 import { MissingValue } from "../../components/MissingValue";
+import "./prepare.css";
 import {
   applyLabel,
   dateExample,
@@ -48,12 +49,14 @@ interface PrepareProposalProps {
   onPreview?: (options: SafeCorrectionOptions) => Promise<SafeCorrectionsPreview>;
   onUndo: () => void;
   onDismissResult: () => void;
-  /** «Continuar a Explorar», the primary action once the changes are applied. */
+  /** «Continuar a Entregar», the primary action once the changes are applied. */
   onContinue?: () => void;
-  /** Nulls and columns the proposal does not fill (same figure as Revisar); null when there are none. */
+  /** Nulls and columns the proposal does not fill; null when there are none. */
   unfilledNulls?: { count: number; columns: number } | null;
   /** Takes the person to those nulls in «Corregir columna por columna». */
   onShowNulls?: () => void;
+  /** Something is left that only the person can decide: the data is not clean. */
+  pendingDecisions?: boolean;
 }
 
 type StepQuestion = { question: string; yes: string; no: string };
@@ -120,10 +123,12 @@ export function PrepareProposal({
   onContinue,
   unfilledNulls = null,
   onShowNulls,
+  pendingDecisions = false,
 }: PrepareProposalProps) {
   const signature = items.map((item) => `${item.id}:${item.title}`).join("|");
   const [selection, setSelection] = useState<ProposalSelection>(() => defaultProposalSelection(items));
-  const [showBeforeAfter, setShowBeforeAfter] = useState(false);
+  // The rows whose «Ver» is open.
+  const [openRows, setOpenRows] = useState<ReadonlySet<ProposalItemId>>(new Set());
   const [mode, setMode] = useState<"proposal" | "steps">("proposal");
   const [step, setStep] = useState(0);
   const [normalizeNames, setNormalizeNames] = useState(false);
@@ -135,7 +140,7 @@ export function PrepareProposal({
     setShownSignature(signature);
     setSelection(defaultProposalSelection(items));
     setAmbiguousDateOrder(null);
-    setShowBeforeAfter(false);
+    setOpenRows(new Set());
     setMode("proposal");
     setStep(0);
     setNormalizeNames(false);
@@ -222,12 +227,9 @@ export function PrepareProposal({
         <div className="prepare-proposal__actions">
           {onContinue && (
             <button type="button" className="prepare-proposal__primary" onClick={onContinue}>
-              Continuar a Explorar
+              Continuar a Entregar
             </button>
           )}
-          <button type="button" className="secondary-action" onClick={onDismissResult}>
-            Ver qué más se puede mejorar
-          </button>
           <button
             type="button"
             className="secondary-action"
@@ -237,6 +239,9 @@ export function PrepareProposal({
             onClick={() => { if (!busy && canUndo) onUndo(); }}
           >
             Deshacer
+          </button>
+          <button type="button" className="prepare-proposal__link" onClick={onDismissResult}>
+            Ver qué más se puede mejorar
           </button>
         </div>
       </section>
@@ -345,19 +350,21 @@ export function PrepareProposal({
   if (items.length === 0) {
     return (
       <section className="prepare-proposal" aria-labelledby="prepare-proposal-title">
-        <h3 id="prepare-proposal-title" ref={titleRef} tabIndex={-1} className="prepare-proposal__title">No hay cambios que proponer</h3>
-        <p className="prepare-proposal__lead">
-          {unfilledNulls
-            ? `No se detectaron espacios sobrantes ni duplicados, y la propuesta no tiene más nulos que rellenar. Quedan ${plural(unfilledNulls.count, "nulo", "nulos")} en ${plural(unfilledNulls.columns, "columna", "columnas")} que decides tú.`
-            : "No se detectaron espacios sobrantes, duplicados ni nulos que rellenar."}
-        </p>
+        <h3 id="prepare-proposal-title" ref={titleRef} tabIndex={-1} className="prepare-proposal__title">
+          {unfilledNulls || pendingDecisions ? "Nada que corregir automáticamente" : "Tus datos ya están limpios"}
+        </h3>
+        {unfilledNulls && (
+          <p className="prepare-proposal__lead">
+            Quedan {plural(unfilledNulls.count, "nulo", "nulos")} en {plural(unfilledNulls.columns, "columna", "columnas")} que decides tú.
+          </p>
+        )}
         <div className="prepare-proposal__actions">
           {unfilledNulls && onShowNulls && (
             <button type="button" className="secondary-action" onClick={onShowNulls}>
-              Ver nulos en «Corregir columna por columna»
+              Ver nulos
             </button>
           )}
-          <button type="button" className="secondary-action" aria-disabled={disabled || undefined} aria-describedby={busyDescribedBy(disabled)} onClick={() => { if (!disabled) { setMode("steps"); setStep(0); } }}>
+          <button type="button" className="prepare-proposal__link" aria-disabled={disabled || undefined} aria-describedby={busyDescribedBy(disabled)} onClick={() => { if (!disabled) { setMode("steps"); setStep(0); } }}>
             Personalizar paso a paso
           </button>
         </div>
@@ -368,38 +375,60 @@ export function PrepareProposal({
   const count = selectedProposalCount(items, selection);
   const applyBlocked = disabled || count === 0 || !fillsReady || datesPending;
   const uncheckedNote = uncheckedProposalNote(items, selection, ambiguousDateOrder, titleOf);
-  // One table for every checked change, instead of a toggle per change.
-  // Every filled column keeps its row: it shows the value it will receive.
-  const seenExamples = new Set<string>();
-  const beforeAfter = [
-    ...items
-      .filter((item) => selection[item.id] && item.id !== "impute")
-      .flatMap((item) => (item.id === "dates" ? dateExamples(item, ambiguousDateOrder) : item.examples)
-        .map((example) => ({ item, example })))
-      // The same change on the same before and after is shown once.
-      .filter(({ item, example }) => {
-        const key = `${item.id}\u0000${example.column}\u0000${example.before ?? ""}\u0000${example.after}`;
-        if (seenExamples.has(key)) return false;
-        seenExamples.add(key);
-        return true;
-      })
-      .slice(0, MAX_BEFORE_AFTER_ROWS),
-    ...items
-      .filter((item) => selection[item.id] && item.id === "impute" && fillsReady)
-      .flatMap((item) => (preview ? imputationExamples(preview) : item.examples).map((example) => ({ item, example }))),
-  ];
+  /** What one change does, with its before and after when there are examples. */
+  function details(item: ProposalItem, title: string) {
+    const hint = <p id={`prepare-hint-${item.id}`}>{item.hint}</p>;
+    if (item.id === "impute" && selection.impute && !fillsReady) return <>{hint}<p>Calculando qué se rellenará…</p></>;
+    const examples = item.id === "dates"
+      ? dateExamples(item, ambiguousDateOrder)
+      : item.id === "impute" && preview
+        ? imputationExamples(preview)
+        : item.examples;
+    // The same before and after is shown once.
+    const unique = [...new Map(examples.map((example) => (
+      [`${example.column}\u0000${example.before ?? ""}\u0000${example.after}`, example]
+    ))).values()];
+    // Every filled column keeps its row: it shows the value it will receive.
+    const rows = item.id === "impute" ? unique : unique.slice(0, MAX_BEFORE_AFTER_ROWS);
+    if (rows.length === 0) return hint;
+    return (
+      <>
+      {hint}
+      <div className="table-region" role="region" tabIndex={0} aria-label={`Antes y después: ${title}`}>
+        <table>
+          <thead>
+            <tr><th scope="col">Columna</th><th scope="col">Antes</th><th scope="col">Después</th></tr>
+          </thead>
+          <tbody>
+            {rows.map((example, index) => (
+              <tr key={`${example.column}-${index}`}>
+                <th scope="row">{example.column}</th>
+                <td className="prepare-proposal__before">
+                  {example.before === null ? <MissingValue /> : <CellText value={example.before} />}
+                </td>
+                <td><strong>{example.after}</strong></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      </>
+    );
+  }
+
   return (
     <section className="prepare-proposal" aria-labelledby="prepare-proposal-title">
       <h3 id="prepare-proposal-title" ref={titleRef} tabIndex={-1} className="prepare-proposal__title">
-        {items.length === 1 ? "Columnia propone 1 cambio" : `Columnia propone ${items.length} cambios`}
+        {items.length === 1 ? "1 cosa por corregir" : `${items.length} cosas por corregir`}
       </h3>
-      <p className="prepare-proposal__lead">
-        {items.length === 1
-          ? "Revísalo y aplícalo. Podrás deshacer el cambio después."
-          : "Revísalos y aplícalos. Podrás deshacerlos todos juntos después."}
-      </p>
       <ul className="prepare-proposal__list" aria-describedby={uncheckedNote ? "prepare-unchecked-note" : undefined}>
         {items.map((item) => {
+          const title = titleOf(item);
+          const open = openRows.has(item.id);
+          const described = [
+            item.warning ? `prepare-warning-${item.id}` : null,
+            open ? `prepare-hint-${item.id}` : null,
+          ].filter(Boolean).join(" ");
           return (
             <li key={item.id} className="prepare-proposal__item">
               <div className="prepare-proposal__row">
@@ -408,52 +437,35 @@ export function PrepareProposal({
                   type="checkbox"
                   checked={selection[item.id]}
                   disabled={disabled}
-                  aria-describedby={busyDescribedBy(disabled, `prepare-hint-${item.id}`)}
+                  aria-describedby={busyDescribedBy(disabled, described || undefined)}
                   onChange={(event) => setSelection((previous) => ({ ...previous, [item.id]: event.target.checked }))}
                 />
-                <label htmlFor={`prepare-item-${item.id}`}>{titleOf(item)}</label>
+                <label htmlFor={`prepare-item-${item.id}`}>{title}</label>
+                <button
+                  type="button"
+                  className="prepare-proposal__link"
+                  aria-label={`Ver antes y después: ${title}`}
+                  aria-expanded={open}
+                  aria-controls={`prepare-detail-${item.id}`}
+                  onClick={() => setOpenRows((previous) => {
+                    const next = new Set(previous);
+                    if (!next.delete(item.id)) next.add(item.id);
+                    return next;
+                  })}
+                >
+                  Ver
+                </button>
               </div>
-              <p id={`prepare-hint-${item.id}`} className="prepare-proposal__hint">{item.hint}</p>
+              {item.warning && <p id={`prepare-warning-${item.id}`} className="prepare-proposal__hint">{item.warning}</p>}
+              <div id={`prepare-detail-${item.id}`} className="prepare-proposal__detail" hidden={!open}>
+                {open && details(item, title)}
+              </div>
               {item.id === "dates" && hasAmbiguousDates(item) && dateOrderQuestion(item)}
             </li>
           );
         })}
       </ul>
       {uncheckedNote && <p id="prepare-unchecked-note" className="prepare-proposal__unchecked">{uncheckedNote}</p>}
-      {beforeAfter.length > 0 && (
-        <div className="prepare-proposal__before-after">
-          <button
-            type="button"
-            className="secondary-action"
-            aria-expanded={showBeforeAfter}
-            aria-controls="prepare-before-after"
-            onClick={() => setShowBeforeAfter(!showBeforeAfter)}
-          >
-            {showBeforeAfter ? "Ocultar antes y después" : "Ver antes y después"}
-          </button>
-          {showBeforeAfter && (
-            <div id="prepare-before-after" className="table-region" role="region" tabIndex={0} aria-label="Antes y después de los cambios marcados">
-              <table>
-                <thead>
-                  <tr><th scope="col">Cambio</th><th scope="col">Columna</th><th scope="col">Antes</th><th scope="col">Después</th></tr>
-                </thead>
-                <tbody>
-                  {beforeAfter.map(({ item, example }, index) => (
-                    <tr key={`${item.id}-${example.column}-${index}`}>
-                      <td>{titleOf(item)}</td>
-                      <th scope="row">{example.column}</th>
-                      <td className="prepare-proposal__before">
-                        {example.before === null ? <MissingValue /> : <CellText value={example.before} />}
-                      </td>
-                      <td><strong>{example.after}</strong></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
       <div className="prepare-proposal__actions">
         <button
           type="button"
@@ -469,7 +481,7 @@ export function PrepareProposal({
         >
           {applyingLabel ?? applyLabel(count)}
         </button>
-        <button type="button" className="secondary-action" aria-disabled={disabled || undefined} aria-describedby={busyDescribedBy(disabled)} onClick={() => { if (!disabled) { setMode("steps"); setStep(0); } }}>
+        <button type="button" className="prepare-proposal__link" aria-disabled={disabled || undefined} aria-describedby={busyDescribedBy(disabled)} onClick={() => { if (!disabled) { setMode("steps"); setStep(0); } }}>
           Personalizar paso a paso
         </button>
         {canUndo && (

@@ -332,16 +332,14 @@ describe("ReusableTaskPanel", () => {
     expect(await screen.findByText("1 tarea guardada")).toBeInTheDocument();
     unmount();
     bridge.listReusableTasks.mockResolvedValue([]);
-    render(<ReusableTaskPanel connected blocked={false} schema={null} draft={null} onApply={vi.fn()} />);
+    render(<ReusableTaskPanel connected blocked={false} schema={schema} draft={draft} onApply={vi.fn()} />);
     expect(await screen.findByText("Ninguna tarea guardada")).toBeInTheDocument();
   });
 
-  it("sin tareas ni dataset explica qué hacer y no muestra el formulario; con dataset sí", async () => {
+  it("sin tareas ni dataset no ocupa sitio; con dataset permite guardar la primera", async () => {
     bridge.listReusableTasks.mockResolvedValue([]);
-    const { unmount } = render(<ReusableTaskPanel connected blocked={false} schema={null} draft={null} onApply={vi.fn()} />);
-    fireEvent.click(await screen.findByText("Reutilizar una tarea"));
-    expect(await screen.findByText(/Carga un dataset para guardar la primera/)).toBeInTheDocument();
-    expect(screen.queryByLabelText("Guardar la configuración actual como tarea")).not.toBeInTheDocument();
+    const { container, unmount } = render(<ReusableTaskPanel connected blocked={false} schema={null} draft={null} onApply={vi.fn()} />);
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
     unmount();
 
     render(<ReusableTaskPanel connected blocked={false} schema={schema} draft={draft} onApply={vi.fn()} />);

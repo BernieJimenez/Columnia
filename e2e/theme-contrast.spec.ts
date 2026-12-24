@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { ColumnProfile, DatasetPreview, DatasetProfile, ExplorePanel } from "../src/bridge";
 import { installTauriMock } from "./support/tauri-mock";
 import { axeViolations } from "./support/axe";
+import { openFromMore } from "./support/shell";
 
 // Synthetic dataset with missing values, typed columns, duplicates, dates and
 // personal-data signals, so every contrast-sensitive element is rendered.
@@ -65,7 +66,7 @@ const explore = {
 } satisfies ExplorePanel;
 
 async function installContrastMock(page: Page) {
-  await installTauriMock(page, { dataset, profile, explore });
+  await installTauriMock(page, { dataset, profile, explore, doubtfulHeader: true });
 }
 
 /**
@@ -152,7 +153,7 @@ const themes = [
 ] as const;
 
 for (const theme of themes) {
-  test(`las cinco fases cumplen contraste AA en tema ${theme.name}`, async ({ page }) => {
+  test(`los tres pasos y «Más» cumplen contraste AA en tema ${theme.name}`, async ({ page }) => {
     await installContrastMock(page);
     await page.emulateMedia({ colorScheme: theme.colorScheme, reducedMotion: "reduce" });
     await page.addInitScript((value) => localStorage.setItem("columnia.theme", value), theme.dataTheme);
@@ -175,26 +176,50 @@ for (const theme of themes) {
     await expect(review.getByRole("button", { name: "Cargar archivo" })).toBeEnabled();
     await measure("Importar");
     await review.getByRole("button", { name: "Cargar archivo" }).click();
-    await expect(page.getByRole("heading", { name: "Revisa antes de modificar" })).toBeVisible();
-    await page.getByText("Más análisis y herramientas", { exact: true }).click();
-    await expect(page.locator("main svg text").first()).toBeAttached();
-    const diagnosis = await measure("Revisar");
-    expect(diagnosis.svgTexts, "la tendencia temporal se mide por su relleno SVG").toBeGreaterThan(0);
-    await page.getByRole("tab", { name: "Vista previa" }).click();
-    await expect(page.locator("main .null-value").first()).toBeVisible();
-    await measure("Revisar · vista previa");
-    const workflow = page.getByRole("navigation", { name: "Flujo de preparación de datos" });
-    await workflow.getByRole("button", { name: "Preparar", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Limpia tus datos" })).toBeVisible();
     await expect(page.getByRole("button", { name: /^Aplicar \d+ cambios?$/ })).toBeVisible();
-    await measure("Preparar");
-    await workflow.getByRole("button", { name: "Explorar", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Explora los datos" })).toBeVisible();
+    await measure("Limpiar");
+    await page.locator(".more-menu > summary").click();
+    await measure("Más");
+    await page.keyboard.press("Escape");
+    for (const tool of ["Corregir columna por columna", "Limpiar texto y filas", "Transformar columnas", "Combinar con otro archivo", "Medir el efecto de los cambios"]) {
+      await openFromMore(page, tool);
+      // Opened under the proposal: it must come into view on its own.
+      await expect(page.getByRole("heading", { name: tool, exact: true })).toBeInViewport();
+      await measure(tool);
+    }
+    await openFromMore(page, "Historial");
+    await expect(page.getByRole("complementary", { name: "Historial de cambios" })).toBeVisible();
+    await measure("Historial");
+    await openFromMore(page, "Datos y análisis");
+    await expect(page.locator("main .null-value").first()).toBeVisible();
+    await measure("Datos y análisis · vista previa");
+    await page.getByRole("tab", { name: "Diagnóstico" }).click();
+    await expect(page.locator("main svg text").first()).toBeAttached();
+    const diagnosis = await measure("Datos y análisis · diagnóstico");
+    expect(diagnosis.svgTexts, "la tendencia temporal se mide por su relleno SVG").toBeGreaterThan(0);
+    await openFromMore(page, "Gráficos");
     await expect(page.getByRole("button", { name: /^nulo/ })).toBeVisible();
-    await measure("Explorar");
+    await measure("Gráficos");
+    const workflow = page.getByRole("navigation", { name: "Flujo de preparación de datos" });
     await workflow.getByRole("button", { name: "Entregar", exact: true }).click();
     await expect(page.getByText(/Datos personales detectados/)).toBeVisible();
     await measure("Entregar");
     expect(failures, failures.join("\n")).toEqual([]);
+  });
+}
+
+for (const theme of themes) {
+  test(`el aviso de carga directa cumple contraste AA en tema ${theme.name}`, async ({ page }) => {
+    await installTauriMock(page, { dataset, profile, explore });
+    await page.emulateMedia({ colorScheme: theme.colorScheme, reducedMotion: "reduce" });
+    await page.addInitScript((value) => localStorage.setItem("columnia.theme", value), theme.dataTheme);
+    await page.goto("/");
+    await page.getByRole("button", { name: "Elegir archivo" }).click();
+    await expect(page.getByRole("button", { name: "Corregir la lectura" })).toBeVisible();
+    await settleFrames(page);
+    expect((await contrastFailures(page)).failures).toEqual([]);
+    expect(await axeViolations(page, "Carga directa")).toEqual([]);
   });
 }
 
@@ -232,15 +257,11 @@ async function phaseSnapshots(page: Page, colorScheme: "dark", dataTheme: "dark"
   await page.getByRole("button", { name: "Elegir archivo" }).click();
   const review = page.getByRole("dialog", { name: "Revisar encabezados de contraste.csv" });
   await review.getByRole("button", { name: "Cargar archivo" }).click();
-  await expect(page.getByRole("heading", { name: "Revisa antes de modificar" })).toBeVisible();
-  await settleFrames(page);
-  snapshots.Revisar = await colorSnapshot(page);
-  const workflow = page.getByRole("navigation", { name: "Flujo de preparación de datos" });
-  await workflow.getByRole("button", { name: "Preparar", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Limpia tus datos" })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Aplicar \d+ cambios?$/ })).toBeVisible();
   await settleFrames(page);
-  snapshots.Preparar = await colorSnapshot(page);
-  await workflow.getByRole("button", { name: "Entregar", exact: true }).click();
+  snapshots.Limpiar = await colorSnapshot(page);
+  await page.getByRole("navigation", { name: "Flujo de preparación de datos" }).getByRole("button", { name: "Entregar", exact: true }).click();
   await expect(page.getByText(/Datos personales detectados/)).toBeVisible();
   await settleFrames(page);
   snapshots.Entregar = await colorSnapshot(page);

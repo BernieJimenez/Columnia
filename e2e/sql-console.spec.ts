@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import type { DatasetPreview } from "../src/bridge";
 import { installTauriMock } from "./support/tauri-mock";
+import { openFromMore } from "./support/shell";
 
 const dataset = {
   fileName: "consulta-e2e.csv",
@@ -12,21 +13,19 @@ const dataset = {
   rows: [["Ana", "10"], ["Luis", "20"]],
 } satisfies DatasetPreview;
 
-test.describe("consulta SQL desde la barra superior", () => {
+test.describe("consulta SQL desde «Más»", () => {
   test("se abre en cualquier etapa, muestra la consulta abierta y devuelve el foco al cerrar", async ({ page }) => {
     await installTauriMock(page, { dataset });
     await page.goto("/", { waitUntil: "commit" });
     // Without a dataset there is nothing to query.
-    await expect(page.getByRole("button", { name: "Consulta SQL" })).toHaveCount(0);
+    await expect(page.locator(".more-menu")).toHaveCount(0);
 
     await page.getByRole("button", { name: "Elegir archivo" }).click();
-    await page.getByRole("dialog", { name: /Revisar encabezados/ }).getByRole("button", { name: "Cargar archivo" }).click();
-    await expect(page.getByRole("heading", { name: "Revisa antes de modificar" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Limpia tus datos" })).toBeVisible();
     await page.getByRole("navigation", { name: "Flujo de preparación de datos" })
-      .getByRole("button", { name: "Preparar", exact: true }).click();
+      .getByRole("button", { name: "Entregar", exact: true }).click();
 
-    const trigger = page.getByRole("button", { name: "Consulta SQL" });
-    await trigger.click();
+    await openFromMore(page, "Consulta SQL");
     const drawer = page.getByRole("dialog", { name: "Consulta SQL" });
     await expect(drawer).toBeVisible();
     await expect(drawer).toContainText("consulta-e2e.csv");
@@ -36,7 +35,7 @@ test.describe("consulta SQL desde la barra superior", () => {
 
     await page.keyboard.press("Escape");
     await expect(drawer).toHaveCount(0);
-    await expect(trigger).toBeFocused();
+    await expect(page.locator(".more-menu > summary")).toBeFocused();
   });
 
   // A result as wide as netflix_titles.csv pushed «Cerrar» out of the window.
@@ -55,10 +54,9 @@ test.describe("consulta SQL desde la barra superior", () => {
     await installTauriMock(page, { dataset: wide });
     await page.goto("/", { waitUntil: "commit" });
     await page.getByRole("button", { name: "Elegir archivo" }).click();
-    await page.getByRole("dialog", { name: /Revisar encabezados/ }).getByRole("button", { name: "Cargar archivo" }).click();
-    await expect(page.getByRole("heading", { name: "Revisa antes de modificar" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Limpia tus datos" })).toBeVisible();
 
-    await page.getByRole("button", { name: "Consulta SQL" }).click();
+    await openFromMore(page, "Consulta SQL");
     const drawer = page.getByRole("dialog", { name: "Consulta SQL" });
     await drawer.getByRole("button", { name: "Ejecutar consulta" }).click();
     await expect(drawer.getByRole("region", { name: "Resultado de consulta SQL" })).toBeVisible();
@@ -81,7 +79,7 @@ test.describe("consulta SQL desde la barra superior", () => {
     await close.click();
     await expect(drawer).toHaveCount(0);
 
-    // The Consulta SQL lives only in the top bar; closing it leaves the page without horizontal scroll.
+    // Closing the query leaves the page without horizontal scroll.
     const pageOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(pageOverflow).toBeLessThanOrEqual(1);
   });

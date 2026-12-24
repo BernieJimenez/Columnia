@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import type { DatasetColumn } from "../src/bridge";
 import { installTauriMock, recordedCalls } from "./support/tauri-mock";
+import { openFromMore } from "./support/shell";
 
 type SyntheticImport = {
   format: "csv" | "excel" | "parquet";
@@ -52,7 +53,12 @@ for (const fixture of importCases) {
 
     await page.getByRole("button", { name: "Elegir archivo" }).click();
 
+    // Nothing doubtful: it opens on its own and says how it was read.
+    await expect(page.locator(".direct-load-notice")).toContainText(`Se abrió «${fixture.fileName}»`);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     if (fixture.format === "csv") {
+      // «Corregir la lectura» opens the same file with its options.
+      await page.getByRole("button", { name: "Corregir la lectura" }).click();
       const dialog = page.getByRole("dialog", { name: `Revisar encabezados de ${fixture.fileName}` });
       await expect(dialog).toBeVisible();
       const importOptions = dialog.locator("details.sheet-import-options").filter({ hasText: "Interpretación de fechas y números" });
@@ -65,23 +71,10 @@ for (const fixture of importCases) {
       await expect(dialog.getByRole("columnheader").first()).toContainText("id");
       await expect(dialog.getByRole("radio", { name: /primera fila como encabezados/ })).toBeChecked();
       await dialog.getByRole("button", { name: "Cargar archivo" }).click();
-    } else if (fixture.format === "excel") {
-      const dialog = page.getByRole("dialog", { name: `Elegir hoja de ${fixture.fileName}` });
-      await expect(dialog).toBeVisible();
-      await expect(dialog.getByLabel("Hoja")).toHaveValue("sheet-sales");
-      await expect(dialog.getByRole("radio", { name: /primera fila como encabezados/ })).toBeChecked();
-      await dialog.getByRole("button", { name: "Revisar esquema" }).click();
-      await dialog.getByRole("button", { name: "Cargar hoja" }).click();
-    } else {
-      const dialog = page.getByRole("dialog", { name: `Revisar importación de ${fixture.fileName}` });
-      await expect(dialog).toBeVisible();
-      // UX-08: a Parquet reviews its schema as soon as it is selected.
-      await expect(dialog.getByRole("region", { name: "Esquema detectado antes de importar" })).toBeVisible();
-      await dialog.getByRole("button", { name: "Cargar archivo" }).click();
     }
 
     const workflow = page.getByRole("navigation", { name: "Flujo de preparación de datos" });
-    await expect(workflow.getByRole("button", { name: "Revisar", exact: true })).toHaveAttribute("aria-current", "step");
+    await expect(workflow.getByRole("button", { name: "Limpiar", exact: true })).toHaveAttribute("aria-current", "step");
     await expect(page.locator(".dataset-bar__name")).toHaveText(fixture.fileName);
 
     const loadCall = (await recordedCalls(page)).find((call) => call.command === "load_dataset_selection") ?? null;
@@ -92,7 +85,7 @@ for (const fixture of importCases) {
       headerMode: fixture.format === "parquet" ? null : "firstRow",
     });
 
-    await page.getByRole("tab", { name: "Vista previa" }).click();
+    await openFromMore(page, "Datos y análisis");
     const preview = page.locator('.table-region[aria-label="Vista previa del dataset"]');
     await expect(preview).toBeVisible();
     const headers = await preview.locator("thead th").evaluateAll((cells) =>
@@ -110,12 +103,8 @@ test("revisa y permite aplicar una tarea recién guardada al esquema activo", as
   await page.goto("/", { waitUntil: "commit" });
 
   await page.getByRole("button", { name: "Elegir archivo" }).click();
-  const dialog = page.getByRole("dialog", { name: `Revisar encabezados de ${fixture.fileName}` });
-  await expect(dialog.getByRole("button", { name: "Cargar archivo" })).toBeEnabled();
-  await dialog.getByRole("button", { name: "Cargar archivo" }).click();
-
   const workflow = page.getByRole("navigation", { name: "Flujo de preparación de datos" });
-  await expect(workflow.getByRole("button", { name: "Revisar", exact: true })).toHaveAttribute("aria-current", "step");
+  await expect(workflow.getByRole("button", { name: "Limpiar", exact: true })).toHaveAttribute("aria-current", "step");
   await workflow.getByRole("button", { name: "Cargar", exact: true }).click();
   await page.getByText("Reutilizar una tarea").click();
   await page.getByLabel("Guardar la configuración actual como tarea").fill("Ventas semanales");
@@ -127,7 +116,7 @@ test("revisa y permite aplicar una tarea recién guardada al esquema activo", as
   const apply = page.getByRole("button", { name: "Aplicar al dataset actual" });
   await expect(apply).toBeEnabled();
   await apply.click();
-  await expect(workflow.getByRole("button", { name: "Revisar", exact: true })).toHaveAttribute("aria-current", "step");
+  await expect(workflow.getByRole("button", { name: "Limpiar", exact: true })).toHaveAttribute("aria-current", "step");
 
   const taskCalls = (await recordedCalls(page)).filter((call) =>
     call.command === "save_reusable_task" || call.command === "check_reusable_task_schema");

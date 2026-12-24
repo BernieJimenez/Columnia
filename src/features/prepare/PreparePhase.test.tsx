@@ -475,7 +475,7 @@ describe("PreparePhase", () => {
     fireEvent.click(within(line).getByRole("button", { name: "Cerrar" }));
     expect(screen.queryByLabelText("Resultado del último cambio")).not.toBeInTheDocument();
     // The history panel keeps the one announcement, with the message not shown twice.
-    expect(within(screen.getByLabelText("Historial de cambios")).getByRole("status")).toHaveTextContent("Se eliminó 1 fila vacía.");
+    expect(screen.getByText("Se eliminó 1 fila vacía.").closest('[role="status"]')).not.toBeNull();
   });
 
   it("presenta una fila por columna con algo que corregir y una sola acción recomendada en cada una", async () => {
@@ -490,11 +490,8 @@ describe("PreparePhase", () => {
     const onCapOutliers = vi.fn();
     const onDropOutliers = vi.fn();
     const onEnableRowAudit = vi.fn();
-    const onQualityFocusHandled = vi.fn();
     render(<PreparePhase
       dataset={dataset}
-      initialQualityFocus="incompatibleTypes"
-      onQualityFocusHandled={onQualityFocusHandled}
       profileStatus={{ kind: "ready", profile: cleaningSignalsProfile }}
       changeStatus={{ kind: "idle" }}
       historyStatus={EMPTY_HISTORY}
@@ -529,11 +526,11 @@ describe("PreparePhase", () => {
       onRedo={() => undefined}
     />);
 
-    // Revisar's «incompatible values» opens the section on the first such column.
+    // «Ver incompatibles», among what the person decides, opens the section on the first such column.
+    fireEvent.click(screen.getByRole("button", { name: "Ver incompatibles" }));
     expect(document.getElementById("prepare-quality-incompatibleTypes")).toHaveFocus();
     expect(document.getElementById("prepare-quality-incompatibleTypes")).toHaveAccessibleName("email");
     expect(screen.getByText("Corregir columna por columna").closest("details")).toHaveAttribute("open");
-    expect(onQualityFocusHandled).toHaveBeenCalledOnce();
 
     // One row per column with something to fix, most serious first: removals,
     // then types, outliers and, last, the key; none for «nombre» or «total».
@@ -668,7 +665,7 @@ describe("PreparePhase", () => {
     expect(pago).toHaveTextContent("texto con fechas");
     expect(pago).toHaveTextContent("Sus fechas se leen de dos formas (día/mes o mes/día): elige el orden en la propuesta de arriba.");
     expect(within(pago!).queryAllByRole("button")).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: /Convertir .* a fecha/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Convertir .* a fecha/ })).not.toBeInTheDocument();
     // The question it points to is there, in the proposal.
     expect(screen.getByRole("group", { name: "¿Cómo se lee «01/02/2024»?" })).toBeInTheDocument();
   });
@@ -1334,18 +1331,16 @@ describe("PreparePhase", () => {
     expect(callbacks.onNormalizeText).toHaveBeenCalledWith(["nombre"], false);
     // The email column (20 % empty) is not filled: identifiers and personal data never are (RV17);
     // the fully numeric text column «cantidad» is proposed for typing (RV18).
-    expect(screen.getByRole("heading", { name: "Columnia propone 4 cambios" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "4 cosas por corregir" })).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Convertir «cantidad» a número" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Recortar espacios al inicio y al final del texto" })).toBeChecked();
-    const beforeAfterToggle = screen.getByRole("button", { name: "Ver antes y después" });
+    const beforeAfterToggle = screen.getByRole("button", { name: "Ver antes y después: Recortar espacios al inicio y al final del texto" });
     fireEvent.click(beforeAfterToggle);
     expect(beforeAfterToggle).toHaveAttribute("aria-expanded", "true");
-    const beforeAfter = screen.getByLabelText("Antes y después de los cambios marcados");
-    expect(within(beforeAfter).getByRole("row", { name: /Recortar espacios/ })).toHaveTextContent("·Ana·");
-    // Unchecking a change removes its rows from the comparison.
-    fireEvent.click(screen.getByRole("checkbox", { name: "Recortar espacios al inicio y al final del texto" }));
-    expect(within(beforeAfter).queryByRole("row", { name: /Recortar espacios/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Recortar espacios al inicio y al final del texto" }));
+    const beforeAfter = screen.getByRole("region", { name: "Antes y después: Recortar espacios al inicio y al final del texto" });
+    expect(beforeAfter).toHaveTextContent("·Ana·");
+    fireEvent.click(beforeAfterToggle);
+    expect(beforeAfter).not.toBeInTheDocument();
     // Manual mode: one question per screen, then the optional column-name step.
     fireEvent.click(screen.getByRole("button", { name: "Personalizar paso a paso" }));
     expect(screen.getByText("Paso 1 de 5")).toBeInTheDocument();
@@ -1717,7 +1712,7 @@ describe("PreparePhase", () => {
     expect(screen.queryByRole("heading", { name: "Duplicados parecidos" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Eliminar espacios exteriores" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Normalizar texto" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "No hay cambios que proponer" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Tus datos ya están limpios" })).toBeInTheDocument();
     // The analysis found no empty row: only the sentence, no blocked button.
     expect(screen.getByText(/El análisis no encontró ninguna/).closest("details")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Eliminar (hasta \d+ )?filas vacías/ })).not.toBeInTheDocument();
@@ -2255,5 +2250,168 @@ describe("PreparePhase acciones con cifra y foco", () => {
     // Three ways back, three different names.
     expect(screen.queryByRole("button", { name: "Deshacer este cambio" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Rehacer" })).toBeInTheDocument();
+  });
+});
+
+describe("PreparePhase con las herramientas plegadas («Más»)", () => {
+  const history: HistoryState = {
+    ...EMPTY_HISTORY,
+    canUndo: true,
+    entryCount: 1,
+    entries: [{ id: "h0", index: 0, label: "Dataset cargado", isCurrent: true }],
+  };
+  function phase(extra: Partial<Parameters<typeof PreparePhase>[0]> = {}) {
+    return (
+      <PreparePhase
+        dataset={dataset}
+        profileStatus={{ kind: "ready", profile: cleaningSignalsProfile }}
+        changeStatus={{ kind: "idle" }}
+        historyStatus={history}
+        recipeDraft={null}
+        recipeSession={0}
+        collapseTools
+        onCancelProfile={() => undefined}
+        onRemoveEmptyRows={() => undefined}
+        onRemoveConstantColumns={() => undefined}
+        onRemoveEmptyColumns={() => undefined}
+        onRemoveHighNullColumns={() => undefined}
+        onNormalizeBooleans={() => undefined}
+        onImputeMissingValues={() => undefined}
+        onEnableRowAudit={() => undefined}
+        onApplyRecommended={() => undefined}
+        onNormalizeText={() => undefined}
+        onApplyTransforms={() => undefined}
+        onRecipeDraftChange={() => undefined}
+        onUndo={() => undefined}
+        onRedo={() => undefined}
+        {...extra}
+      />
+    );
+  }
+  const shownTools = () => Array.from(document.querySelectorAll<HTMLElement>('[id^="prepare-tool-"]:not(h3)'))
+    .filter((tool) => !tool.closest("[hidden]"))
+    .map((tool) => tool.id);
+
+  it("solo muestra la propuesta hasta que se pide una herramienta", () => {
+    render(phase());
+    expect(screen.getByRole("heading", { level: 2, name: "Limpia tus datos" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Más cambios" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Historial de cambios" })).not.toBeInTheDocument();
+    expect(shownTools()).toEqual([]);
+  });
+
+  it("muestra solo la herramienta pedida, con título, foco y «Cerrar»", () => {
+    const onRequestedToolHandled = vi.fn();
+    const { rerender } = render(phase({ requestedTool: "text", onRequestedToolHandled }));
+    expect(onRequestedToolHandled).toHaveBeenCalledOnce();
+    expect(shownTools()).toEqual(["prepare-tool-text"]);
+    expect(screen.getByRole("heading", { name: "Limpiar texto y filas" })).toHaveFocus();
+    // Asking again after App cleared the request, and switching keeps what was typed.
+    fireEvent.click(screen.getByLabelText("nombre"));
+    rerender(phase({ requestedTool: null, onRequestedToolHandled }));
+    expect(shownTools()).toEqual(["prepare-tool-text"]);
+    rerender(phase({ requestedTool: "measure", onRequestedToolHandled }));
+    expect(shownTools()).toEqual(["prepare-tool-measure"]);
+    rerender(phase({ requestedTool: "text", onRequestedToolHandled }));
+    expect(screen.getByLabelText("nombre")).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Cerrar «Limpiar texto y filas»" }));
+    expect(shownTools()).toEqual([]);
+    expect(screen.getByRole("heading", { name: "4 cosas por corregir" })).toHaveFocus();
+  });
+
+  it("monta el editor de transformaciones solo mientras se pide", () => {
+    const { rerender } = render(phase({ requestedTool: "transform" }));
+    expect(screen.getByRole("heading", { name: "Cambiar columnas y tipos" })).toBeVisible();
+    rerender(phase({ requestedTool: "measure" }));
+    expect(screen.queryByRole("heading", { name: "Cambiar columnas y tipos" })).not.toBeInTheDocument();
+  });
+
+  it("el historial es una herramienta más y su aviso existe una sola vez aunque esté oculto", () => {
+    const applied = { kind: "applied" as const, message: "Se recortaron 2 celdas." };
+    const { rerender } = render(phase({ changeStatus: applied }));
+    const announced = () => screen.getAllByRole("status").filter((node) => node.textContent?.includes(applied.message));
+    expect(announced()).toHaveLength(1);
+    expect(announced()[0]!.closest("[hidden]")).toBeNull();
+    rerender(phase({ changeStatus: applied, requestedTool: "history" }));
+    expect(screen.getByRole("complementary", { name: "Historial de cambios" })).toHaveFocus();
+    expect(announced()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Cerrar historial" }));
+    expect(screen.queryByRole("complementary", { name: "Historial de cambios" })).not.toBeInTheDocument();
+  });
+
+  it("abrir el historial no cambia el aviso ya leído, y sin plegar abre el plegable pedido", () => {
+    const changeStatus = { kind: "applied" as const, message: "Se recortaron 2 celdas." };
+    const historyStatus: HistoryState = {
+      ...history,
+      lastChange: { nulledCellCount: 0, removedRowCount: 0, reversible: true } as HistoryState["lastChange"],
+    };
+    const { rerender } = render(phase({ changeStatus, historyStatus }));
+    const region = screen.getAllByRole("status").find((node) => node.textContent?.includes(changeStatus.message))!;
+    const spoken = region.textContent;
+    rerender(phase({ changeStatus, historyStatus, requestedTool: "history" }));
+    expect(region.textContent).toBe(spoken);
+
+    cleanup();
+    const onRequestedToolHandled = vi.fn();
+    render(phase({ collapseTools: false, requestedTool: "measure", onRequestedToolHandled }));
+    const summary = screen.getByText("Medir el efecto de los cambios").closest("summary")!;
+    expect(summary.closest("details")).toHaveAttribute("open");
+    expect(summary).toHaveFocus();
+    expect(onRequestedToolHandled).toHaveBeenCalledOnce();
+  });
+
+  it("pedir «Combinar» sin comparación no falla y no muestra nada", () => {
+    const onRequestedToolHandled = vi.fn();
+    render(phase({ requestedTool: "combine", onRequestedToolHandled }));
+    expect(onRequestedToolHandled).toHaveBeenCalledOnce();
+    expect(shownTools()).toEqual([]);
+  });
+
+  it("«cosas que decides tú» llega plegado, abre la columna y permite volver a cargar", () => {
+    const comma: DatasetProfile = {
+      ...cleaningSignalsProfile,
+      columns: cleaningSignalsProfile.columns.map((column) => (column.name === "cantidad" ? { ...column, commaDecimalCount: 5, suggestedType: null } : column)),
+    };
+    const onReturnToLoad = vi.fn();
+    render(phase({ profileStatus: { kind: "ready", profile: comma }, onReturnToLoad }));
+    const summary = screen.getByText(/cosas que decides tú$/);
+    expect(summary.closest("details")).not.toHaveAttribute("open");
+    fireEvent.click(summary);
+    const list = screen.getByRole("list", { name: "Cosas que decides tú" });
+    expect(list).toHaveTextContent("5 celdas con coma decimal leídas como texto en «cantidad»");
+    expect(list).toHaveTextContent("«Decimal coma · miles punto»");
+    expect(list).toHaveTextContent("1 columna con datos personales: «email»");
+    fireEvent.click(screen.getByRole("button", { name: "Volver a cargar con coma decimal" }));
+    expect(onReturnToLoad).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Ver datos personales" }));
+    expect(shownTools()).toEqual(["prepare-tool-columns"]);
+    expect(screen.getByRole("heading", { name: "Corregir columna por columna" })).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Ver nulos" }));
+    expect(document.getElementById("prepare-quality-missingValues")).toHaveFocus();
+  });
+
+  it("no cuenta dos veces lo que rellena la propuesta, ni la columna _cambios; sin nada que decidir no hay lista", async () => {
+    const base = cleaningSignalsProfile.columns[0]!;
+    const plain = {
+      ...base, sentinelCount: 0, suggestedType: null, invalidTypeCount: 0, encodingIssueCount: 0, privacySignal: null,
+      emptyCount: 0, typeMatchPercentage: null,
+    };
+    const filled = { ...plain, name: "categoria", nullCount: 4, uniqueCount: 3, averageLength: 5 };
+    const unfilled = { ...plain, name: "comentario", nullCount: 9, uniqueCount: 100, averageLength: 80, nonFiniteCount: 2 };
+    const audit = { ...plain, name: "_cambios", nullCount: 7 };
+    const profile: DatasetProfile = { ...cleaningSignalsProfile, rowCount: 200, columns: [filled, unfilled, audit] };
+    const wide: DatasetPreview = {
+      ...dataset, columnCount: 3, rows: [],
+      columns: profile.columns.map((column) => ({ name: column.name, dataType: "String" })),
+    };
+    const { rerender } = render(phase({ dataset: wide, profileStatus: { kind: "ready", profile } }));
+    expect(await screen.findByRole("checkbox", { name: "Rellenar 4 nulos en 1 columna" })).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Cosas que decides tú", hidden: true });
+    expect(list).toHaveTextContent("9 nulos en 1 columna que la propuesta no rellena");
+    expect(list).toHaveTextContent("2 valores no finitos (NaN o infinito) en «comentario»");
+
+    rerender(phase({ dataset: wide, profileStatus: { kind: "ready", profile: { ...profile, duplicateRowCount: 0, duplicatePercentage: 0, columns: [{ ...filled, nullCount: 0, untrimmedCount: 0 }] } } }));
+    expect(screen.queryByText(/que decides tú/)).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Tus datos ya están limpios" })).toBeInTheDocument();
   });
 });

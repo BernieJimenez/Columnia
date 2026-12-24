@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { saveDiagnosticReport } from "../../bridge/diagnostics";
+import { phaseLabels } from "../workspaces/workspaceModel";
 import { ModalDialog } from "../../components/ModalDialog";
 import {
   bucketDatasetMetrics,
@@ -14,14 +15,6 @@ import {
   type DiagnosticReport,
   type DiagnosticStatus,
 } from "./diagnosticsModel";
-
-const PHASE_LABELS: Record<DiagnosticPhase, string> = {
-  load: "Cargar",
-  review: "Revisar",
-  prepare: "Preparar",
-  explore: "Explorar",
-  deliver: "Entregar",
-};
 
 const STATUS_LABELS: Record<DiagnosticStatus, string> = {
   ready: "La aplicación responde con normalidad",
@@ -137,7 +130,7 @@ export function DiagnosticsDialog({
           <label>
             Etapa relacionada
             <select value={phase} onChange={(event) => setPhase(event.target.value as DiagnosticPhase)}>
-              {DIAGNOSTIC_PHASES.map((item) => <option key={item} value={item}>{PHASE_LABELS[item]}</option>)}
+              {DIAGNOSTIC_PHASES.map((item) => <option key={item} value={item}>{phaseLabels[item]}</option>)}
             </select>
           </label>
 

@@ -41,7 +41,7 @@ describe("qualityActionPlan", () => {
 
     expect(issues.map(({ id }) => id)).toEqual(["nulls", "incompatible", "personal", "commaDecimal"]);
     expect(issues[0]!.title).toBe("7 nulos en 2 columnas que la propuesta no rellena");
-    expect(issues[0]!.action).toEqual({ kind: "prepare", label: "Ver nulos en Preparar", target: "missingValues" });
+    expect(issues[0]!.action).toEqual({ kind: "prepare", label: "Ver nulos", target: "missingValues" });
     expect(issues[1]!.title).toBe("3 valores incompatibles con el tipo sugerido en 1 columna");
     expect(issues[1]!.action).toMatchObject({ kind: "prepare", target: "incompatibleTypes" });
     expect(issues[2]!.title).toBe("1 columna con datos personales: «correo»");
@@ -86,7 +86,7 @@ describe("qualityActionPlan", () => {
     expect(issues.map(({ id }) => id)).toEqual(["skewedNumbers"]);
     expect(issues[0]!.title).toBe("2 columnas con valores como -999 que el perfil cuenta como números: «edad», «visitas»");
     expect(issues[0]!.detail).toContain("La media y el relleno con la mediana pueden estar sesgados");
-    expect(issues[0]!.action).toEqual({ kind: "prepare", label: "Ver en Preparar" });
+    expect(issues[0]!.action).toEqual({ kind: "prepare", label: "Ver columnas" });
     const [single] = buildUncorrectedIssues(profileOf([numeric("edad", "-999", "90")]), imputeOf(["edad", 4, 0]));
     expect(single!.title).toBe("«edad» tiene valores como -999 que el perfil cuenta como números");
     // Not offered for filling, or no suspicious extreme: nothing to warn about.

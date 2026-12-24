@@ -12,12 +12,10 @@ async function assertNoHorizontalOverflow(page: Page) {
 }
 
 test.describe("shell de trabajo", () => {
-  test("nombra el espacio y el dataset sin añadir controles ni landmarks de navegación", async ({ page }) => {
+  test("nombra el dataset y tiene una sola navegación: los tres pasos", async ({ page }) => {
     await page.goto("/", { waitUntil: "commit" });
 
-    const sidebar = page.getByRole("complementary", { name: "Navegación principal" });
-    await expect(sidebar.locator(".workspace-label")).toContainText("Espacio de trabajo: Analizar");
-    await expect(page.getByRole("navigation", { name: "Espacios de trabajo" })).toHaveCount(0);
+    await expect(page.getByRole("navigation")).toHaveCount(1);
     // The top bar always says which dataset the work applies to.
     await expect(page.locator(".dataset-bar__name")).toHaveText("Sin dataset");
   });
@@ -123,7 +121,7 @@ test.describe("shell de trabajo", () => {
       document.documentElement.dataset.columniaZoom = "2";
     });
     const flow = page.getByRole("navigation", { name: "Flujo de preparación de datos" });
-    for (const stage of ["Cargar", "Revisar", "Preparar", "Explorar", "Entregar"]) {
+    for (const stage of ["Cargar", "Limpiar", "Entregar"]) {
       await expect(flow.getByRole("button", { name: stage, exact: true })).toBeVisible();
     }
     // zoom scales CSS px: the sidebar must be a band, not the full-height rail.

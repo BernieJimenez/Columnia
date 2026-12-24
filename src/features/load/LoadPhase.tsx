@@ -21,7 +21,8 @@ import type {
   SampleDatasetDescriptor,
   SourceTextEncoding,
 } from "../../bridge";
-import { dateLikeTextColumns, legacyEncodingExample, looksLikeTitleRow } from "./loadModel";
+import { dateLikeTextColumns, legacyEncodingExample, looksLikeTitleRow, usesDecimalComma } from "./loadModel";
+import "./load.css";
 import { DATE_CONVENTIONS, NUMBER_CONVENTIONS } from "./importProfile";
 import type { DatabaseRead } from "./importOrigin";
 import { plural } from "../../plural";
@@ -40,13 +41,7 @@ export type LoadRuntimeState =
   | { kind: "browser" }
   | { kind: "unavailable"; error?: string };
 
-type LoadSource = "file" | "database" | "sample" | "project";
-
-interface LoadSourceOption {
-  id: LoadSource;
-  label: string;
-  description: string;
-}
+type LoadSource = "file" | "database" | "project";
 
 function formatFileSize(bytes: number): string {
   return formatBytes(bytes);
@@ -67,7 +62,9 @@ interface LoadPhaseProps {
   recentDatasets: readonly RecentDataset[];
   sampleDatasets?: readonly SampleDatasetDescriptor[];
   onSelect: () => void;
-  /** «Continuar a Revisar» once a dataset is loaded: the one primary action of the view. */
+  /** Chooses a file and always opens the dialog that reviews how it is read. */
+  onReviewReading?: () => void;
+  /** «Continuar a Limpiar» once a dataset is loaded: the one primary action of the view. */
   onContinue?: () => void;
   continueDisabled?: boolean;
   onSelectSample?: (sampleId: string) => void;
@@ -114,6 +111,7 @@ export function LoadPhase({
   recentDatasets,
   sampleDatasets = [],
   onSelect,
+  onReviewReading,
   onContinue,
   continueDisabled = false,
   onSelectSample = () => undefined,
@@ -146,7 +144,9 @@ export function LoadPhase({
       : datasetStatus.kind === "loading"
         ? datasetStatus.previous?.dataset
         : undefined;
-  const sheetSelection = inspection.kind === "sheet" ? inspection : undefined;
+  // A direct load keeps the dialog closed while the file is checked.
+  const reading = inspection.kind === "sheet" && inspection.direct === true;
+  const sheetSelection = inspection.kind === "sheet" && !reading ? inspection : undefined;
   const profileReview = inspection.kind === "profile_review" ? inspection : undefined;
   const resourcePreflight = inspection.kind === "resource_preflight" ? inspection : undefined;
   const schemaMismatch = inspection.kind === "schema_mismatch" ? inspection : undefined;
@@ -168,11 +168,10 @@ export function LoadPhase({
     inspection.kind === "schema_mismatch";
 
   const showSamples = runtime.kind === "connected" && sampleDatasets.length > 0;
-  const sourceOptions: LoadSourceOption[] = [
-    { id: "file", label: "Archivo", description: "CSV, Excel, Parquet, JSON y más" },
-    ...(databaseImportPanel ? [{ id: "database" as const, label: "Base de datos", description: "SQL Server, PostgreSQL o MySQL; solo lectura" }] : []),
-    ...(showSamples ? [{ id: "sample" as const, label: "Ejemplo", description: "Datos de prueba creados en este equipo" }] : []),
-    ...(children ? [{ id: "project" as const, label: "Proyecto", description: current ? "Guarda o retoma un trabajo" : "Retoma un trabajo guardado" }] : []),
+  const sourceOptions: { id: LoadSource; label: string }[] = [
+    { id: "file", label: "Archivo" },
+    ...(databaseImportPanel ? [{ id: "database" as const, label: "Base de datos" }] : []),
+    ...(children ? [{ id: "project" as const, label: "Proyecto guardado" }] : []),
   ];
   // After an unexpected exit the saved projects come first (DAT-01).
   const [chosenSource, setChosenSource] = useState<LoadSource | null>(null);
@@ -191,19 +190,24 @@ export function LoadPhase({
     ? dateLikeTextColumns(sheetSelection.schemaPreview.columns)
     : [];
   const importOptionsSelectionId = sheetSelection?.source.selectionId ?? null;
-  const [importOptionsChoice, setImportOptionsChoice] = useState<{ selectionId: string | null; open: boolean } | null>(null);
-  const importOptionsOpen = importOptionsChoice !== null && importOptionsChoice.selectionId === importOptionsSelectionId
+  const [importOptionsChoice, setImportOptionsChoice] = useState<{ selectionId: string | null; open: boolean; warned: boolean } | null>(null);
+  const unconverted = sheetSelection?.schemaPreview?.unconvertedColumns ?? [];
+  const decimalComma = isDelimitedSelection && sheetSelection?.numberConvention === "unresolved" &&
+    sheetSelection.headerReview != null && usesDecimalComma(sheetSelection.headerReview.firstRow);
+  // Closed unless there is something to warn about.
+  const sourceBacked = sheetSelection?.source.resourceEstimate.processingPath === "sourceBacked";
+  const warned = dateLikeColumns.length > 0 || unconverted.length > 0 || decimalComma ||
+    Boolean(sheetSelection?.schemaPreview?.schemaMismatch) || (sourceBacked && isDelimitedSelection);
+  const importOptionsOpen = importOptionsChoice !== null && importOptionsChoice.selectionId === importOptionsSelectionId &&
+    (importOptionsChoice.warned || !warned)
     ? importOptionsChoice.open
-    : dateLikeColumns.length > 0;
-  // The options sit right under the date hint when it shows, and in the dialog's foot otherwise.
-  const importOptionsUnderDateHint = dateLikeColumns.length > 0;
+    : warned;
+  const chooseImportOptions = (open: boolean) => setImportOptionsChoice({ selectionId: importOptionsSelectionId, open, warned });
+  // Changing a convention clears its warning: the section must not close under the user.
+  const keepImportOptionsOpen = () => chooseImportOptions(true);
   const importOptions = sheetSelection && isDelimitedSelection ? (
-    <details
-      className="sheet-import-options"
-      open={importOptionsOpen}
-      onToggle={(event) => setImportOptionsChoice({ selectionId: importOptionsSelectionId, open: event.currentTarget.open })}
-    >
-      <summary>Interpretación de fechas y números (opcional)</summary>
+    <fieldset className="sheet-dialog__options">
+      <legend>Interpretación de fechas y números (opcional)</legend>
       <p role="note">
         “Sin definir” conserva el texto. Una convención convierte una columna solo si todos sus valores no nulos cumplen; si alguno no cumple, se conserva la columna completa como texto.
         {sheetSelection.source.resourceEstimate.processingPath === "sourceBacked"
@@ -215,10 +219,10 @@ export function LoadPhase({
         id="delimited-date-convention"
         value={sheetSelection.dateConvention}
         disabled={sheetSelection.schemaPreviewLoading === true}
-        onChange={(event) => onSheetAction({
-          kind: "date_convention_changed",
-          value: event.target.value as ImportDateConvention,
-        })}
+        onChange={(event) => {
+          keepImportOptionsOpen();
+          onSheetAction({ kind: "date_convention_changed", value: event.target.value as ImportDateConvention });
+        }}
       >
         {DATE_CONVENTIONS.map((item) => (
           <option
@@ -235,10 +239,10 @@ export function LoadPhase({
         id="delimited-number-convention"
         value={sheetSelection.numberConvention}
         disabled={sheetSelection.schemaPreviewLoading === true}
-        onChange={(event) => onSheetAction({
-          kind: "number_convention_changed",
-          value: event.target.value as ImportNumberConvention,
-        })}
+        onChange={(event) => {
+          keepImportOptionsOpen();
+          onSheetAction({ kind: "number_convention_changed", value: event.target.value as ImportNumberConvention });
+        }}
       >
         {NUMBER_CONVENTIONS.map((item) => (
           <option
@@ -250,7 +254,7 @@ export function LoadPhase({
           </option>
         ))}
       </select>
-    </details>
+    </fieldset>
   ) : null;
 
   // An error of the file source stays by its action and leaves when another
@@ -288,33 +292,24 @@ export function LoadPhase({
       )}
     </div>
   );
-  // The source cards: shown on their own without a dataset, and inside «Cambiar de datos» with one.
+  // Where the data comes from: a file is the normal case, the rest is one discreet line.
   const sourceCards = sourceOptions.length > 1 && (
-    <fieldset className="choice-cards load-sources">
-      <legend>¿De dónde vienen los datos?</legend>
-      <div className="choice-cards__options">
-        {sourceOptions.map((option) => (
-          <label
-            key={option.id}
-            className="choice-card"
-            data-selected={source === option.id || undefined}
-            onMouseEnter={() => preloadSourcePanel(option.id)}
-            onFocus={() => preloadSourcePanel(option.id)}
-          >
-            <input
-              type="radio"
-              name="load-source"
-              value={option.id}
-              checked={source === option.id}
-              onChange={() => { setChosenSource(option.id); setLeftBehindErrorKey(loadErrorKey); }}
-            />
-            <span>
-              <strong>{option.label}</strong>
-              <small>{option.description}</small>
-            </span>
-          </label>
-        ))}
-      </div>
+    <fieldset className="load-sources">
+      <legend className="visually-hidden">¿De dónde vienen los datos?</legend>
+      {sourceOptions.map((option) => (
+        <label key={option.id} onMouseEnter={() => preloadSourcePanel(option.id)} onFocus={() => preloadSourcePanel(option.id)}>
+          <input
+            type="radio"
+            name="load-source"
+            value={option.id}
+            checked={source === option.id}
+            onChange={() => { setChosenSource(option.id); setLeftBehindErrorKey(loadErrorKey); }}
+          />
+          {option.label}
+          {/* Told apart from the connection's «Base de datos» field. */}
+          {option.id === "database" && <span className="visually-hidden"> (origen)</span>}
+        </label>
+      ))}
     </fieldset>
   );
   const errorsBySelectButton = source === "file";
@@ -356,7 +351,7 @@ export function LoadPhase({
       aria-describedby={busyDescribedBy(disabled)}
       aria-keyshortcuts="Control+O"
     >
-      {inspection.kind === "inspecting" ? "Comprobando el archivo…" : current ? "Elegir otro archivo" : "Elegir archivo"}
+      {inspection.kind === "inspecting" || reading ? "Comprobando el archivo…" : current ? "Elegir otro archivo" : "Elegir archivo"}
     </button>
   );
 
@@ -364,7 +359,7 @@ export function LoadPhase({
     <>
       <header className="phase-header">
         <div>
-          <h2>{current ? "Dataset listo para continuar" : "Carga un dataset"}</h2>
+          <h2>{current ? "Dataset listo para continuar" : "Abre tus datos"}</h2>
           {current && <h3 className="phase-file">{current.fileName}</h3>}
         </div>
         {current && onContinue && (
@@ -375,11 +370,16 @@ export function LoadPhase({
             disabled={continueDisabled}
             aria-describedby={continueDisabled ? "busy-reason" : undefined}
           >
-            Continuar a Revisar
+            Continuar a Limpiar
           </button>
         )}
       </header>
       {current && <DatasetMetrics dataset={current} />}
+      {current && onReviewReading && (
+        <button type="button" className="inline-action load-review-reading" onClick={onReviewReading} disabled={selectionDisabled}>
+          ¿Columnas mal leídas? Ábrelo revisando la lectura
+        </button>
+      )}
 
       {!errorsBySelectButton && loadErrors}
 
@@ -395,13 +395,13 @@ export function LoadPhase({
           <h3 id="previous-exit-title">La sesión anterior se cerró de forma inesperada</h3>
           {lastSavedProject ? (
             <p>
-              Último guardado: {projectDate(lastSavedProject.updatedAt)} ({lastSavedProject.name}). Los cambios
-              posteriores no se conservaron; puedes recuperarlo en la tarjeta «Proyecto» de más abajo.
+              Último guardado: {projectDate(lastSavedProject.updatedAt)} ({lastSavedProject.name}), en «Proyecto guardado».
+              Lo posterior se perdió.
             </p>
           ) : lastSavedProject === null ? (
-            <p>No había ningún proyecto guardado, así que los cambios de esa sesión no se conservaron.</p>
+            <p>No había proyectos guardados: esos cambios se perdieron.</p>
           ) : (
-            <p>Los cambios que no estaban guardados en un proyecto no se conservaron. Si guardaste uno, puedes recuperarlo en la tarjeta «Proyecto» de más abajo.</p>
+            <p>Lo que no estaba guardado se perdió.</p>
           )}
           <button type="button" className="secondary-action" onClick={onDismissPreviousExit}>Entendido</button>
         </section>
@@ -412,8 +412,7 @@ export function LoadPhase({
           <h3 id="crash-reports-title">Columnia tuvo un fallo interno</h3>
           <p>
             Desde la sesión anterior se guardó {recentCrashReports === 1 ? "1 informe de fallo" : `${recentCrashReports.toLocaleString("es-ES")} informes de fallo`}.
-            Están en la carpeta de datos de Columnia, en <code>crash-reports</code>; solo dicen la versión, la hora y el
-            archivo del código donde ocurrió, así que no incluyen tus datos. Si el fallo se repite, guárdalos para revisarlo.
+            Están en la carpeta de datos, en <code>crash-reports</code>, y no incluyen tus datos.
           </p>
           <button type="button" className="secondary-action" onClick={onDismissCrashReports}>Entendido</button>
         </section>
@@ -463,43 +462,8 @@ export function LoadPhase({
               <p className="load-brief__formats">
                 CSV · TSV · TXT · JSON · Parquet · Excel · ODS.{runtime.kind === "connected" && " Atajo: Ctrl+O."}
               </p>
-              <p className="load-brief__note">
-                Los de 512 MiB o más se leen por bloques desde el disco. En CSV, TSV y TXT de ese tamaño, las fechas y los números no se convierten al cargar.
-              </p>
             </div>
           </div>
-        </section>
-      )}
-
-      {source === "sample" && (
-        <section className="sample-datasets" aria-labelledby="sample-datasets-title">
-          <div>
-            <h3 id="sample-datasets-title">Explora con un dataset de ejemplo</h3>
-            <p>Los ejemplos se crean localmente en la carpeta de datos de Columnia; no se descargan ni se envían.</p>
-          </div>
-          {/* The same rows as «Archivos recientes»: name, one line of detail and the action. */}
-          <ul className="recent-datasets__list">
-            {sampleDatasets.map((sample) => (
-              <li key={sample.id} className="recent-datasets__item">
-                <div className="recent-datasets__copy">
-                  <strong>{sample.name}</strong>
-                  <span>{sample.description} · {sample.format.toUpperCase()}</span>
-                </div>
-                <div className="recent-datasets__actions">
-                  <button
-                    type="button"
-                    className="inline-action"
-                    onClick={() => { setLeftBehindErrorKey(null); onSelectSample(sample.id); }}
-                    disabled={selectionDisabled}
-                    aria-label={`Cargar el ejemplo ${sample.name}`}
-                    aria-describedby={busyDescribedBy(disabled)}
-                  >
-                    Cargar
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
         </section>
       )}
 
@@ -513,10 +477,7 @@ export function LoadPhase({
           <div className="recent-datasets__heading">
             <div>
               <h3 id="recent-datasets-title" className="visually-hidden">Archivos recientes</h3>
-              <p>
-                Columnia recuerda el nombre y el formato, no la ubicación.
-                «Buscar en el equipo» abre el selector de archivos para que lo elijas de nuevo.
-              </p>
+              <p>Solo se recuerda el nombre: elige el archivo de nuevo.</p>
             </div>
             <button type="button" className="secondary-action" onClick={onClearRecent}>
               Limpiar historial
@@ -559,6 +520,35 @@ export function LoadPhase({
         </details>
       )}
 
+      {source === "file" && showSamples && (
+        <details className="load-secondary">
+          <summary><span>Datos de ejemplo</span><small>Se crean en este equipo</small></summary>
+          {/* The same rows as «Archivos recientes»: name, one line of detail and the action. */}
+          <ul className="recent-datasets__list">
+            {sampleDatasets.map((sample) => (
+              <li key={sample.id} className="recent-datasets__item">
+                <div className="recent-datasets__copy">
+                  <strong>{sample.name}</strong>
+                  <span>{sample.description} · {sample.format.toUpperCase()}</span>
+                </div>
+                <div className="recent-datasets__actions">
+                  <button
+                    type="button"
+                    className="inline-action"
+                    onClick={() => { setLeftBehindErrorKey(null); onSelectSample(sample.id); }}
+                    disabled={selectionDisabled}
+                    aria-label={`Cargar el ejemplo ${sample.name}`}
+                    aria-describedby={busyDescribedBy(disabled)}
+                  >
+                    Cargar
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
       {source === "database" && databaseImportPanel}
       {source === "project" && <div className="load-source-panel">{children}</div>}
       {reusableTaskPanel}
@@ -575,8 +565,13 @@ export function LoadPhase({
               }}
         />
       )}
-      {inspection.kind === "inspecting" && inspection.origin !== "database" && (
-        <p className="notice" role="status">Esperando el archivo y comprobando su formato…</p>
+      {datasetStatus.kind !== "loading" && (reading || (inspection.kind === "inspecting" && inspection.origin !== "database")) && (
+        <div className="notice" role="status">
+          <p>Esperando el archivo y comprobando su formato…</p>
+          {reading && (
+            <button type="button" className="secondary-action" onClick={() => onSheetAction({ kind: "cancelled" })}>Cancelar</button>
+          )}
+        </div>
       )}
       {inspection.kind === "workbook_inspecting" && (
         <div className="notice" role="status">
@@ -697,20 +692,9 @@ export function LoadPhase({
                   : `Revisar importación de ${sheetSelection.source.fileName}`}
           </h3>
           <p id="sheet-description">
-            {reviewedTable
-              ? `Las filas ya están leídas y guardadas en este equipo; el servidor no cambió. Revisa las columnas antes de cargarlas. ${current ? "Tu dataset actual no cambia hasta que confirmes." : "Nada se carga hasta que confirmes."}`
-              : sheetSelection.source.format === "excel"
-                ? `Elige la hoja y los encabezados. ${current ? "Tu dataset actual no cambia hasta que confirmes." : "Nada se carga hasta que confirmes."}`
-                : isDelimitedSelection
-                  ? `Comprueba cómo se leen las columnas. ${current ? "Tu dataset actual no cambia hasta que confirmes." : "Nada se carga hasta que confirmes."}`
-                  : `Revisa las columnas antes de importar. ${current ? "Tu dataset actual no cambia hasta que confirmes." : "Nada se carga hasta que confirmes."}`}
+            {reviewedTable && "Las filas ya están guardadas en este equipo; el servidor no cambió. "}
+            {current ? "Tu dataset actual no cambia hasta que confirmes." : "Nada se carga hasta que confirmes."}
           </p>
-          {sheetSelection.source.isCompressedContainer && (
-            <p className="notice" role="note">
-              Los libros comprimidos pueden ocupar bastante más memoria al abrirse que su tamaño en disco.
-              Cierra otras aplicaciones si el archivo es grande.
-            </p>
-          )}
           {sheetSelection.source.format === "excel" && (
             <>
               <label htmlFor="workbook-sheet">Hoja</label>
@@ -803,59 +787,8 @@ export function LoadPhase({
           )}
           {/* No aria-live here: the messages inside are their own status regions,
               and a live summary would reread the whole preview on each change. */}
-          <section className="sheet-import-summary sheet-import-summary--plain" aria-labelledby="sheet-import-summary-title">
-            <h4 id="sheet-import-summary-title" className="visually-hidden">Resumen antes de cargar</h4>
-            <dl className="sheet-import-facts">
-              {reviewedTable ? (
-                <>
-                  <div>
-                    <dt>Origen</dt>
-                    <dd>{reviewedTable.engine} · {reviewedTable.server}</dd>
-                  </div>
-                  <div>
-                    <dt>Filas leídas</dt>
-                    <dd>
-                      {reviewedTable.rowsImported.toLocaleString("es-ES")}
-                      {reviewedTable.moreRowsAvailable
-                        ? ` (la tabla tiene más; el límite era de ${plural(reviewedTable.rowLimit, "fila", "filas")})`
-                        : " (la tabla completa)"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Copia en este equipo</dt>
-                    <dd>{formatFileSize(sheetSelection.source.fileSizeBytes)}</dd>
-                  </div>
-                </>
-              ) : (
-                <div>
-                  <dt>Formato y tamaño</dt>
-                  <dd>{sheetSelection.source.format.toUpperCase()} · {formatFileSize(sheetSelection.source.fileSizeBytes)}</dd>
-                </div>
-              )}
-              {sheetSelection.source.format === "excel" && (
-                <>
-                  <div>
-                    <dt>Hojas disponibles</dt>
-                    <dd>{sheetSelection.source.sheets.length}</dd>
-                  </div>
-                  <div>
-                    <dt>Se cargará</dt>
-                    <dd>{sheetSelection.source.sheets.find((sheet) => sheet.id === sheetSelection.selectedSheetId)?.name ?? "Selecciona una hoja"}</dd>
-                  </div>
-                </>
-              )}
-              {isDelimitedSelection && (
-                <div>
-                  <dt>Separador detectado</dt>
-                  <dd>
-                    {sheetSelection.headerReview
-                      ? sheetSelection.headerReview.delimiter === "\t" ? "Tabulador" : `“${sheetSelection.headerReview.delimiter}”`
-                      : "Leyendo la muestra…"}
-                  </dd>
-                </div>
-              )}
-            </dl>
-            {isDelimitedSelection ? (
+          <section aria-label="Resumen antes de cargar">
+            {isDelimitedSelection && (
               <>
                 {sheetSelection.headerReviewLoading && (
                   <p role="status">Leyendo los primeros 64 KiB del archivo para la vista previa…</p>
@@ -878,14 +811,6 @@ export function LoadPhase({
                   <p role="note">La muestra quedó truncada y puede no representar el archivo entero.</p>
                 )}
               </>
-            ) : sheetSelection.source.format === "excel" ? (
-              <p role="note">
-                Las columnas y los tipos se calculan para la hoja y los encabezados elegidos, antes de cargar.
-              </p>
-            ) : reviewedTable ? null : (
-              <p role="note">
-                Este formato ya trae sus columnas y tipos: no hay que elegir encabezados.
-              </p>
             )}
             {sheetSelection.schemaPreviewLoading && (
               <p role="status">Leyendo columnas y tipos…</p>
@@ -910,8 +835,46 @@ export function LoadPhase({
                 </section>
               );
             })()}
+            <details
+              className="sheet-import-options"
+              open={importOptionsOpen}
+              onToggle={(event) => chooseImportOptions(event.currentTarget.open)}
+            >
+              <summary>Detalles: columnas, tipos y memoria</summary>
+            <dl className="sheet-import-facts">
+              {reviewedTable ? (
+                <>
+                  <div>
+                    <dt>Origen</dt>
+                    <dd>{reviewedTable.engine} · {reviewedTable.server}</dd>
+                  </div>
+                  <div>
+                    <dt>Filas leídas</dt>
+                    <dd>
+                      {reviewedTable.rowsImported.toLocaleString("es-ES")}
+                      {reviewedTable.moreRowsAvailable
+                        ? ` (la tabla tiene más; el límite era de ${plural(reviewedTable.rowLimit, "fila", "filas")})`
+                        : " (la tabla completa)"}
+                    </dd>
+                  </div>
+                </>
+              ) : null}
+              {isDelimitedSelection && (
+                <div>
+                  <dt>Separador detectado</dt>
+                  <dd>
+                    {sheetSelection.headerReview
+                      ? sheetSelection.headerReview.delimiter === "\t" ? "Tabulador" : `“${sheetSelection.headerReview.delimiter}”`
+                      : "Leyendo la muestra…"}
+                  </dd>
+                </div>
+              )}
+            </dl>
+            {sheetSelection.source.isCompressedContainer && (
+              <p role="note">Un libro comprimido puede ocupar bastante más memoria al abrirse que en disco.</p>
+            )}
             {sheetSelection.schemaPreview && (
-              <section className="sheet-import-summary sheet-import-summary--nested" aria-labelledby="schema-preview-title">
+              <section aria-labelledby="schema-preview-title">
                 <h4 id="schema-preview-title" className="visually-hidden">Esquema detectado antes de importar</h4>
                 <p role="status">{sheetSelection.schemaPreview.rowCount.toLocaleString("es-ES")} filas · {sheetSelection.schemaPreview.columns.length} columnas</p>
                 {sheetSelection.schemaPreview.schemaMismatch ? (
@@ -933,13 +896,13 @@ export function LoadPhase({
                   <p role="status">El esquema coincide con el perfil guardado; se aplicará al importar.</p>
                 ) : null}
                 {/* FUN-80: a convention that did not apply to a column says so. */}
-                {(sheetSelection.schemaPreview.unconvertedColumns ?? []).length > 0 && (
+                {unconverted.length > 0 && (
                   <div className="notice" role="note">
                     <strong>Algunas columnas se quedan como texto.</strong> Una columna solo se convierte si todos sus valores siguen la convención elegida:
                     <ul>
-                      {(sheetSelection.schemaPreview.unconvertedColumns ?? []).map((item) => (
+                      {unconverted.map((item) => (
                         <li key={item.column}>
-                          {item.column}: {item.invalidCount === 1 ? "1 valor no es" : `${item.invalidCount.toLocaleString("es-ES")} valores no son`} {item.convention === "date" ? "una fecha" : "un número"} (por ejemplo, «{item.example}»). Conviértela después en Preparar o deja ese valor nulo en el archivo.
+                          {item.column}: {item.invalidCount === 1 ? "1 valor no es" : `${item.invalidCount.toLocaleString("es-ES")} valores no son`} {item.convention === "date" ? "una fecha" : "un número"} (por ejemplo, «{item.example}»). Conviértela después en Limpiar o deja ese valor nulo en el archivo.
                         </li>
                       ))}
                     </ul>
@@ -952,23 +915,25 @@ export function LoadPhase({
                   const shown = dateLike.slice(0, 5).map((name) => `«${name}»`).join(", ");
                   const more = dateLike.length > 5 ? ` y ${(dateLike.length - 5).toLocaleString("es-ES")} más` : "";
                   const one = dateLike.length === 1;
-                  const sourceBacked = sheetSelection.source.resourceEstimate.processingPath === "sourceBacked";
                   return (
                     <p role="note" className="sheet-import-date-hint">
                       <strong>{one ? "Esta columna parece de fechas" : "Estas columnas parecen de fechas"}:</strong>{" "}
                       {shown}{more}. Con las fechas en «Sin definir» se {one ? "cargará" : "cargarán"} como texto.{" "}
                       {sourceBacked
-                        ? `Este archivo se lee por bloques, así que ${one ? "conviértela" : "conviértelas"} después en Preparar.`
+                        ? `Este archivo se lee por bloques, así que ${one ? "conviértela" : "conviértelas"} después en Limpiar.`
                         : "Puedes elegir su formato en «Interpretación de fechas y números (opcional)», aquí debajo."}
                     </p>
                   );
                 })()}
-                {importOptionsUnderDateHint && importOptions}
+                {decimalComma && <p role="note">Hay números con coma decimal: sin elegir su formato se cargarán como texto.</p>}
+              </section>
+            )}
+            {importOptions}
+            {sheetSelection.schemaPreview && (
+              <>
                 {sheetSelection.schemaPreview.columns.length === 0 ? (
                   <p role="note">No se detectaron columnas.</p>
                 ) : (
-                  <details className="sheet-import-columns">
-                    <summary>Ver columnas y tipos</summary>
                     <div className="table-region" tabIndex={0} aria-label="Columnas y tipos detectados">
                       <table>
                         <thead><tr><th scope="col">Columna</th><th scope="col">Tipo detectado</th></tr></thead>
@@ -982,12 +947,12 @@ export function LoadPhase({
                         </tbody>
                       </table>
                     </div>
-                  </details>
                 )}
-              </section>
+              </>
             )}
+            <ResourceEstimateSummary source={sheetSelection.source} />
+            </details>
           </section>
-          {!importOptionsUnderDateHint && importOptions}
           {sheetSelection.suggestedProfile && (
             <section className="sheet-import-summary" aria-labelledby="saved-import-profile-title">
               <h4 id="saved-import-profile-title">Perfil de importación guardado</h4>
@@ -1025,10 +990,6 @@ export function LoadPhase({
               )}
             </section>
           )}
-          <details className="sheet-import-options">
-            <summary>Detalles técnicos: memoria y disco</summary>
-            <ResourceEstimateSummary source={sheetSelection.source} />
-          </details>
           {/* Wide dialog with a preview table: the actions stay at the foot while it scrolls. */}
           <div className="sheet-dialog__actions sheet-dialog__actions--sticky">
             <button type="button" className="secondary-action" onClick={() => onSheetAction({ kind: "cancelled" })}>Cancelar</button>
@@ -1110,11 +1071,11 @@ function numberConventionLabel(value: ImportNumberConvention): string {
 function ResourceEstimateSummary({ source }: { source: DatasetSourceInspection }) {
   const estimate = source.resourceEstimate;
   const pathLabel = estimate.processingPath === "sourceBacked"
-    ? "Por bloques: cada operación lee desde el disco el archivo, o una copia privada, cuando puede hacerlo así."
-    : "En memoria: el dataset completo se carga para empezar el historial de cambios.";
+    ? "Por bloques, desde el disco."
+    : "Entero en memoria.";
   const temporaryDiskLabel = estimate.estimatedTemporaryDiskBytes === null
-    ? "Abrir este archivo no crea otra copia de los datos. Los cambios posteriores sí pueden ocupar disco con el historial."
-    : `Copia de trabajo e historial inicial: alrededor de ${formatFileSize(estimate.estimatedTemporaryDiskBytes)}; el tamaño real depende del contenido.`;
+    ? "No crea otra copia; el historial de cambios sí puede ocupar disco."
+    : `Copia de trabajo e historial inicial: unos ${formatFileSize(estimate.estimatedTemporaryDiskBytes)}.`;
 
   return (
     <section className="sheet-import-summary load-resource-estimate" aria-label="Estimación de recursos">
@@ -1138,7 +1099,7 @@ function ResourceEstimateSummary({ source }: { source: DatasetSourceInspection }
         </div>
       </dl>
       <p role="note">
-        Son aproximaciones, no límites ni reservas. Los libros comprimidos y las columnas con muchos valores distintos pueden necesitar bastante más. Con archivos de 512 MiB o más, antes de cada operación que necesita los datos enteros en memoria el motor comprueba la RAM libre y, si no alcanza, no la ejecuta.
+        Son aproximaciones. Desde 512 MiB, antes de usar los datos enteros el motor comprueba la RAM libre y, si no alcanza, no la ejecuta.
       </p>
     </section>
   );

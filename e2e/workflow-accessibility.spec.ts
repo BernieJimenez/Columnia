@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import type { DatasetPreview, ExplorePanel, ExportResult } from "../src/bridge";
 import { installTauriMock, recordedCalls } from "./support/tauri-mock";
+import { openFromMore } from "./support/shell";
 
 const dataset = {
   fileName: "ventas-e2e.csv",
@@ -39,8 +40,8 @@ const exportResult = {
   replacedControlCellCount: 0,
 } satisfies ExportResult;
 
-async function installSyntheticTauriMock(page: Page) {
-  await installTauriMock(page, { dataset, explore, exportResult });
+async function installSyntheticTauriMock(page: Page, doubtfulHeader = false) {
+  await installTauriMock(page, { dataset, explore, exportResult, doubtfulHeader });
 }
 
 async function tabTo(page: Page, target: Locator, description: string) {
@@ -80,7 +81,7 @@ async function activateWithKeyboard(
   await page.keyboard.press(key);
 }
 
-async function loadSyntheticDataset(page: Page, stopAt: "review" | "delivery" = "delivery") {
+async function loadSyntheticDataset(page: Page, stopAt: "prepare" | "delivery" = "delivery") {
   await page.goto("/", { waitUntil: "commit" });
   await expect(page.locator("#app-title")).toBeVisible();
 
@@ -92,42 +93,18 @@ async function loadSyntheticDataset(page: Page, stopAt: "review" | "delivery" = 
 
   const selectDataset = page.getByRole("button", { name: "Elegir archivo" });
   await activateWithKeyboard(page, selectDataset, "Elegir archivo");
-  const headerReview = page.getByRole("dialog", { name: "Revisar encabezados de ventas-e2e.csv" });
-  await expect(headerReview).toBeVisible();
-  await expect.poll(() => headerReview.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
-
-  const loadButton = headerReview.getByRole("button", { name: "Cargar archivo" });
-  await expect(loadButton).toBeEnabled();
-  await activateWithKeyboard(page, loadButton, "Cargar archivo");
 
   const workflow = page.getByRole("navigation", { name: "Flujo de preparación de datos" });
-  const reviewStep = workflow.getByRole("button", { name: "Revisar", exact: true });
-  await expect(reviewStep).toHaveAttribute("aria-current", "step");
-  await expect(page.getByRole("heading", { name: "Revisa antes de modificar" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: /^(\d+ cosas? se pueden? corregir con la propuesta|No hay correcciones automáticas|No encontramos nada que arreglar)$/})).toBeVisible();
-  if (stopAt === "review") return;
-
-  const continueToPrepare = page.getByRole("button", { name: "Ver cambios propuestos" });
-  await expect(continueToPrepare).toBeVisible();
-  await activateWithKeyboard(page, continueToPrepare, "Ver cambios propuestos");
-  const prepareStep = workflow.getByRole("button", { name: "Preparar", exact: true });
-  await expect(prepareStep).toHaveAttribute("aria-current", "step");
-  await expect(page.getByRole("heading", { name: "Prepara datos consistentes" })).toBeVisible();
-
-  const continueToExplore = page.getByRole("button", { name: "Continuar a Explorar" });
-  await expect(continueToExplore).toBeVisible();
-  await activateWithKeyboard(page, continueToExplore, "Continuar a Explorar");
-  const exploreStep = workflow.getByRole("button", { name: "Explorar", exact: true });
-  await expect(exploreStep).toHaveAttribute("aria-current", "step");
-  await expect(page.getByRole("heading", { name: "Explora los datos" })).toBeVisible();
-  await expect(page.getByRole("button", { name: /^nulo/ })).toBeVisible();
+  await expect(workflow.getByRole("button", { name: "Limpiar", exact: true })).toHaveAttribute("aria-current", "step");
+  await expect(page.getByRole("heading", { name: "Limpia tus datos" })).toBeVisible();
+  if (stopAt === "prepare") return;
 
   const continueToDelivery = page.getByRole("button", { name: "Continuar a Entregar" });
-  await expect(continueToDelivery).toBeVisible();
+  await expect(continueToDelivery).toBeEnabled();
   await activateWithKeyboard(page, continueToDelivery, "Continuar a Entregar");
   const deliverStep = workflow.getByRole("button", { name: "Entregar", exact: true });
   await expect(deliverStep).toHaveAttribute("aria-current", "step");
-  await expect(page.getByRole("heading", { name: "4. Confirmar y exportar" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Guarda una copia" })).toBeVisible();
 }
 
 test.describe("CSP de producción (SEG-08)", () => {
@@ -160,7 +137,7 @@ test.describe("CSP de producción (SEG-08)", () => {
 
 test.describe("recorrido cargado de accesibilidad", () => {
   test("devuelve el foco a Elegir archivo al cerrar la revisión de encabezados", async ({ page }) => {
-    await installSyntheticTauriMock(page);
+    await installSyntheticTauriMock(page, true);
     await page.goto("/", { waitUntil: "commit" });
     await expect(page.locator("#app-title")).toBeVisible();
     const selectDataset = page.getByRole("button", { name: "Elegir archivo" });
@@ -181,13 +158,17 @@ test.describe("recorrido cargado de accesibilidad", () => {
     }
   });
 
-  test("mantiene el foco en la etapa nueva después de avanzar desde Revisar con teclado", async ({ page }) => {
+  test("mantiene el foco en la etapa nueva después de avanzar desde Limpiar con teclado", async ({ page }) => {
     await installSyntheticTauriMock(page);
-    await loadSyntheticDataset(page, "review");
+    await loadSyntheticDataset(page, "prepare");
 
-    const continueToPrepare = page.getByRole("button", { name: "Ver cambios propuestos" });
-    await activateWithKeyboard(page, continueToPrepare, "Ver cambios propuestos");
-    await expect(page.getByRole("heading", { name: "Prepara datos consistentes" })).toBeVisible();
+    // Closing the notice of the direct load keeps the focus in the stage.
+    const dismiss = page.locator(".direct-load-notice").getByRole("button", { name: "Cerrar" });
+    await activateWithKeyboard(page, dismiss, "Cerrar el aviso de lectura");
+    await expect(dismiss).toHaveCount(0);
+    await expect(page.locator(".workspace__stage")).toBeFocused();
+    await activateWithKeyboard(page, page.getByRole("button", { name: "Continuar a Entregar" }), "Continuar a Entregar");
+    await expect(page.getByRole("heading", { name: "Guarda una copia" })).toBeVisible();
     const focusState = await page.evaluate(() => {
       const active = document.activeElement;
       const stage = document.querySelector(".workspace__stage");
@@ -202,7 +183,7 @@ test.describe("recorrido cargado de accesibilidad", () => {
     expect(focusState.focusStayedInNewStage, JSON.stringify(focusState)).toBe(true);
   });
 
-  test("completa Cargar → Revisar → Preparar → Entregar con teclado y asocia el error ODBC al campo", async ({ page }) => {
+  test("completa Cargar → Limpiar → Entregar con teclado y asocia el error ODBC al campo", async ({ page }) => {
     await installSyntheticTauriMock(page);
     await loadSyntheticDataset(page);
 
@@ -283,14 +264,21 @@ test.describe("recorrido cargado de accesibilidad", () => {
       document.documentElement.dataset.columniaZoom = "2";
     });
     await inspectHorizontalLayout("zoom 200 % · Entregar");
-    await activateWithKeyboard(page, page.getByRole("button", { name: "Volver a Explorar", exact: true }), "Volver a Explorar");
-    await expect(page.getByRole("heading", { name: "Explora los datos" })).toBeVisible();
-    await inspectHorizontalLayout("zoom 200 % · Explorar");
-    await activateWithKeyboard(page, page.getByRole("button", { name: "Volver a Preparar", exact: true }), "Volver a Preparar");
-    await expect(page.getByRole("heading", { name: "Prepara datos consistentes" })).toBeVisible();
-    await inspectHorizontalLayout("zoom 200 % · Preparar");
+    const workflow = page.getByRole("navigation", { name: "Flujo de preparación de datos" });
+    await page.locator(".more-menu > summary").click();
+    await inspectHorizontalLayout("zoom 200 % · Más abierto");
+    await page.keyboard.press("Escape");
+    await openFromMore(page, "Gráficos");
+    await expect(page.getByRole("button", { name: /^nulo/ })).toBeVisible();
+    await inspectHorizontalLayout("zoom 200 % · Gráficos");
+    await openFromMore(page, "Datos y análisis");
+    await expect(page.getByRole("tab", { name: "Vista previa" })).toBeVisible();
+    await inspectHorizontalLayout("zoom 200 % · Datos y análisis");
+    await activateWithKeyboard(page, page.getByRole("button", { name: "Volver a Limpiar", exact: true }), "Volver a Limpiar");
+    await expect(page.getByRole("heading", { name: "Limpia tus datos" })).toBeVisible();
+    await inspectHorizontalLayout("zoom 200 % · Limpiar");
     const prepareAction = page.getByRole("button", { name: /^Aplicar \d+ cambios?$/ });
-    const nextAction = page.getByRole("button", { name: "Continuar a Explorar" });
+    const nextAction = page.getByRole("button", { name: "Continuar a Entregar" });
     await expect(prepareAction).toBeEnabled();
     await expect(nextAction).toBeEnabled();
     const [prepareBackground, nextBackground] = await Promise.all([
@@ -298,6 +286,8 @@ test.describe("recorrido cargado de accesibilidad", () => {
       nextAction.evaluate((element) => getComputedStyle(element).backgroundColor),
     ]);
     expect(nextBackground).not.toBe(prepareBackground);
+    // The menu was opened with the mouse: keep it off the button (hover has its own colours).
+    await page.mouse.move(0, 0);
     await page.emulateMedia({ forcedColors: "active" });
     const readForcedColors = () => nextAction.evaluate((element) => {
       const systemButton = document.createElement("button");
@@ -325,24 +315,23 @@ test.describe("recorrido cargado de accesibilidad", () => {
       expect(forcedColorsStyle.foreground).toBe(forcedColorsStyle.buttonText);
     }).toPass();
     await page.emulateMedia({ forcedColors: "none" });
-    await activateWithKeyboard(page, page.getByRole("button", { name: "Volver a Revisar", exact: true }), "Volver a Revisar");
-    await expect(page.getByRole("heading", { name: "Revisa antes de modificar" })).toBeVisible();
-    await inspectHorizontalLayout("zoom 200 % · Revisar");
 
     await page.evaluate(() => {
       document.documentElement.style.zoom = "1";
       delete document.documentElement.dataset.columniaZoom;
     });
     await page.setViewportSize({ width: 320, height: 900 });
-    await inspectHorizontalLayout("viewport de 320 píxeles CSS · Revisar");
-    await activateWithKeyboard(page, page.getByRole("button", { name: "Ver cambios propuestos" }), "Ver cambios propuestos · 320 px");
-    await expect(page.getByRole("heading", { name: "Prepara datos consistentes" })).toBeVisible();
-    await inspectHorizontalLayout("viewport de 320 píxeles CSS · Preparar");
-    await activateWithKeyboard(page, page.getByRole("button", { name: "Continuar a Explorar" }), "Continuar a Explorar · 320 px");
-    await expect(page.getByRole("heading", { name: "Explora los datos" })).toBeVisible();
-    await inspectHorizontalLayout("viewport de 320 píxeles CSS · Explorar");
+    await inspectHorizontalLayout("viewport de 320 píxeles CSS · Limpiar");
+    await page.locator(".more-menu > summary").click();
+    await inspectHorizontalLayout("viewport de 320 píxeles CSS · Más abierto");
+    await page.keyboard.press("Escape");
+    for (const view of ["Gráficos", "Datos y análisis"]) {
+      await openFromMore(page, view);
+      await inspectHorizontalLayout(`viewport de 320 píxeles CSS · ${view}`);
+    }
+    await workflow.getByRole("button", { name: "Limpiar", exact: true }).click();
     await activateWithKeyboard(page, page.getByRole("button", { name: "Continuar a Entregar" }), "Continuar a Entregar · 320 px");
-    await expect(page.getByRole("heading", { name: "4. Confirmar y exportar" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Guarda una copia" })).toBeVisible();
     await inspectHorizontalLayout("viewport de 320 píxeles CSS · Entregar");
   });
 });

@@ -36,6 +36,8 @@ const packageVersion = (JSON.parse(readFileSync(new URL("../../package.json", im
 export interface TauriMockOptions {
   dataset: DatasetPreview;
   format?: DatasetFormat;
+  /** The header row has an unnamed column: the file asks before opening. */
+  doubtfulHeader?: boolean;
   /** Workbook sheets for an Excel source; empty for other formats. */
   sheets?: WorkbookSheet[];
   profile?: DatasetProfile;
@@ -81,6 +83,8 @@ function fixtures(options: TauriMockOptions): MockFixtures {
   const { dataset } = options;
   const format = options.format ?? "csv";
   const sheets = options.sheets ?? [];
+  const names = dataset.columns.map((column) => column.name);
+  const headerRow = options.doubtfulHeader ? ["", ...names.slice(1)] : names;
   return {
     appInfo: { name: "Columnia", version: packageVersion, platform: "windows", updaterConfigured: false },
     source: {
@@ -96,7 +100,7 @@ function fixtures(options: TauriMockOptions): MockFixtures {
     headerReview: {
       delimiter: ",",
       firstRow: { headerMode: "firstRow", columns: dataset.columns, rows: dataset.rows, includesFirstRow: false, sampleTruncated: false },
-      generated: { headerMode: "generated", columns: generatedColumns(dataset.columns), rows: dataset.rows, includesFirstRow: true, sampleTruncated: false },
+      generated: { headerMode: "generated", columns: generatedColumns(dataset.columns), rows: [headerRow, ...dataset.rows], includesFirstRow: true, sampleTruncated: false },
     },
     schemaPreview: { rowCount: dataset.rowCount, columns: dataset.columns, schemaMismatch: null },
     dataset,

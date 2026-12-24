@@ -149,8 +149,12 @@ export function ReusableTaskPanel({
   }
 
   const catalogReady = reusableTasks.catalogState === "ready";
+  // Nothing saved and nothing to save from: no row at all.
+  if (draft === null && !pendingTaskId && !deletedTaskName
+    && (reusableTasks.catalogState === "unavailable" || (catalogReady && reusableTasks.tasks.length === 0))) return null;
+
   const summaryDetail = !catalogReady
-    ? "Importación, preparación y validación guardadas"
+    ? ""
     : reusableTasks.tasks.length === 0
       ? "Ninguna tarea guardada"
       : plural(reusableTasks.tasks.length, "tarea guardada", "tareas guardadas");
@@ -207,7 +211,7 @@ export function ReusableTaskPanel({
         {reusableTasks.catalogState === "ready" && (
           <section aria-label="Tareas guardadas">
             {reusableTasks.tasks.length === 0 ? (
-              <p className="recipe-hint">Todavía no hay tareas guardadas en este equipo. Una tarea guarda cómo se importó un archivo, la receta de Preparar, las reglas de calidad y el formato de entrega, para repetir el mismo trabajo con otro archivo. {draft === null ? "Carga un dataset para guardar la primera." : "Guarda la configuración actual con el formulario de abajo."}</p>
+              <p className="recipe-hint">Todavía no hay tareas guardadas. Una tarea repite la lectura, la limpieza y la entrega con otro archivo.</p>
             ) : (
               <div className="reusable-task-panel__select-row">
                 <label htmlFor="reusable-task-select">Tarea guardada</label>

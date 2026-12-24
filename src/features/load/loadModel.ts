@@ -2,6 +2,7 @@ import type {
   DatasetPreview,
   DatasetImportSchemaPreview,
   DatasetSourceInspection,
+  DelimitedHeaderModePreview,
   DelimitedHeaderReview,
   ImportDateConvention,
   ImportNumberConvention,
@@ -62,6 +63,8 @@ export type LoadInspectionState =
       schemaPreview?: DatasetImportSchemaPreview | null;
       schemaPreviewLoading?: boolean;
       schemaPreviewError?: string | null;
+      /** Being checked to load without asking; the dialog stays closed meanwhile. */
+      direct?: boolean;
       error: string | null;
     }
   | {
@@ -101,6 +104,71 @@ export function needsResourcePreflight(source: DatasetSourceInspection): boolean
   const meaningfulFileSize = 64 * 1024 * 1024;
   return source.resourceEstimate.processingPath === "sourceBacked" ||
     source.fileSizeBytes >= meaningfulFileSize || source.isCompressedContainer;
+}
+
+/** Marks an inspection that may load on its own when nothing in it is doubtful. */
+export function directLoadInspection(inspection: LoadInspectionState): LoadInspectionState {
+  return inspection.kind === "sheet" ? { ...inspection, direct: true } : inspection;
+}
+
+/** A doubt appeared: the dialog opens. */
+export function reviewLoadInspection(current: LoadInspectionState): LoadInspectionState {
+  return current.kind === "sheet" ? { ...current, direct: false } : current;
+}
+
+/** null: not a direct load; «wait»: still reading; «load»: no doubts; «review»: ask. */
+export function directLoadDecision(inspection: LoadInspectionState): "wait" | "load" | "review" | null {
+  if (inspection.kind !== "sheet" || !inspection.direct) return null;
+  const { source, headerReview, schemaPreview } = inspection;
+  const excel = source.format === "excel";
+  const delimited = source.format === "csv" || source.format === "tsv";
+  // A workbook is always a compressed container: only its size and path count.
+  if (inspection.error || inspection.schemaPreviewError || inspection.profileCanBeApplied
+    || needsResourcePreflight(excel ? { ...source, isCompressedContainer: false } : source)
+    || (excel && (source.sheets.length !== 1 || source.sheets.some((sheet) => sheet.hidden)))) return "review";
+  if (delimited) {
+    if (inspection.headerReviewLoading || !headerReview) return "wait";
+    if (delimitedDoubt(headerReview)) return "review";
+  }
+  if (inspection.schemaPreviewLoading || !schemaPreview) return "wait";
+  if (schemaPreview.schemaMismatch || schemaPreview.unconvertedColumns?.length || schemaPreview.titleRowCount) return "review";
+  if (excel && (schemaPreview.rowCount === 0 || headerDoubt(schemaPreview.columns.map((column) => column.name)))) return "review";
+  return "load";
+}
+
+// U+FFFD, or UTF-8 read as a single-byte encoding («Ã©», «Â°», «â€“»).
+const BROKEN_TEXT = /\uFFFD|[ÃÂ][\s\S]|â€/;
+const NUMBER_OR_DATE = /^(?=.*\d)[-+$€%.,\s\d]+$|^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}([ T].*)?$/;
+const DECIMAL_COMMA = /^[-+]?(\d{1,3}(\.\d{3})+|\d+),\d+$/;
+
+/** A header that is empty, repeated, a value or a name the engine made up. */
+function headerDoubt(names: ReadonlyArray<string | null | undefined>): boolean {
+  const all = names.map((name) => (name ?? "").trim().toLowerCase());
+  return all.length === 0 || all.some((name, index) => {
+    // Repeated names reach here renamed: `a_duplicated_0` (CSV) or `a_2` (Excel).
+    const repeated = /^(.+)_\d+$/.exec(name)?.[1];
+    return !name || all.indexOf(name) !== index || (repeated !== undefined && all.includes(repeated))
+      || /^column_\d+(_\d+)?$|_duplicated_\d+$/.test(name) || NUMBER_OR_DATE.test(name) || BROKEN_TEXT.test(names[index] ?? "");
+  });
+}
+
+/** Most values of some column are numbers written with a decimal comma. */
+export function usesDecimalComma({ columns, rows }: DelimitedHeaderModePreview): boolean {
+  return columns.some((_, index) => {
+    const values = rows.map((row) => row[index]?.replace(/[$€%\s]/g, "")).filter(Boolean) as string[];
+    return values.filter((value) => DECIMAL_COMMA.test(value)).length * 2 > values.length;
+  });
+}
+
+function delimitedDoubt({ firstRow, generated }: DelimitedHeaderReview): boolean {
+  const names = firstRow.columns.map((column) => column.name);
+  // One column usually means the separator was not detected.
+  return names.length < 2 || firstRow.rows.length === 0 || headerDoubt(names)
+    // The header row as written, before the engine renames anything.
+    || headerDoubt(generated.rows[0] ?? [])
+    || looksLikeTitleRow(firstRow.columns)
+    || firstRow.rows.some((row) => row.some((cell) => cell != null && BROKEN_TEXT.test(cell)))
+    || usesDecimalComma(firstRow);
 }
 
 export function beginDatasetLoad(current: DatasetStatus): DatasetStatus {

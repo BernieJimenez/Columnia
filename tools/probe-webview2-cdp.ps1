@@ -7,7 +7,7 @@
     [switch]$RunProjects,
     [switch]$RunProjectMutations,
     [switch]$RunNativeSelectors,
-    # With -RunNativeSelectors and -NativeDatasetPath: drive the Preparar proposal in the UI.
+    # With -RunNativeSelectors and -NativeDatasetPath: drive the Limpiar proposal in the UI.
     [switch]$RunPrepareFlow,
     [switch]$UseReleaseExecutable,
     [ValidateRange(1, 5)]

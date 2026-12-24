@@ -26,6 +26,9 @@ import {
   setLoadInspectionError,
   beginDelimitedHeaderReview,
   completeDelimitedHeaderReview,
+  directLoadDecision,
+  directLoadInspection,
+  reviewLoadInspection,
   beginSchemaPreview,
   completeSchemaPreview,
   failSchemaPreview,
@@ -66,11 +69,18 @@ import {
 } from "./features/review/reviewModel";
 import { useReviewController } from "./features/review/useReviewController";
 import { combinationResultMessage } from "./features/review/joinModel";
-import type { QualityActionTarget } from "./features/review/qualityActionPlan";
+import type { PrepareTool } from "./features/prepare/prepareModel";
 import { ThemeSwitcher } from "./components/ThemeSwitcher";
 import type { DatasetMetricInput } from "./features/diagnostics/diagnosticsModel";
-import { WorkspaceNav } from "./features/workspaces/WorkspaceNav";
-import { workflowPhases, type WorkflowPhase } from "./features/workspaces/workspaceModel";
+import { DirectLoadNotice } from "./features/load/DirectLoadNotice";
+import { MoreMenu, type MoreMenuGroup } from "./components/MoreMenu";
+import {
+  openingPhase,
+  phaseLabels,
+  stepForPhase,
+  workflowSteps,
+  type WorkflowPhase,
+} from "./features/workspaces/workspaceModel";
 import { formatBytes } from "./format";
 import { plural } from "./plural";
 import { isRowAuditColumn } from "./rowAudit";
@@ -220,6 +230,31 @@ const SqlConsolePanel = lazy(async () => {
   return { default: module.LocalQueryPanel };
 });
 
+type MoreItem = "review" | "explore" | "sql" | PrepareTool;
+
+/** «Más»: what the three steps do not need, in one list. */
+const MORE_GROUPS: readonly MoreMenuGroup<MoreItem>[] = [
+  {
+    title: "Ver",
+    items: [
+      { id: "review", label: "Datos y análisis" },
+      { id: "explore", label: "Gráficos" },
+      { id: "sql", label: "Consulta SQL" },
+    ],
+  },
+  {
+    title: "Cambiar",
+    items: [
+      { id: "columns", label: "Corregir columna por columna" },
+      { id: "text", label: "Limpiar texto y filas" },
+      { id: "transform", label: "Transformar columnas" },
+      { id: "combine", label: "Combinar con otro archivo" },
+      { id: "history", label: "Historial" },
+      { id: "measure", label: "Medir el efecto de los cambios" },
+    ],
+  },
+];
+
 function preloadPhase(phase: WorkflowPhase): void {
   if (phase === "review") void loadReviewPhase();
   if (phase === "prepare") void loadPreparePhase();
@@ -258,10 +293,9 @@ export function App() {
   const [previousExitUnclean, setPreviousExitUnclean] = useState(false);
   const [recentCrashReports, setRecentCrashReports] = useState(0);
   const [setAsideCatalogs, setSetAsideCatalogs] = useState<string[]>([]);
-  const [prepareFocusTarget, setPrepareFocusTarget] = useState<QualityActionTarget | null>(null);
-  // «Combinar en Preparar» from Revisar opens that section of Preparar.
-  const [prepareCombineFocus, setPrepareCombineFocus] = useState(false);
-  const clearPrepareCombineFocus = useCallback(() => setPrepareCombineFocus(false), []);
+  // A tool of Limpiar chosen in «Más», until Limpiar opens it.
+  const [requestedTool, setRequestedTool] = useState<PrepareTool | null>(null);
+  const clearRequestedTool = useCallback(() => setRequestedTool(null), []);
   const [loadInspection, setLoadInspection] = useState<LoadInspectionState>({ kind: "idle" });
   const [workbookInspectionCancellationPending, setWorkbookInspectionCancellationPending] = useState(false);
   const [selectionFinalizing, setSelectionFinalizing] = useState(false);
@@ -271,6 +305,8 @@ export function App() {
   const schemaPreviewInFlightRef = useRef(false);
   const inspectionRequestRef = useRef(0);
   const inspectionInFlightRef = useRef(false);
+  // The file that was opened without asking, until its notice is closed.
+  const [directLoad, setDirectLoad] = useState<{ fileName: string; headers: boolean } | null>(null);
   const selectionCancellationInFlightRef = useRef(false);
   const loadRequestRef = useRef(0);
   const loadInFlightRef = useRef(false);
@@ -472,6 +508,7 @@ export function App() {
     },
     onProjectOpened: async ({ dataset, workspace, profile }) => {
       setChangedSinceSave(false);
+      setDirectLoad(null);
       bumpDatasetRevision();
       const initialDataset = createReadyDatasetStatus(dataset);
       setDatasetStatus(initialDataset);
@@ -503,7 +540,7 @@ export function App() {
       setRecipeSession((current) => current + 1);
       setExploreFilters({ revision: datasetRevisionRef.current, filters: workspace.exploreFilters ?? [] });
       setExploreSession((current) => current + 1);
-      setActivePhase(workspace.activePhase ?? "review");
+      setActivePhase(openingPhase(workspace.activePhase));
       const selectedPerformanceProfile = workspace.performanceProfile ?? readPerformanceProfile();
       setPerformanceProfile(selectedPerformanceProfile);
     },
@@ -861,7 +898,7 @@ export function App() {
       if (applyQueuedTaskAutomatically && taskForReview) {
         applyReusableTask(taskForReview, true);
       } else {
-        setActivePhase("review");
+        setActivePhase("prepare");
       }
     } catch (error: unknown) {
       if (!isCurrentRequest()) return;
@@ -888,7 +925,7 @@ export function App() {
     }
   }
 
-  async function inspectDatasetSource(sourcePromise: Promise<DatasetSourceInspection | null>, origin: "file" | "database" = "file") {
+  async function inspectDatasetSource(sourcePromise: Promise<DatasetSourceInspection | null>, origin: "file" | "database" | "review" = "file") {
     if (inspectionInFlightRef.current || loadInFlightRef.current) return;
     schemaPreviewRequestRef.current += 1;
     inspectionInFlightRef.current = true;
@@ -908,22 +945,27 @@ export function App() {
       const reloadsActiveFile = datasetStatus.kind === "ready" && datasetStatus.dataset.fileName === source.fileName;
       const selectedImportProfile = queuedReusableTask?.task.importProfile
         ?? (reloadsActiveFile ? activeImportProfile : null);
+      // Without doubts the file loads on its own; a saved task or a reload is reviewed.
+      const mayLoadDirectly = !queuedReusableTask && !reloadsActiveFile && origin === "file";
+      setDirectLoad(null);
+      const startInspection = (inspection: LoadInspectionState) =>
+        setLoadInspection(mayLoadDirectly ? directLoadInspection(inspection) : inspection);
       if (source.format === "excel") {
         if (!isCurrentRequest()) return;
         setLoadInspection({ kind: "workbook_inspecting", source });
         const sheets = await inspectWorkbookSheets(source.selectionId);
         if (!isCurrentRequest()) return;
-        setLoadInspection(workbookInspection({ ...source, sheets }, selectedImportProfile));
+        startInspection(workbookInspection({ ...source, sheets }, selectedImportProfile));
         return;
       }
       if (source.format === "csv" || source.format === "tsv") {
         if (!isCurrentRequest()) return;
-        setLoadInspection(delimitedHeaderInspection(source, selectedImportProfile));
+        startInspection(delimitedHeaderInspection(source, selectedImportProfile));
         void requestDelimitedHeaderReview(source);
         return;
       }
       if (!isCurrentRequest()) return;
-      setLoadInspection(workbookInspection(source, selectedImportProfile));
+      startInspection(workbookInspection(source, selectedImportProfile));
       return;
     } catch (error: unknown) {
       if (!isCurrentRequest()) return;
@@ -963,6 +1005,11 @@ export function App() {
 
   function selectDataset() {
     whenWorkCanBeReplaced(() => void inspectDatasetSource(pickDatasetSource()));
+  }
+
+  /** «Corregir la lectura»: the file opens its dialog even without doubts. */
+  function selectDatasetToReview() {
+    whenWorkCanBeReplaced(() => void inspectDatasetSource(pickDatasetSource(), "review"));
   }
 
   function selectSampleDataset(sampleId: string) {
@@ -1057,8 +1104,10 @@ export function App() {
   // after any change of headers or conventions: one click («Cargar archivo»)
   // instead of «Revisar esquema» first (UX-01). UX-08: a Parquet or JSON,
   // which has no headers to choose, reviews it as soon as it is selected.
+  const directDecision = directLoadDecision(loadInspection);
   const reviewsWithoutHeaders = loadInspection.kind === "sheet"
-    && (loadInspection.source.format === "parquet" || loadInspection.source.format === "json");
+    && (loadInspection.source.format === "parquet" || loadInspection.source.format === "json"
+      || (loadInspection.source.format === "excel" && directDecision === "wait"));
   const autoSchemaReviewKey = loadInspection.kind === "sheet"
     && (reviewsWithoutHeaders
       || ((loadInspection.source.format === "csv" || loadInspection.source.format === "tsv") && loadInspection.headerReview))
@@ -1080,6 +1129,18 @@ export function App() {
   useEffect(() => {
     if (autoSchemaReviewKey !== null) reviewSchemaAutomatically();
   }, [autoSchemaReviewKey]);
+  // Nothing to ask: load. Any doubt: the dialog opens with what was read.
+  const settleDirectLoad = useEffectEvent(() => {
+    if (directDecision === "load" && loadInspection.kind === "sheet") {
+      const { fileName, format } = loadInspection.source;
+      setDirectLoad({ fileName, headers: format !== "parquet" && format !== "json" });
+      handleSheetSelection({ kind: "confirmed" });
+    }
+    if (directDecision === "review") setLoadInspection(reviewLoadInspection);
+  });
+  useEffect(() => {
+    settleDirectLoad();
+  }, [directDecision]);
 
   function handleSheetSelection(action: SheetSelectionAction) {
     if (action.kind === "cancelled") {
@@ -1293,63 +1354,47 @@ export function App() {
   const busyReasons = busyReasonCodes(busyFlags);
   const busyReasonText = busyReasonMessage(busyFlags);
   const busyReasonPhraseText = busyReasonPhrase(busyFlags);
-  const activePhaseIndex = Math.max(0, workflowPhases.findIndex((phase) => phase.id === activePhase));
-  // The active phase is always one of the workflow phases.
-  const activePhaseMeta = workflowPhases[activePhaseIndex] ?? workflowPhases[0]!;
-  const previousPhase = workflowPhases[activePhaseIndex - 1];
-  const nextPhase = workflowPhases[activePhaseIndex + 1];
-  const profileGatedPhase = activePhase === "review" || activePhase === "prepare";
+  const activeStep = stepForPhase(activePhase);
+  const nextStep = workflowSteps[workflowSteps.findIndex((step) => step.id === activePhase) + 1];
+  const profileGatedPhase = activePhase === "prepare";
   const primaryNextLabel = profileGatedPhase && profileStatus.kind !== "ready"
-    ? profileStatus.kind === "error" || profileStatus.kind === "cancelled"
-      ? "Reintentar análisis"
-      : profileStatus.kind === "loading"
-        ? "Analizando calidad…"
-        : "Analizar calidad"
-    : activePhase === "review"
-      ? "Ver cambios propuestos"
-      : nextPhase ? `Continuar a ${nextPhase.label}` : "";
-  const primaryNextDescription = profileGatedPhase && profileStatus.kind !== "ready"
-    ? profileStatus.kind === "error"
-      ? "El análisis tuvo un problema; puedes intentarlo de nuevo."
-      : profileStatus.kind === "cancelled"
-        ? "El análisis se canceló y no publicó resultados parciales; puedes volver a intentarlo."
-      : "El diagnóstico se inicia automáticamente al cargar y puede tardar según el tamaño."
-    : profileGatedPhase
-      ? activePhase === "review"
-        ? "El diagnóstico está actualizado. Revisa las señales antes de cambiar los datos."
-        : "Prepara los datos; el diagnóstico se actualizará después de cada corrección."
-      : activeDataset ? nextPhase?.description : "Carga un dataset para continuar con la revisión.";
+    ? profileStatus.kind === "loading" ? "Analizando calidad…" : "Analizar calidad"
+    : `Continuar a ${nextStep?.label ?? ""}`;
 
   function handleNextPhase() {
-    if (!nextPhase) return;
+    if (!nextStep) return;
     if (profileGatedPhase && profileStatus.kind !== "ready") {
-      if (
-        profileStatus.kind === "idle" ||
-        profileStatus.kind === "error" ||
-        profileStatus.kind === "cancelled"
-      ) {
-        void review.analyzeQuality();
-      }
+      if (profileStatus.kind !== "loading") void review.analyzeQuality();
       return;
     }
-    if (activePhase === "explore") {
-      setCompletedPhaseRevisions((current) => ({ ...current, explore: datasetRevisionRef.current }));
-    }
-    setActivePhase(nextPhase.id);
+    goToStep(nextStep.id);
   }
 
-  function isPhaseComplete(phase: WorkflowPhase): boolean {
-    switch (phase) {
-      case "load":
-      case "review":
-      case "explore":
-        return completedPhaseRevisions[phase] === datasetRevision;
-      case "prepare":
-        // Undoing every change back to the loaded data leaves nothing prepared.
-        return prepare.changeStatus.kind === "applied"
-          && !(prepare.changeStatus.origin === "undo" && !prepare.historyStatus.canUndo);
-      case "deliver":
-        return delivery.exportStatus.kind === "success";
+  function goToStep(phase: WorkflowPhase) {
+    if (phase === "deliver") {
+      setCompletedPhaseRevisions((current) => ({ ...current, prepare: datasetRevisionRef.current }));
+    }
+    setActivePhase(phase);
+  }
+
+  function isStepComplete(phase: WorkflowPhase): boolean {
+    if (phase === "deliver") return delivery.exportStatus.kind === "success";
+    if (completedPhaseRevisions[phase] === datasetRevision) return true;
+    // Undoing every change back to the loaded data leaves nothing prepared.
+    return phase === "prepare"
+      && prepare.changeStatus.kind === "applied"
+      && !(prepare.changeStatus.origin === "undo" && !prepare.historyStatus.canUndo);
+  }
+
+  function openMore(item: MoreItem) {
+    if (item === "sql") {
+      setSqlConsoleOpen(true);
+    } else if (item === "review" || item === "explore") {
+      if (item === "review") review.setReviewTab("preview");
+      setActivePhase(item);
+    } else {
+      setRequestedTool(item);
+      setActivePhase("prepare");
     }
   }
 
@@ -1366,7 +1411,8 @@ export function App() {
     });
     setRecipeSession((current) => current + 1);
     setCompletedPhaseRevisions({ load: datasetRevisionRef.current });
-    setActivePhase(task.recipe ? "prepare" : "review");
+    setActivePhase("prepare");
+    if (task.recipe) setRequestedTool("transform");
   }
 
   function handleRecipeDraftChange(draft: SavedRecipe) {
@@ -1391,16 +1437,10 @@ export function App() {
     setReusableTaskApplicationReview(null);
   }
 
-  const reviewHasContextualContinue = activePhase === "review"
-    && review.reviewTab === "diagnosis"
-    && profileStatus.kind === "ready";
-  // The profile notices of Revisar and Preparar carry «Reintentar análisis» themselves,
-  // for an error and for a cancelled analysis.
-  const reviewRetryInNotice = (activePhase === "review" || activePhase === "prepare")
-    && (profileStatus.kind === "error" || profileStatus.kind === "cancelled");
-  // With a dataset, Cargar puts «Continuar a Revisar» by its name and figures;
-  // the footer would repeat it as a second primary action.
-  const loadHasContextualContinue = activePhase === "load" && Boolean(activeDataset);
+  // The profile notice of Limpiar carries «Reintentar análisis» itself, for an
+  // error and for a cancelled analysis; Cargar puts its own «Continuar» by the file.
+  const showsNextStep = activePhase === "prepare"
+    && profileStatus.kind !== "error" && profileStatus.kind !== "cancelled";
   const loadRuntime: LoadRuntimeState = status.kind === "ready"
     ? { kind: "connected" }
     : status.kind === "browser"
@@ -1413,7 +1453,7 @@ export function App() {
     <div className="app-shell">
       <a className="skip-link" href="#main-content">Saltar al contenido principal</a>
       <p className="visually-hidden" aria-live="polite" aria-atomic="true">
-        Etapa activa: {activePhaseMeta.label}.
+        Etapa activa: {phaseLabels[activePhase]}.
       </p>
       {/* AUD-059: one reason that the disabled controls point to with aria-describedby.
           No live role: it changes on every page load and autosave, and would be announced each time. */}
@@ -1422,7 +1462,7 @@ export function App() {
         {/* ACC-11: inside the navigation landmark, and only while it applies. */}
         {!activeDataset && (
           <p id="dataset-required-hint" className="visually-hidden">
-            Carga un dataset para habilitar las etapas Revisar, Preparar, Explorar y Entregar.
+            Carga un dataset para habilitar las etapas Limpiar y Entregar.
           </p>
         )}
         <div className="app-brand">
@@ -1430,29 +1470,24 @@ export function App() {
         </div>
 
         <div className="flow-nav">
-          <WorkspaceNav activePhase={activePhase} />
           <nav className="flow-nav__list" aria-label="Flujo de preparación de datos">
-            {workflowPhases.map((phase, phaseIndex) => {
+            {workflowSteps.map((phase, phaseIndex) => {
               const available = phase.id === "load" || Boolean(activeDataset);
-              const phaseComplete = isPhaseComplete(phase.id);
-              // Reviewed, then the data changed: «Revisar de nuevo», not «Después».
-              const reviewAgain = phase.id === "review" && !phaseComplete
-                && completedPhaseRevisions.review !== undefined;
-              const phaseState = phaseIndex === activePhaseIndex
-                ? "current"
-                : phaseComplete ? "complete" : "upcoming";
+              const phaseComplete = isStepComplete(phase.id);
+              const current = phase.id === activeStep;
+              const phaseState = current ? "current" : phaseComplete ? "complete" : "upcoming";
               return (
                 <button
                   key={phase.id}
                   type="button"
-                  aria-description={phaseComplete ? "Completada" : reviewAgain ? "Los datos cambiaron desde la revisión" : undefined}
+                  aria-description={phaseComplete ? "Completada" : undefined}
                   className={`flow-nav__item flow-nav__item--${phaseState}`}
-                  aria-current={activePhase === phase.id ? "step" : undefined}
+                  aria-current={current ? "step" : undefined}
                   aria-disabled={!available || undefined}
                   aria-describedby={[!available && "dataset-required-hint", navigationBusy && "busy-reason"].filter(Boolean).join(" ") || undefined}
                   onMouseEnter={() => preloadPhase(phase.id)}
                   onFocus={() => preloadPhase(phase.id)}
-                  onClick={() => available && setActivePhase(phase.id)}
+                  onClick={() => available && goToStep(phase.id)}
                   disabled={navigationBusy}
                   title={!available ? "Carga un dataset para habilitar esta etapa" : undefined}
                 >
@@ -1461,10 +1496,7 @@ export function App() {
                   </span>
                   <span className="flow-nav__copy">
                     <strong>{phase.label}</strong>
-                    {reviewAgain && (
-                      <small className="flow-nav__badge" aria-hidden="true">Revisar de nuevo</small>
-                    )}
-                    {phaseState === "current" && (
+                    {current && (
                       <small className="flow-nav__description" aria-hidden="true">{phase.description}</small>
                     )}
                   </span>
@@ -1587,24 +1619,15 @@ export function App() {
             >
               {status.kind === "loading" && "Conectando con el motor local…"}
               {status.kind === "browser" && "Vista web · motor no conectado"}
-              {status.kind === "ready" && "Motor local listo"}
+              {status.kind === "ready" && <span className="visually-hidden">Motor local listo</span>}
               {status.kind === "error" && `Error del motor: ${status.message}`}
             </div>
             {activeDataset && status.kind === "ready" && (
-              <button
-                type="button"
-                className="secondary-action app-topbar__sql"
-                aria-haspopup="dialog"
-                onMouseEnter={() => void loadReviewPhase()}
-                onFocus={() => void loadReviewPhase()}
-                onClick={() => setSqlConsoleOpen(true)}
-              >
-                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path d="M4 5h16v14H4z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-                  <path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                Consulta SQL
-              </button>
+              <MoreMenu
+                groups={MORE_GROUPS}
+                disabled={(item) => item !== "sql" && navigationBusy}
+                onSelect={openMore}
+              />
             )}
             {activeDataset && status.kind === "ready" && (
               <SidebarSave
@@ -1623,7 +1646,7 @@ export function App() {
 
         <section
           className={`workspace workspace--${activePhase}`}
-          aria-label={`Etapa ${activePhaseMeta.label}`}
+          aria-label={`Etapa ${phaseLabels[activePhase]}`}
           aria-busy={operationBusy}
           data-busy-reasons={busyReasons || undefined}
         >
@@ -1632,7 +1655,7 @@ export function App() {
             className="workspace__stage"
             key={activePhase}
             tabIndex={-1}
-            aria-label={`Contenido de la etapa ${activePhaseMeta.label}`}
+            aria-label={`Contenido de la etapa ${phaseLabels[activePhase]}`}
           >
           <ErrorBoundary
             resetKey={activePhase}
@@ -1681,6 +1704,7 @@ export function App() {
                 recentDatasets={recentDatasets}
                 sampleDatasets={sampleDatasets}
                 onSelect={selectDataset}
+                onReviewReading={selectDatasetToReview}
                 onContinue={handleNextPhase}
                 continueDisabled={navigationBusy}
                 onSelectSample={selectSampleDataset}
@@ -1760,21 +1784,9 @@ export function App() {
                 onCancelPageChange={() => void cancelPageChange()}
                 pageCancellationPending={pageCancellationPending}
                 onCancelProfile={() => void review.cancelProfile()}
-                onContinueToPrepare={(target) => {
-                  setPrepareFocusTarget(target ?? null);
-                  setCompletedPhaseRevisions((current) => ({
-                    ...current,
-                    review: datasetRevisionRef.current,
-                  }));
-                  setActivePhase("prepare");
-                }}
                 comparison={review.comparison}
-                onReturnToLoad={() => setActivePhase("load")}
                 onRetryProfile={() => void review.analyzeQuality()}
-                onCombineInPrepare={() => {
-                  setPrepareCombineFocus(true);
-                  setActivePhase("prepare");
-                }}
+                onCombineInPrepare={() => openMore("combine")}
                 datasetRevision={datasetRevision}
                 currentChange={currentChangeLabel(prepare.historyStatus)}
                 analysisSampleRows={review.analysisSampleRows}
@@ -1782,12 +1794,25 @@ export function App() {
               />
             )}
 
+            {/* Once something changes, reading the file again is no longer the question. */}
+            {activePhase === "prepare" && readyDataset && directLoad && prepare.changeStatus.kind === "idle" && (
+              <DirectLoadNotice
+                {...directLoad}
+                onReview={selectDatasetToReview}
+                onDismiss={() => {
+                  setDirectLoad(null);
+                  stageRef.current?.focus({ preventScroll: true });
+                }}
+              />
+            )}
             {activePhase === "prepare" && readyDataset && (
               <PreparePhase
                 dataset={readyDataset.dataset}
                 datasetRevision={datasetRevision}
-                initialQualityFocus={prepareFocusTarget}
-                onQualityFocusHandled={() => setPrepareFocusTarget(null)}
+                collapseTools
+                requestedTool={requestedTool}
+                onRequestedToolHandled={clearRequestedTool}
+                onReturnToLoad={() => setActivePhase("load")}
                 profileStatus={profileStatus}
                 changeStatus={prepare.changeStatus}
                 historyStatus={prepare.historyStatus}
@@ -1824,10 +1849,8 @@ export function App() {
                 onUndo={prepare.undoChange}
                 onRedo={prepare.redoChange}
                 comparison={review.comparison}
-                focusCombine={prepareCombineFocus}
-                onCombineFocusHandled={clearPrepareCombineFocus}
                 onRetryProfile={() => void review.analyzeQuality()}
-                onContinue={() => setActivePhase("explore")}
+                onContinue={() => goToStep("deliver")}
               />
             )}
 
@@ -1875,41 +1898,30 @@ export function App() {
           </Suspense>
           </ErrorBoundary>
           </div>
-          {(previousPhase || activeDataset) && !loadHasContextualContinue && (
-          <footer className={`flow-footer${nextPhase ? "" : " flow-footer--terminal"}`} aria-label="Navegación entre etapas">
-            {nextPhase && activeDataset && !reviewHasContextualContinue && (
-              <div className="flow-footer__copy">
-                <p className="step">Siguiente paso</p>
-                <strong>{nextPhase.label}</strong>
-                {/* Only when it tells the user something the button does not. */}
-                {profileGatedPhase && profileStatus.kind !== "ready" && (
-                  <p>{primaryNextDescription}</p>
-                )}
-              </div>
-            )}
+          {activeDataset && (activeStep !== activePhase || showsNextStep) && (
+          <footer className="flow-footer flow-footer--terminal" aria-label="Navegación entre etapas">
             <div className="flow-footer__actions">
-              {previousPhase && (
-                <button
-                  type="button"
-                  className="secondary-action"
-                  onClick={() => setActivePhase(previousPhase.id)}
-                  disabled={navigationBusy}
-                  aria-describedby={navigationBusy ? "busy-reason" : undefined}
-                >
-                  Volver a {previousPhase.label}
-                </button>
-              )}
-              {nextPhase && activeDataset && !reviewHasContextualContinue && !reviewRetryInNotice && (
+              {showsNextStep ? (
                 <button
                   type="button"
                   className="primary-action flow-footer__next-action"
-                  onMouseEnter={() => preloadPhase(nextPhase.id)}
-                  onFocus={() => preloadPhase(nextPhase.id)}
+                  onMouseEnter={() => preloadPhase("deliver")}
+                  onFocus={() => preloadPhase("deliver")}
                   onClick={handleNextPhase}
-                  disabled={!activeDataset || navigationBusy || (profileGatedPhase && profileStatus.kind === "loading")}
-                  aria-describedby={navigationBusy || (profileGatedPhase && profileStatus.kind === "loading") ? "busy-reason" : undefined}
+                  disabled={navigationBusy || profileStatus.kind === "loading"}
+                  aria-describedby={navigationBusy || profileStatus.kind === "loading" ? "busy-reason" : undefined}
                 >
                   {primaryNextLabel}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="secondary-action"
+                  onClick={() => setActivePhase(activeStep)}
+                  disabled={navigationBusy}
+                  aria-describedby={navigationBusy ? "busy-reason" : undefined}
+                >
+                  Volver a {phaseLabels[activeStep]}
                 </button>
               )}
             </div>
@@ -1931,7 +1943,7 @@ export function App() {
               <div>
                 <h2 id="sql-console-title">Consulta SQL</h2>
                 <p id="sql-console-description">
-                  Consulta {activeDataset.dataset.fileName} sin modificarlo. Las consultas y el motor elegido son los mismos que en Revisar.
+                  Consulta {activeDataset.dataset.fileName} sin modificarlo.
                 </p>
               </div>
               <button type="button" className="secondary-action" onClick={() => setSqlConsoleOpen(false)}>

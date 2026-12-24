@@ -35,7 +35,7 @@ interface ExplorePhaseProps {
   /** UX-09: the filters a reopened project had. */
   initialFilters?: ExploreFilter[];
   onFiltersChange?: (filters: ExploreFilter[]) => void;
-  /** Opens Preparar, where text dates are interpreted; without it the notice only explains. */
+  /** Opens Limpiar, where text dates are interpreted; without it the notice only explains. */
   onGoToPrepare?: () => void;
 }
 
@@ -337,9 +337,10 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
   const hasTrend = !!(panel?.trend && panel.trend.points.length > 0);
   const noCharts = !!panel && panel.categories.length === 0 && !panel.histogram && !hasTrend;
   const filtered = filters.length > 0 && !!panel;
-  const summary = filters.length === 0 || !panel
-    ? "Pulsa una barra para filtrar todo el panel."
-    : `${plural(panel.rowCount, "fila", "filas")} de ${formatNumber(panel.totalRowCount)} cumplen los filtros.`;
+  // Only spoken: the header already shows the filtered count.
+  const summary = filtered
+    ? `${plural(panel.rowCount, "fila", "filas")} de ${formatNumber(panel.totalRowCount)} cumplen los filtros.`
+    : null;
   const shownAnnouncement = announcement && announcement.filters === filters ? announcement.text : null;
   const shownUndo = announcement && announcement.filters === filters ? announcement.undo : undefined;
 
@@ -347,7 +348,7 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
     <>
       <header className="phase-header phase-header--compact">
         <div>
-          <h2>Explora los datos</h2>
+          <h2>Gráficos</h2>
           <p className="phase-lead">
             {custom ? "Tú elegiste estos gráficos" : "Columnia eligió estos gráficos"}{" "}
             {filtered
@@ -388,7 +389,7 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
               <div className="explore__message">
                 <p className="explore__summary" role="status">
                   {shownAnnouncement && <span>{shownAnnouncement}</span>}
-                  {!shownUndo && <span className="explore__hint">{summary}</span>}
+                  {!shownUndo && summary && <span className="visually-hidden">{summary}</span>}
                 </p>
                 {shownUndo && (
                   <button type="button" className="explore__clear" onClick={shownUndo}>Deshacer</button>
@@ -587,7 +588,7 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
                     <Axis ticks={axisTicks(histogram.bins).map((tick) => ({ label: tickText(tick.value), position: tick.position }))} />
                   </ScrollPlot>
                   <p className="explore__note">
-                    Filas por tramo de {histogram.column}; el tramo más alto tiene {plural(max, "fila", "filas")}.
+                    El tramo más alto tiene {plural(max, "fila", "filas")}.
                     {ignored ? ` ${ignored}: no aparece en ningún tramo.` : ""}
                   </p>
                   <ChartTable
@@ -642,7 +643,7 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
                     ]} />
                   </ScrollPlot>
                   <p className="explore__note">
-                    Filas por periodo de {trend.column}; el periodo con más filas es {peak.period}, con {plural(peak.count, "fila", "filas")}.
+                    El periodo con más filas es {peak.period}, con {plural(peak.count, "fila", "filas")}.
                   </p>
                   {(() => {
                     const table = trendTableRows(trend.points);
@@ -666,19 +667,14 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
                   ? "Con una sola fila no hay distribución que mostrar: los gráficos aparecen con más filas. "
                   : "Ninguna columna sirve para un gráfico: hacen falta categorías con valores repetidos, números o fechas. ")}
                 {!panel.trend && panel.options.textDates.length === 1 &&
-                  `«${panel.options.textDates[0]}» parece una fecha guardada como texto. Interprétala en Preparar («Interpretar fechas») para ver su tendencia.`}
+                  `«${panel.options.textDates[0]}» parece una fecha guardada como texto. Interprétala en Limpiar («Interpretar fechas») para ver su tendencia.`}
                 {!panel.trend && panel.options.textDates.length > 1 &&
-                  `${panel.options.textDates.map((column) => `«${column}»`).join(", ")} parecen fechas guardadas como texto. Interprétalas en Preparar («Interpretar fechas») para ver su tendencia.`}
+                  `${panel.options.textDates.map((column) => `«${column}»`).join(", ")} parecen fechas guardadas como texto. Interprétalas en Limpiar («Interpretar fechas») para ver su tendencia.`}
               </p>
               {!panel.trend && panel.options.textDates.length > 0 && onGoToPrepare && (
-                <button type="button" className="secondary-action" onClick={onGoToPrepare}>Interpretar fechas en Preparar</button>
+                <button type="button" className="secondary-action" onClick={onGoToPrepare}>Interpretar fechas en Limpiar</button>
               )}
             </div>
-          )}
-          {!noCharts && (
-            <p className="explore__note">
-              {filters.length > 0 ? "Los gráficos usan todas las filas que cumplen los filtros, no una muestra." : "Los gráficos usan todas las filas, no una muestra."} Nada sale de tu equipo.
-            </p>
           )}
         </section>
       )}

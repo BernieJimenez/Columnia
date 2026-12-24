@@ -56,11 +56,11 @@ describe("informe de diagnóstico local", () => {
     expect(saveDiagnosticReport).not.toHaveBeenCalled();
   });
 
-  it("ofrece las cinco etapas, Explorar incluida (ACC-14)", () => {
+  it("ofrece las cinco pantallas, Gráficos incluida (ACC-14)", () => {
     render(<DiagnosticsDialog appVersion="1.26.0" activePhase="explore" datasetMetrics={datasetMetrics} onDismiss={onDismiss} />);
     const stage = screen.getByLabelText("Etapa relacionada");
     expect([...stage.querySelectorAll("option")].map((option) => option.textContent))
-      .toEqual(["Cargar", "Revisar", "Preparar", "Explorar", "Entregar"]);
+      .toEqual(["Cargar", "Datos y análisis", "Limpiar", "Gráficos", "Entregar"]);
     expect(stage).toHaveValue("explore");
   });
 

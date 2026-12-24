@@ -1,36 +1,21 @@
 import { describe, expect, it } from "vitest";
 
-import { workflowPhaseIds, workflowPhases, workspaceByPhase, workspaceForPhase, workspaces } from "./workspaceModel";
+import { openingPhase, phaseLabels, stepForPhase, workflowSteps } from "./workspaceModel";
 
-describe("modelo de espacios de trabajo", () => {
-  it("usa descriptores centrales para las cinco fases durables", () => {
-    expect(workflowPhases.map(({ id }) => id)).toEqual(["load", "review", "prepare", "explore", "deliver"]);
-    expect(workflowPhaseIds).toEqual(workflowPhases.map(({ id }) => id));
+describe("modelo del flujo", () => {
+  it("tiene tres pasos: Cargar, Limpiar y Entregar", () => {
+    expect(workflowSteps.map(({ label }) => label)).toEqual(["Cargar", "Limpiar", "Entregar"]);
   });
 
-  it("mapea exhaustivamente las cinco fases actuales a Analizar", () => {
-    expect(Object.keys(workspaceByPhase)).toEqual(workflowPhaseIds);
-
-    for (const phase of workflowPhaseIds) {
-      expect(workspaceForPhase(phase)).toBe("analyze");
-    }
+  it("nombra las cinco pantallas y sitúa cada una en un paso", () => {
+    const phases = Object.keys(phaseLabels) as (keyof typeof phaseLabels)[];
+    expect(phases.map(stepForPhase)).toEqual(["load", "prepare", "prepare", "prepare", "deliver"]);
   });
 
-  it("mantiene la disponibilidad y el copy aprobado de cada espacio", () => {
-    expect(workspaces).toEqual([
-      { id: "analyze", label: "Analizar", status: "Actual", available: true },
-      {
-        id: "automate",
-        label: "Automatizar",
-        status: "CLI disponible · Interfaz en preparación",
-        available: false,
-      },
-      {
-        id: "bi",
-        label: "Preparar para BI",
-        status: "Interfaz planificada",
-        available: false,
-      },
-    ]);
+  it("abre en Limpiar los proyectos guardados en Revisar o sin etapa", () => {
+    expect(openingPhase("review")).toBe("prepare");
+    expect(openingPhase(undefined)).toBe("prepare");
+    expect(openingPhase("explore")).toBe("explore");
+    expect(openingPhase("deliver")).toBe("deliver");
   });
 });

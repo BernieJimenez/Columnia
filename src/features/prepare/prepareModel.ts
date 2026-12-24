@@ -244,3 +244,6 @@ export function formatChangeSummary(change: ChangeSummary): string {
   const undo = change.reversible ? "puedes deshacer el cambio" : "no se puede deshacer porque el historial está desactivado";
   return `${nulled} · ${removed} · ${undo}.`;
 }
+
+/** The tools of Limpiar that «Más» opens, one at a time. */
+export type PrepareTool = "columns" | "text" | "transform" | "combine" | "history" | "measure";

@@ -25,7 +25,7 @@ const SAMPLE_DATASETS: &[SampleDatasetDefinition] = &[
         id: "quality",
         name: "Clientes · señales de calidad",
         format: "csv",
-        description: "Nulos, identificadores y fechas para probar Revisar y Preparar.",
+        description: "Nulos, identificadores y fechas para probar Limpiar.",
         file_name: "clientes_calidad.csv",
         content: "cliente_id,nombre,segmento,alta,monto\n1001,Ana Torres,Pyme,2025-01-14,1250.50\n1002,Luis Pérez,Empresa,2025-02-03,980.00\n,Cuenta sin identificador,Pyme,,450.00\n1004,María Rojas,Pyme,2025-02-28,\n",
     },

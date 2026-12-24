@@ -136,9 +136,7 @@ export function ProjectsPanel({
     <section className="projects" aria-labelledby="projects-title" aria-busy={disabled} aria-describedby={busyDescribedBy(disabled)}>
       <div className="projects__heading">
         <div>
-          <p className="eyebrow">Continuidad local</p>
           <h3 id="projects-title">Proyectos</h3>
-          <p>Continúa la última sesión o abre un proyecto guardado. Guarda y administra copias desde las opciones secundarias.</p>
         </div>
       </div>
 
@@ -189,11 +187,7 @@ export function ProjectsPanel({
       {hasProjectOptions && (
         <details className="projects__options">
           <summary>{datasetFileName ? "Guardar y administrar proyectos" : "Abrir o administrar proyectos guardados"}</summary>
-          <p>
-            {datasetFileName
-              ? `Guarda “${datasetFileName}” para continuar después. Aquí también puedes abrir o eliminar copias locales.`
-              : "Abre o elimina las copias locales guardadas en este dispositivo."}
-          </p>
+          {datasetFileName && <p>Guarda “{datasetFileName}” para continuar después.</p>}
 
           {datasetFileName && (
             <form className="project-save" onSubmit={(event) => { event.preventDefault(); if (!disabled && validation.valid) onSave(name); }} noValidate>
@@ -222,7 +216,7 @@ export function ProjectsPanel({
                   </button>
                 )}
               </div>
-              <small id="project-name-help">Entre 1 y {MAX_PROJECT_NAME_LENGTH} caracteres; se recortan espacios al guardar.</small>
+              <small id="project-name-help">Hasta {MAX_PROJECT_NAME_LENGTH} caracteres.</small>
               {/* UX-17: say why the button is disabled. */}
               {!validation.valid && <small className="project-save__error" role="alert">{validation.message}</small>}
             </form>

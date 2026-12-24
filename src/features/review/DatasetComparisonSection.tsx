@@ -24,7 +24,7 @@ function comparisonOptionsSummary(options: ComparisonOptions | undefined): strin
   return `Se comparó ${parts.length > 0 ? `${parts.join(", ")} e ${last}` : last}.`;
 }
 
-/** A mutation of Preparar is running or publishing its result. */
+/** A change of Limpiar is running or publishing its result. */
 export function comparisonMutationBusy(comparison: ReviewComparison): boolean {
   const status = comparison.mutationStatus ?? { kind: "idle" };
   return comparison.mutationCancellationPending === true
@@ -33,9 +33,9 @@ export function comparisonMutationBusy(comparison: ReviewComparison): boolean {
 }
 
 /**
- * Revisar: compare the active dataset with another file and look at the
+ * «Datos y análisis»: compare the active dataset with another file and look at the
  * result. Nothing here changes the dataset; joining, adding the new rows and
- * resolving conflicts happen in Preparar, as steps of its history.
+ * resolving conflicts happen in Limpiar, as steps of its history.
  */
 export function DatasetComparisonSection({
   comparison,
@@ -44,7 +44,7 @@ export function DatasetComparisonSection({
 }: {
   comparison: ReviewComparison;
   datasetColumns: DatasetColumn[];
-  /** «Combinar en Preparar»: goes to Preparar with this comparison. */
+  /** «Combinar en Limpiar»: goes to Limpiar with this comparison. */
   onCombineInPrepare?: () => void;
 }) {
   const { status } = comparison;
@@ -60,12 +60,12 @@ export function DatasetComparisonSection({
           <div className="comparison-next">
             <p>
               Tu dataset no ha cambiado. Para unir los dos archivos, añadir sus filas nuevas o resolver los
-              valores distintos, sigue en Preparar: allí cada cambio queda en el historial.
+              valores distintos, sigue en Limpiar: allí cada cambio queda en el historial.
             </p>
             <div className="comparison-actions">
               {onCombineInPrepare && (
                 <button type="button" className="secondary-action" onClick={onCombineInPrepare} disabled={busy}>
-                  Combinar en Preparar
+                  Combinar en Limpiar
                 </button>
               )}
               <button
@@ -95,7 +95,7 @@ export function DatasetComparisonSection({
 
 /**
  * The first step: key, what counts as equal and the file. `primary`: the
- * compare button is the main action of its view (Revisar), not of Preparar.
+ * compare button is the main action of its view, not of Limpiar.
  */
 export function ComparisonSetup({
   comparison,
@@ -110,7 +110,6 @@ export function ComparisonSetup({
 }) {
   const { status, keyColumns } = comparison;
   const options = comparison.options ?? EXACT_COMPARISON;
-  const onOptionsChange = comparison.onOptionsChange ?? (() => undefined);
   const loading = status.kind === "loading";
   const cancellationPending = comparison.cancellationPending ?? false;
   const locked = busy || loading;
@@ -166,7 +165,7 @@ export function ComparisonSetup({
                 checked={options[option]}
                 disabled={locked}
                 aria-describedby={busyDescribedBy(busy)}
-                onChange={() => onOptionsChange({ ...options, [option]: !options[option] })}
+                onChange={() => comparison.onOptionsChange?.({ ...options, [option]: !options[option] })}
               />
               <span>
                 <strong>{label}</strong>
@@ -295,7 +294,7 @@ function ComparisonResult({
 }
 
 /**
- * Pages through the conflicts of the comparison. `nextBlocked`: Preparar asks
+ * Pages through the conflicts of the comparison. `nextBlocked`: Limpiar asks
  * to decide a page before the next one.
  */
 export function ConflictPager({
@@ -309,7 +308,7 @@ export function ConflictPager({
   onConflictPageChange: (offset: number) => void | Promise<void>;
   busy: boolean;
   nextBlocked?: boolean;
-  /** Revisar: with every conflict on one page there is nothing to page through. */
+  /** «Datos y análisis»: with every conflict on one page there is nothing to page through. */
   hideWhenFits?: boolean;
 }) {
   const [loading, setLoading] = useState(false);

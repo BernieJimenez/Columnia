@@ -1588,7 +1588,7 @@ fn column_name_issues(kind: DatabaseKind, columns: &[RemoteInputColumn]) -> Vec<
             issues.push((
                 column.name.clone(),
                 format!(
-                    "El nombre de la columna '{}' tiene {length} {unit}; {} admite como máximo {limit}. Acórtalo en Preparar antes de entregar.",
+                    "El nombre de la columna '{}' tiene {length} {unit}; {} admite como máximo {limit}. Acórtalo en Limpiar antes de entregar.",
                     column.name,
                     kind.label()
                 ),
@@ -1604,7 +1604,7 @@ fn column_name_issues(kind: DatabaseKind, columns: &[RemoteInputColumn]) -> Vec<
                 issues.push((
                     column.name.clone(),
                     format!(
-                        "Las columnas '{}' y '{}' solo se diferencian en mayúsculas y {} no las distingue. Renombra una de ellas en Preparar.",
+                        "Las columnas '{}' y '{}' solo se diferencian en mayúsculas y {} no las distingue. Renombra una de ellas en Limpiar.",
                         other.name,
                         column.name,
                         kind.label()

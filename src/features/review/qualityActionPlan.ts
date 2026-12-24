@@ -10,7 +10,7 @@ export function qualityActionTargetDomId(target: QualityActionTarget): string {
   return `prepare-quality-${target}`;
 }
 
-/** Where a problem Preparar does not fix on its own is dealt with. */
+/** Where a problem the proposal does not fix on its own is dealt with. */
 type UncorrectedAction =
   | { kind: "prepare"; label: string; target?: QualityActionTarget }
   | { kind: "load"; label: string };
@@ -30,7 +30,7 @@ const MAX_LISTED_COLUMNS = 3;
 const PLACEHOLDER_NUMBERS: ReadonlySet<number> = new Set([-99999, -9999, -999, 9999, 99999, 999999]);
 
 /** «la única fila» or «las 48.213 filas»: the figures count every row. */
-export function allRows(rowCount: number): string {
+function allRows(rowCount: number): string {
   return rowCount === 1 ? "la única fila" : `las ${rowCount.toLocaleString("es-ES")} filas`;
 }
 
@@ -40,7 +40,7 @@ function columnNames(names: string[]): string {
   return rest > 0 ? `${shown} y ${rest.toLocaleString("es-ES")} más` : shown;
 }
 
-/** The nulls the proposal does not fill, counted over every row: the figure Revisar and Preparar share. */
+/** The nulls the proposal does not fill, counted over every row: the figure the proposal and the list below it share. */
 export function unfilledNulls(
   profile: DatasetProfile,
   imputeItem?: ProposalItem,
@@ -53,7 +53,7 @@ export function unfilledNulls(
 }
 
 /**
- * What the Preparar proposal leaves alone, so «No se corrige solo» lists the
+ * What the proposal leaves alone, so «cosas que decides tú» lists the
  * rest of what the profile found: nulls, values that do not fit the suggested
  * type, personal data and decimal commas. Duplicates, «sin dato» markers and
  * spaces are not here: the proposal lists them.
@@ -83,7 +83,7 @@ export function buildUncorrectedIssues(
       id: "nulls",
       title: `${plural(nullCount, "nulo", "nulos")} en ${plural(nullColumns.length, "columna", "columnas")} que la propuesta no rellena`,
       detail: `${offered}Un nulo puede ser válido: revisa por qué falta antes de rellenarlo o de retirar la columna.`,
-      action: { kind: "prepare", label: "Ver nulos en Preparar", target: "missingValues" },
+      action: { kind: "prepare", label: "Ver nulos", target: "missingValues" },
     });
   }
 
@@ -102,7 +102,7 @@ export function buildUncorrectedIssues(
         ? `«${first.name}» tiene valores como ${first.code} que el perfil cuenta como números`
         : `${plural(skewed.length, "columna", "columnas")} con valores como ${first.code} que el perfil cuenta como números: ${columnNames(skewed.map(({ name }) => name))}`,
       detail: "La media y el relleno con la mediana pueden estar sesgados. Si son marcadores de «sin dato», conviértelos antes de rellenar.",
-      action: { kind: "prepare", label: "Ver en Preparar" },
+      action: { kind: "prepare", label: "Ver columnas" },
     });
   }
 
@@ -113,7 +113,7 @@ export function buildUncorrectedIssues(
       id: "incompatible",
       title: `${plural(invalidCount, "valor incompatible", "valores incompatibles")} con el tipo sugerido en ${plural(invalidColumns.length, "columna", "columnas")}`,
       detail: "Apartarlos como nulos puede ocultar códigos o excepciones válidas: confirma la sugerencia antes de aplicarla.",
-      action: { kind: "prepare", label: "Ver incompatibles en Preparar", target: "incompatibleTypes" },
+      action: { kind: "prepare", label: "Ver incompatibles", target: "incompatibleTypes" },
     });
   }
 
@@ -123,7 +123,7 @@ export function buildUncorrectedIssues(
       id: "personal",
       title: `${plural(personal.length, "columna", "columnas")} con datos personales: ${columnNames(personal.map((column) => column.name))}`,
       detail: `Presentes en ${allRows(profile.rowCount)}. Retíralas o enmascara sus valores antes de entregar.`,
-      action: { kind: "prepare", label: "Ver datos personales en Preparar" },
+      action: { kind: "prepare", label: "Ver datos personales" },
     });
   }
 

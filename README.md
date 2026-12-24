@@ -12,8 +12,6 @@
 
 > **Estado:** aplicación local de uso personal, con compilación y pruebas automatizadas verificadas en Windows x64. La beta con participantes, la prueba con lector de pantalla y la distribución están aparcadas (ver [`ROADMAP.md`](ROADMAP.md)). macOS/Linux no están validados. El [repositorio](https://github.com/BernieJimenez/Columnia) publica solo el código fuente: no hay instaladores oficiales ni updater.
 
-![Recorrido por Cargar, Revisar, Preparar, Explorar y Entregar en Columnia](docs/images/gallery/00-recorrido.gif)
-
 ## Qué hace Columnia
 
 - Abre CSV, TSV, JSON, Parquet, Excel y ODS desde tu equipo, o trae una tabla o vista de SQL Server, PostgreSQL o MySQL, en solo lectura (Columnia solo consulta; para asegurarlo, usa un usuario con permiso de lectura).
@@ -25,43 +23,31 @@
 
 ## Recorrido visual
 
-Columnia sigue cinco etapas: Cargar, Revisar, Preparar, Explorar y Entregar.
+Columnia tiene tres pasos: Cargar, Limpiar y Entregar. Lo demás se abre desde «Más».
 
 ### 1. Cargar
 
-Elige un archivo y comprueba cómo se leen sus columnas antes de abrirlo; el espacio de trabajo se puede guardar como proyecto local.
+Elige un archivo o arrástralo a la ventana. Si no hay dudas sobre cómo leerlo, se abre solo.
 
-![Revisión de encabezados de un CSV en la etapa Cargar](docs/images/gallery/01-cargar.png)
+![Paso Cargar, con el botón «Elegir archivo»](docs/images/gallery/01-cargar.png)
 
-### 2. Revisar la calidad
+### 2. Limpiar
 
-Obtén un diagnóstico claro antes de modificar los datos.
+Columnia dice qué hay por corregir; tú decides qué aplicar, y siempre se puede deshacer.
 
-![Diagnóstico de calidad con nulos, duplicados y tipos incompatibles](docs/images/gallery/02-revisar.png)
+![Paso Limpiar, con la lista de cambios propuestos](docs/images/gallery/02-limpiar.png)
 
-### 3. Preparar sin perder el control
+### 3. Entregar
 
-Aplica correcciones agrupadas y usa el historial para deshacer o rehacer cambios.
+Elige destino y formato y guarda una copia; el original no se modifica.
 
-![Correcciones reversibles y su historial en la etapa Preparar](docs/images/gallery/03-preparar.png)
+![Paso Entregar, con destino, formato y calidad](docs/images/gallery/03-entregar.png)
 
-### 4. Explorar
+### En «Más»: datos, gráficos y consulta SQL
 
-Mira los datos ya preparados en un panel con indicadores, barras, histograma y tendencia; cada gráfico filtra a los demás.
+![Tabla paginada con el resumen de cada columna](docs/images/gallery/05-vista-previa.png)
 
-![Panel de la etapa Explorar con indicadores, barras e histograma](docs/images/gallery/04-explorar.png)
-
-### 5. Validar y entregar
-
-Define reglas de aceptación, comprueba el contrato y exporta una copia; el original no se modifica.
-
-![Contrato aprobado y opciones de exportación en la etapa Entregar](docs/images/gallery/04-entregar.png)
-
-### Vista previa de los datos
-
-![Tabla paginada para inspeccionar el dataset](docs/images/gallery/05-vista-previa.png)
-
-### Consulta SQL local
+![Gráficos con indicadores, barras e histograma](docs/images/gallery/04-graficos.png)
 
 ![Consulta SQL agrupada y resultados dentro de Columnia](docs/images/gallery/06-sql-local.png)
 

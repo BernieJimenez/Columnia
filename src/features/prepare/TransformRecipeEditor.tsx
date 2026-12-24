@@ -598,7 +598,7 @@ export function TransformRecipeEditor({
       </div>
 
       {/* Each kind of operation is a group of the form; «Transformar columnas»
-          in Preparar is the only disclosure around the editor. */}
+          in Limpiar is the only disclosure around the editor. */}
       <div className="transform-recipe__grid">
         <RecipeOperationGroup
           title="Renombrar columnas"

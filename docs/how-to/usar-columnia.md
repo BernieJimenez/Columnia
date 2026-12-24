@@ -1,7 +1,7 @@
 # Usar Columnia de principio a fin
 
-Esta guía recorre las cinco etapas con un archivo propio: Cargar, Revisar,
-Preparar, Explorar y Entregar. Para un primer contacto con datos de ejemplo,
+Esta guía recorre los tres pasos con un archivo propio: Cargar, Limpiar y
+Entregar. Para un primer contacto con datos de ejemplo,
 empieza por el [tutorial](../tutorials/first-dataset.md).
 
 Todo ocurre en tu equipo: Columnia no envía los datos a ningún servicio, salvo
@@ -12,7 +12,9 @@ cuando tú eliges entregar a una base de datos remota.
 1. Pulsa **Elegir archivo** y elige un CSV, TSV, JSON, Parquet, Excel u
    ODS. También puedes arrastrar el archivo a la ventana o abrir uno de
    **Explora con un dataset de ejemplo**.
-2. Revisa el diálogo antes de cargar:
+2. Si Columnia no tiene dudas, el archivo se abre solo y un aviso ofrece
+   **Corregir la lectura**. Si las hay (encabezados raros, varias hojas, un
+   archivo muy grande), pregunta antes:
    - En un CSV o TXT, comprueba los encabezados. Si las columnas o los acentos
      salen mal, abre «¿Columnas o acentos mal leídos?» y elige otro separador o
      codificación.
@@ -20,47 +22,32 @@ cuando tú eliges entregar a una base de datos remota.
      «(oculta)» y el diálogo avisa de las celdas combinadas. Si hay filas de
      título encima de la tabla, Columnia las salta y dice en qué fila encontró
      los encabezados; «Generar encabezados» lee todas las filas como datos.
-3. Confirma la carga. El archivo original nunca se modifica.
+3. El archivo original nunca se modifica.
 
-Para seguir con un trabajo guardado, abre la tarjeta **Proyecto** de Cargar.
+Para seguir con un trabajo guardado, elige **Proyecto guardado** en Cargar.
 
-## 2. Revisar
+## 2. Limpiar
 
-Columnia analiza la calidad al llegar: nulos, duplicados, tipos que no
-encajan, valores atípicos, coma decimal y columnas con datos personales. Lee
-el diagnóstico y pulsa **Ver cambios propuestos** (o **Continuar a Preparar** si
-no hay nada que corregir).
+Columnia analiza los datos al abrirlos y muestra una lista de cosas por
+corregir: duplicados, espacios sobrantes, tipos, marcadores «sin dato»… **Ver**
+enseña el antes y el después de cada una. Deja marcadas las que quieras y pulsa
+**Aplicar**; **Deshacer** devuelve los datos a como estaban.
 
-La consola SQL de Revisar consulta el dataset sin cambiarlo.
+Lo que Columnia no corrige por su cuenta (nulos sin rellenar, datos personales)
+queda en «cosas que decides tú».
 
-Para comparar con otra versión del archivo, abre «Comparar con otro archivo» en Revisar; para unir o añadir sus filas, sigue con «Combinar en Preparar».
-En «Qué cuenta como igual» puedes tolerar el redondeo de los decimales e
-ignorar mayúsculas o espacios, para que solo aparezcan los cambios reales.
+El menú **Más**, arriba a la derecha, abre el resto:
 
-## 3. Preparar
+- **Datos y análisis**: la tabla, el perfil de cada columna y «Comparar con otro
+  archivo».
+- **Gráficos**: indicadores, barras, histograma y tendencia; con
+  **Personalizar** eliges las columnas.
+- **Consulta SQL**: consulta el dataset sin cambiarlo.
+- **Corregir columna por columna**, **Limpiar texto y filas**, **Transformar
+  columnas** (se guarda como receta), **Combinar con otro archivo**,
+  **Historial** y **Medir el efecto de los cambios**.
 
-Preparar propone los cambios seguros que el diagnóstico encontró (quitar
-duplicados, convertir tipos, recortar espacios…). Elige los que quieras y
-aplícalos. Cada cambio:
-
-- muestra cuántas celdas quedaron vacías, cuántas filas se quitaron y si se
-  puede deshacer;
-- queda en el historial, desde donde **Deshacer** vuelve al estado anterior.
-
-Las transformaciones a medida (renombrar, convertir con separador decimal,
-filtrar, columnas calculadas) se guardan como una receta reutilizable.
-
-Si los datos cambian después de Revisar, la barra lateral marca Revisar como
-«Revisar de nuevo».
-
-## 4. Explorar
-
-Explorar dibuja un panel automático con indicadores, barras por categoría, un
-histograma y una tendencia por fecha. Deja fuera las columnas que parecen
-claves o identificadores. Con **Personalizar** eliges qué columnas usa cada
-gráfico, y **Ver como tabla** muestra los números de un gráfico.
-
-## 5. Entregar
+## 3. Entregar
 
 1. Añade reglas de calidad si quieres que la copia cumpla un contrato (por
    ejemplo, ninguna fila sin importe). Columnia valida antes de exportar.

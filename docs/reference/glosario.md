@@ -4,14 +4,15 @@ Términos internos que aparecen en la documentación, el roadmap y el código.
 
 | Término | Significado |
 | --- | --- |
-| Cargar, Revisar, Preparar, Explorar, Entregar | Las cinco etapas de la aplicación, en ese orden. Se escriben con mayúscula cuando nombran la etapa. |
+| Cargar, Limpiar, Entregar | Los tres pasos de la aplicación, en ese orden. Se escriben con mayúscula cuando nombran el paso. |
+| Más | Menú de la barra superior con lo que los tres pasos no necesitan: Datos y análisis, Gráficos, Consulta SQL y las herramientas de cambio. |
 | Dataset activo | El conjunto de datos abierto en la sesión. Columnia trabaja sobre una copia: el archivo original nunca cambia. |
 | Proyecto | Dataset preparado, con su historial, receta y reglas, guardado en la carpeta de datos (ver [respaldar proyectos](../how-to/respaldar-proyectos.md)). |
-| Receta | Lista ordenada de transformaciones de Preparar que se puede guardar y volver a aplicar a otro archivo con el mismo esquema. |
+| Receta | Lista ordenada de transformaciones de Limpiar que se puede guardar y volver a aplicar a otro archivo con el mismo esquema. |
 | Tarea reutilizable | Receta, reglas de calidad y formato de entrega guardados juntos para repetir el mismo trabajo. |
 | Reglas de calidad / contrato | Condiciones que la copia entregada debe cumplir (por ejemplo, ninguna fila sin importe). Entregar valida antes de exportar. |
 | Source-backed | Modo para CSV, TSV, TXT delimitado, JSON, Parquet y Excel (.xlsx, .xlsb) de 512 MiB o más: el dataset activo guarda solo el esquema y la primera página, y las operaciones leen desde disco el archivo de origen (Parquet) o una copia Parquet privada (los demás). En la interfaz se dice «se lee por bloques». |
-| Snapshot | Copia Parquet de un estado del dataset. El historial de Preparar y cada versión de un proyecto guardan una. |
+| Snapshot | Copia Parquet de un estado del dataset. El historial de Limpiar y cada versión de un proyecto guardan una. |
 | Gate | Comprobación automática que debe pasar antes de integrar o publicar (por ejemplo, `npm run docs:check` o `npm run ipc:check`). `tools/check.ps1` los agrupa por perfiles. |
 | Tier | Una verificación completa y reproducible: tests, build, accesibilidad, benchmark, smokes y gates finales (`npm run verify:tier`). «Tier 10» nombra también la reauditoría del 2026-09-23, que se cerró con esa verificación. |
 | Smoke | Prueba corta de extremo a extremo con la aplicación real (escritorio, instalador, CLI). |

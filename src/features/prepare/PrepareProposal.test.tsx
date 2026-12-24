@@ -62,7 +62,7 @@ describe("PrepareProposal fill preview (RV17)", () => {
     expect(apply).not.toHaveAttribute("aria-disabled");
     expect(apply).not.toHaveAttribute("data-waiting");
 
-    fireEvent.click(screen.getByRole("button", { name: "Ver antes y después" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ver antes y después: Rellenar 2 nulos en 1 columna" }));
     expect(screen.getByText("A · 2 celdas")).toBeInTheDocument();
 
     fireEvent.click(apply);
@@ -143,7 +143,7 @@ describe("PrepareProposal ambiguous dates (RV18)", () => {
     fireEvent.click(within(question).getByLabelText("Día/mes: 2024-02-01"));
 
     expect(screen.getByLabelText("Convertir «alta» a fecha")).toBeChecked();
-    fireEvent.click(screen.getByRole("button", { name: "Ver antes y después" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ver antes y después: Convertir «alta» a fecha" }));
     expect(screen.getByText("2024-02-01", { selector: "strong" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Aplicar 1 cambio" }));
     expect(onApply).toHaveBeenCalledWith(expect.objectContaining({
@@ -321,11 +321,11 @@ describe("PrepareProposal focus (ACC-17)", () => {
     const apply = screen.getByRole("button", { name: /^Aplicar \d+ cambios?$/ });
     expect(apply).toHaveAttribute("aria-describedby", "busy-reason");
     expect(screen.getByRole("button", { name: "Personalizar paso a paso" })).toHaveAttribute("aria-describedby", "busy-reason");
-    expect(screen.getByLabelText(/Quitar 1 fila duplicada/)).toHaveAttribute("aria-describedby", expect.stringContaining("busy-reason"));
+    expect(screen.getByLabelText("Quitar 1 fila duplicada")).toHaveAttribute("aria-describedby", expect.stringContaining("busy-reason"));
     rerender(<PrepareProposal {...props} busy={false} />);
     expect(screen.getByRole("button", { name: /^Aplicar \d+ cambios?$/ })).not.toHaveAttribute("aria-describedby");
     expect(screen.getByRole("button", { name: "Personalizar paso a paso" })).not.toHaveAttribute("aria-describedby");
-    expect(screen.getByLabelText(/Quitar 1 fila duplicada/).getAttribute("aria-describedby")).not.toContain("busy-reason");
+    expect(screen.getByLabelText("Quitar 1 fila duplicada")).not.toHaveAttribute("aria-describedby");
     fireEvent.click(screen.getByRole("button", { name: "Personalizar paso a paso" }));
     rerender(<PrepareProposal {...props} busy />);
     expect(screen.getByRole("group", { name: /./ })).toHaveAttribute("aria-describedby", "busy-reason");
@@ -373,17 +373,17 @@ describe("PrepareProposal result focus and actions", () => {
     expect(screen.getByRole("heading", { name: "Listo: cambios aplicados" })).toHaveFocus();
   });
 
-  it("tras aplicar, «Continuar a Explorar» es la primaria y «Ver qué más» secundaria", () => {
+  it("tras aplicar, «Continuar a Entregar» es la primaria y «Ver qué más» una acción discreta", () => {
     const onContinue = vi.fn();
     const onDismissResult = vi.fn();
     render(
       <PrepareProposal items={[]} columnCount={1} busy={false} canUndo result={{ before: profile, after, changes: [] }}
         onApply={vi.fn()} onUndo={vi.fn()} onDismissResult={onDismissResult} onContinue={onContinue} />,
     );
-    const next = screen.getByRole("button", { name: "Continuar a Explorar" });
+    const next = screen.getByRole("button", { name: "Continuar a Entregar" });
     expect(next).toHaveClass("prepare-proposal__primary");
     const more = screen.getByRole("button", { name: "Ver qué más se puede mejorar" });
-    expect(more).toHaveClass("secondary-action");
+    expect(more).toHaveClass("prepare-proposal__link");
     expect(more).not.toHaveClass("prepare-proposal__primary");
     fireEvent.click(next);
     expect(onContinue).toHaveBeenCalledOnce();
@@ -406,12 +406,12 @@ describe("PrepareProposal result focus and actions", () => {
 });
 
 describe("PrepareProposal vacía con nulos que decide la persona", () => {
-  it("sin nulos restantes mantiene el texto de siempre", () => {
+  it("sin nada pendiente dice que los datos ya están limpios", () => {
     render(
       <PrepareProposal items={[]} columnCount={1} busy={false} canUndo={false} result={null}
         onApply={vi.fn()} onUndo={vi.fn()} onDismissResult={vi.fn()} />,
     );
-    expect(screen.getByText("No se detectaron espacios sobrantes, duplicados ni nulos que rellenar.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Tus datos ya están limpios" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Ver nulos/ })).not.toBeInTheDocument();
   });
 
@@ -422,11 +422,11 @@ describe("PrepareProposal vacía con nulos que decide la persona", () => {
         unfilledNulls={{ count: 600990, columns: 3 }} onShowNulls={onShowNulls}
         onApply={vi.fn()} onUndo={vi.fn()} onDismissResult={vi.fn()} />,
     );
-    expect(screen.getByText(/la propuesta no tiene más nulos que rellenar/)).toHaveTextContent(
+    expect(screen.getByRole("heading", { name: "Nada que corregir automáticamente" })).toBeInTheDocument();
+    expect(screen.getByText(/que decides tú/)).toHaveTextContent(
       "Quedan 600.990 nulos en 3 columnas que decides tú.",
     );
-    expect(screen.queryByText(/ni nulos que rellenar/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Ver nulos en «Corregir columna por columna»" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ver nulos" }));
     expect(onShowNulls).toHaveBeenCalledOnce();
   });
 });
@@ -437,7 +437,7 @@ describe("PrepareProposal cambios sin marcar", () => {
       <PrepareProposal items={items} columnCount={2} busy={false} canUndo={false} result={null}
         onApply={vi.fn()} onUndo={vi.fn()} onDismissResult={vi.fn()} />,
     );
-    expect(screen.getByRole("heading", { name: "Columnia propone 2 cambios" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "2 cosas por corregir" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Aplicar 1 cambio" })).toBeInTheDocument();
     expect(screen.getByText(/«Rellenar 3 nulos en 1 columna» viene sin marcar porque rellenar inventa valores/)).toBeInTheDocument();
   });
@@ -452,5 +452,32 @@ describe("PrepareProposal cambios sin marcar", () => {
     expect(screen.getByLabelText("Sí, quitarla")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
     expect(screen.getByRole("group", { name: "¿Rellenamos los nulos?" })).toHaveTextContent("Rellenar 3 nulos en 1 columna.");
+  });
+});
+describe("PrepareProposal filas", () => {
+  const rows: ProposalItem[] = [
+    { id: "trim", title: "Recortar espacios en 1 celda", hint: "Solo cambian esas celdas.", examples: [{ column: "nombre", before: " Ana", after: "Ana" }] },
+    { id: "duplicates", title: "Quitar 1 fila duplicada", hint: "Se conserva la primera.", examples: [] },
+    { id: "impute", title: "Rellenar 3 nulos en 1 columna", hint: "Solo huecos pequeños.", warning: "Inventa valores estimados.", examples: [] },
+  ];
+
+  it("cada fila despliega su antes y después, o su explicación, y la advertencia sigue a la vista", () => {
+    render(<PrepareProposal items={rows} columnCount={2} busy={false} canUndo={false} result={null}
+      onApply={vi.fn()} onUndo={vi.fn()} onDismissResult={vi.fn()} />);
+    expect(screen.getByRole("heading", { name: "3 cosas por corregir" })).toBeInTheDocument();
+    expect(screen.queryByText("Se conserva la primera.")).not.toBeInTheDocument();
+    expect(screen.getByText("Inventa valores estimados.")).toBeVisible();
+    const see = screen.getByRole("button", { name: "Ver antes y después: Recortar espacios en 1 celda" });
+    expect(see).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(see);
+    expect(screen.getByRole("region", { name: "Antes y después: Recortar espacios en 1 celda" })).toHaveTextContent("Ana");
+    fireEvent.click(screen.getByRole("button", { name: "Ver antes y después: Quitar 1 fila duplicada" }));
+    expect(screen.getByText("Se conserva la primera.")).toBeVisible();
+  });
+
+  it("con una sola cosa usa el singular", () => {
+    render(<PrepareProposal items={[rows[1]!]} columnCount={2} busy={false} canUndo={false} result={null}
+      onApply={vi.fn()} onUndo={vi.fn()} onDismissResult={vi.fn()} />);
+    expect(screen.getByRole("heading", { name: "1 cosa por corregir" })).toBeInTheDocument();
   });
 });

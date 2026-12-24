@@ -32,21 +32,19 @@ Producto
 ```text
 ┌──────────────┬──────────────────────────────────────────────┐
 │ Columnia     │ archivo · filas · columnas · tamaño   estado │  barra superior
-│ Analizar     ├──────────────────────────────────────────────┤
-│ ✓ Cargar     │ Título de la etapa                           │
-│ ▌2 Revisar   │ Una frase de qué se hace aquí                │
-│  3 Preparar  │                                              │
-│  4 Explorar  │ Trabajo a todo el ancho (máx. 1360 px),      │
-│  5 Entregar  │ sobre la superficie, sin tarjeta alrededor   │
+│ ✓ Cargar     ├──────────────────────────────────────────────┤
+│ ▌2 Limpiar   │ Título, sin párrafo debajo                   │
+│  3 Entregar  │ Una propuesta y una acción principal         │
 │ ──────────── │                                              │
 │ Preferencias │                                              │
 │ Licencia     │                                              │
 └──────────────┴──────────────────────────────────────────────┘
 ```
 
-- Las herramientas que sirven en cualquier etapa (hoy, «Consulta SQL») viven en
-  la barra superior y se abren como panel lateral modal (`ModalDialog` con
-  `variant="drawer"`): Esc cierra y el foco vuelve al botón.
+- Todo lo que los tres pasos no necesitan vive en «Más» (`MoreMenu.tsx`), en la
+  barra superior: Datos y análisis, Gráficos, Consulta SQL (panel lateral modal,
+  `ModalDialog` con `variant="drawer"`) y las herramientas de Limpiar, que se
+  abren de una en una. Una función nueva entra ahí, no en la pantalla del paso.
 - La barra superior es la única que nombra el dataset activo; las etapas no
   repiten el archivo en su cabecera, salvo Cargar, donde es lo que se elige.
 - Los estados de la barra superior (motor, guardado) son texto con un punto de
@@ -195,44 +193,41 @@ acento y el anillo de foco.
 
 ## Navegación y espacios de trabajo
 
-La barra lateral separa dos conceptos:
+La barra lateral muestra solo los tres pasos: Cargar → Limpiar → Entregar. El
+paso actual añade una descripción corta y una marca de acento a la izquierda; un
+paso terminado cambia el número por ✓ y se anuncia como «Completada» con
+`aria-description`. Bajo 700 CSS px los números desaparecen y el ✓ queda como
+marca en la esquina, también a 320 px. Las vistas de «Más» pertenecen a Limpiar:
+ese paso sigue marcado y su pie solo ofrece «Volver a Limpiar». No hay botones
+«Volver» entre pasos: para eso está la barra lateral. El motor solo se nombra a
+la vista cuando algo va mal; «Motor local listo» se anuncia sin dibujarse.
 
-1. **Espacio de trabajo:** el área mayor del producto, hoy siempre Analizar.
-2. **Flujo:** etapas secuenciales dentro del espacio actual.
-
-Mientras solo Analizar sea accionable, el espacio es un rótulo sobre el flujo
-(«Analizar», leído como «Espacio de trabajo: Analizar»), no un `nav` ni un
-conjunto de botones. Automatizar y Preparar para BI no aparecen hasta que tengan
-interfaz.
-
-Cada etapa del flujo muestra número y nombre. Solo la actual añade su
-descripción y una marca de acento a la izquierda; una etapa terminada cambia el
-número por ✓ y se anuncia como «Completada»; «Revisar de nuevo» es la única
-etiqueta de estado visible, porque pide una acción. En la vista compacta la
-etiqueta se sustituye por un punto en la esquina y un subrayado discontinuo bajo
-el nombre (ambos en `--accent`, sin añadir anchura); bajo 700 CSS px los números
-desaparecen pero el ✓ de las completadas queda como marca en la esquina, también
-a 320 px. El estado lo anuncia `aria-description`, no el texto visible. Los espacios no usan
-números; la numeración pertenece al flujo Cargar → Revisar → Preparar →
-Explorar → Entregar. Cuando exista un segundo espacio accionable se debe revisar
-el modelo de foco, selección, URL o persistencia antes de convertir el rótulo en
-navegación.
+Automatizar y Preparar para BI no aparecen hasta que tengan interfaz.
 
 ## Pantallas del flujo
 
-**Cargar** (`src/features/load/LoadPhase.tsx`) pregunta de dónde vienen los
-datos con tarjetas de opción (`.choice-card` dentro de `.load-sources`): Archivo,
-Base de datos y Proyecto, más Ejemplo cuando hay datasets de muestra. Una
-tarjeta solo aparece si su panel existe y, con una sola opción, no se muestran.
+**Cargar** (`src/features/load/LoadPhase.tsx`, `load.css`), «Abre tus datos»,
+pregunta de dónde vienen con una línea de radios: Archivo, Base de datos y
+Proyecto guardado. Una opción solo aparece si su panel existe y, con una sola, no
+se muestran. Los ejemplos van en un plegable «Datos de ejemplo».
+
+Un archivo sin dudas se abre sin preguntar (`directLoadDecision` en
+`loadModel.ts`) y Limpiar lo dice en una línea discreta (`DirectLoadNotice`) con
+«Corregir la lectura», que se retira con el primer cambio. El diálogo se abre
+solo si hay algo que decidir: varias hojas o una oculta, encabezados vacíos,
+repetidos o que parecen un dato, fila de título, una sola columna, coma decimal,
+texto mal decodificado, tipos que no convierten, esquema distinto del guardado o
+un archivo que necesita aviso de recursos.
+
 Debajo va lo de la opción elegida: para Archivo, la zona de selección
 (`.load-brief`, con el botón «Elegir archivo», el aviso de que también se
 puede arrastrar un archivo y los formatos admitidos) y, en un plegable
-`.load-secondary`, los archivos recientes; «Elegir archivo» se abre también con Ctrl+O (`aria-keyshortcuts`) mientras la
-tarjeta Archivo está activa, salvo con el foco en un campo de texto o en un
-diálogo. `.load-brief` lleva borde sólido `--border-subtle`, no discontinuo:
-el archivo se puede soltar en toda la ventana. Con un dataset ya cargado, la
-cabecera lleva el nombre, debajo sus cifras (`DatasetMetrics`) y a la derecha
-la única acción primaria, «Continuar a Revisar»; el pie de navegación no se
+`.load-secondary`, los archivos recientes; «Elegir archivo» se abre también con
+Ctrl+O (`aria-keyshortcuts`) mientras Archivo está activo, salvo con el foco en un
+campo de texto o en un diálogo. `.load-brief` lleva borde sólido
+`--border-subtle`, no discontinuo: el archivo se puede soltar en toda la ventana.
+Con un dataset ya cargado, la cabecera lleva el nombre, sus cifras y a la derecha
+la única acción primaria, «Continuar a Limpiar»; el pie de navegación no se
 dibuja en Cargar para no repetirla. Debajo, un h3 «Cambiar de datos» precede a
 las tarjetas y, con Archivo elegido, aparecen «Elegir otro archivo»
 (secundaria) y la pista de arrastrar como texto plano. Los ejemplos se listan
@@ -240,8 +235,7 @@ como filas iguales a las de los recientes («Cargar el ejemplo …»). Los panel
 perezosos (Proyecto, Base de datos) muestran mientras cargan un texto
 `role="status"` («Cargando proyectos guardados…»). «Reutilizar una
 tarea» (`ReusableTaskPanel.tsx`) es otro plegable `.load-secondary` bajo la
-opción elegida; su resumen dice cuántas tareas hay y, sin tareas ni dataset,
-solo explica qué guarda una tarea, sin formulario deshabilitado. Borrar una
+opción elegida; sin tareas ni dataset no se dibuja. Borrar una
 tarea se confirma en línea (`role="group"` etiquetado por la pregunta): el foco
 va a «Conservar», Esc cancela y el foco vuelve a «Eliminar tarea». Los recientes solo recuerdan nombre y formato: cada uno ofrece
 «Buscar en el equipo», que abre el selector, y nunca promete reabrir el archivo.
@@ -260,49 +254,20 @@ catálogos apartados, estos tres con «Entendido». Las decisiones de importaci�
 toman en un diálogo modal (`ModalDialog`) que no cambia el dataset hasta
 confirmar.
 
-**Revisar** (`src/features/review/`) solo mira: nada cambia hasta aprobar una
-corrección en Preparar. El Diagnóstico abre con una lista (la misma que propone
-Preparar, ordenada por consecuencia) y una sola acción primaria, «Ver cambios
-propuestos»; el titular no promete que sea todo («N cosas se pueden corregir
-con la propuesta»). Debajo, el bloque informativo «No se corrige solo» (fondo
-apagado, sin botones con borde) recoge los nulos que la propuesta no rellena
-(los que sí rellena solo se cuentan arriba), valores incompatibles con el tipo
-sugerido, columnas con datos personales, coma decimal y valores no finitos,
-cada uno con su cifra de todas las filas y una acción terciaria: botón de texto
-de 44 px («Ver … en Preparar» o «Volver a cargar con coma decimal»). «Más
-análisis y herramientas» es un solo plegable con secciones de un nivel
-(Completitud global, Señales del perfil, Perfil por columna, Configuración del
-análisis); dentro solo se pliegan las tablas «Ver datos exactos». La Consulta
-SQL vive solo en la barra superior. Las columnas con marcadores «sin dato» lo
-dicen donde la completitud podría engañar («incluye N marcadores «sin dato»»),
-y una nota avisa de que el perfil numérico no reconoce marcadores como -999;
-si la propuesta rellena una columna con un extremo como -999 o 9999, «No se
-corrige solo» avisa de que su media y su mediana pueden estar sesgadas. Las
-cifras de nulos usan la misma regla que la propuesta (`proposalImputeCells`).
-Las etiquetas de «Distribución numérica» envuelven: el nombre de la columna
-nunca se recorta y Q1/Mediana/Q3 bajan a su propia línea en estrecho.
-«Completitud por columna» solo dibuja las columnas incompletas. Con la
-comparación abierta, «Comparar con otro archivo» es secundaria; su resultado
-son cifras en línea y el paginador de conflictos solo aparece si no caben.
-Un error del perfil y un análisis cancelado llevan dentro «Reintentar
-análisis», y el pie no repite el botón.
-«Comparar con otro archivo» (`DatasetComparisonSection.tsx`) es un plegable en
-dos pasos: la clave, qué cuenta como igual y una sola primaria; después el
-resultado (filas nuevas, filas que faltan, conflictos, coinciden, claves
-repetidas) en solo lectura, con «Combinar en Preparar» y «Descartar
-comparación». Es el único nombre de la comparación en toda la aplicación. Las
-regiones de tabla (`.table-region`, `.profile-region`, `.quality-chart__table`)
-llevan `position: relative` para que sus textos ocultos no ensanchen la página.
+**Limpiar** (`src/features/prepare/`, `prepare.css`), «Limpia tus datos», es la
+pantalla donde se abre un archivo. Muestra una sola cosa: la propuesta
+(`PrepareProposal.tsx`), «N cosas por corregir», una fila con casilla por cambio
+y «Ver» para su explicación y su antes y después. Hay una acción primaria
+(«Aplicar N cambios») y «Personalizar paso a paso», que pregunta de uno en uno.
+Lo que Columnia no corrige sola (nulos sin rellenar, datos personales, coma
+decimal, valores no finitos) va en un plegable, «N cosas que decides tú». Al
+aplicar, la propuesta se sustituye por el resultado, con las cifras que
+cambiaron y «Deshacer estos cambios».
 
-**Preparar** (`src/features/prepare/`) reúne el trabajo a la izquierda y el
-historial a la derecha (`.prepare-layout`). Arriba va la propuesta
-(`PrepareProposal.tsx`): una lista de cambios con casilla y una frase cada uno,
-«Ver antes y después», una sola acción primaria («Aplicar…») y «Personalizar
-paso a paso», que pregunta de uno en uno con respuesta Sí o No; tras aplicar, la
-propuesta se sustituye por el resultado con solo las cifras que cambiaron y
-«Deshacer». Debajo, el encabezado «Más cambios» (`.prepare-more`) y un solo
-nivel de plegables hermanos (`.prepare-tool`, una fila separada por una línea,
-sin cajas): «Corregir columna por columna» (`columnFixes.ts`: una frase de
+Las demás herramientas se abren desde «Más» → «Cambiar», de una en una, bajo la
+propuesta y con «Cerrar» (`.prepare-tool`). Si el historial se queda sin espacio
+y no se puede deshacer, el aviso se ve aunque el historial esté cerrado. Son:
+«Corregir columna por columna» (`columnFixes.ts`: una frase de
 nulos con la misma cifra que la propuesta, una fila por columna con algo que
 corregir —nombre y tipo, qué le pasa con cifras de todas las filas y una sola
 acción recomendada; las alternativas en «Otras opciones»— y un grupo «En varias
@@ -332,13 +297,9 @@ Columnia») y los grupos de operaciones del formulario de receta. El historial
 «Origen» por sus límites (12 estados, 1 GiB): retira los cambios intermedios
 más antiguos, numera los que quedan por su posición real y avisa con una línea
 discreta de cuántos se retiraron (`retiredCount`); solo si el origen y el
-estado actual juntos superan el espacio, se retira el origen. A partir de 1180 CSS px es un
-panel de 300 px pegajoso bajo la barra superior (`position: sticky` a
-`calc(var(--topbar-height) + 8px)`, con scroll propio si es más alto que la
-ventana, `src/data-views.css`); por debajo pasa a una columna, tras el trabajo.
-El resultado de un cambio con «Deshacer» (`.change-result`) queda fijo arriba
+estado actual juntos superan el espacio, se retira el origen. El resultado de un cambio con «Deshacer» (`.change-result`) queda fijo arriba
 mientras se usan las herramientas. «Combinar con otro archivo» (`CombineWithFileSection.tsx`) reutiliza la comparación de
-Revisar, o permite hacerla allí, y ofrece unir por clave, añadir las filas
+«Datos y análisis», o permite hacerla allí, y ofrece unir por clave, añadir las filas
 nuevas y resolver conflictos. Los tipos de unión van en español con el término
 SQL entre paréntesis («Solo coincidencias (inner)», «Todas las filas del activo
 (left)», «Todas las filas de ambos (full)»). Cada acción dice antes qué quedará
@@ -352,9 +313,9 @@ corrección o un «Deshacer» conservan la comparación, recalculada, mientras
 existan sus columnas clave; si no, se dice qué columna cambió.
 
 La columna de trabajo es un contenedor (`container: prepare-main /
-inline-size`): sus filas responden a su propio ancho con `@container`, porque
-con el historial al lado mide unos 620 px. Tras aplicar, el resultado («Listo:
-cambios aplicados») toma el foco y «Continuar a Explorar» es la primaria;
+inline-size`): sus filas responden a su propio ancho con `@container`. Tras
+aplicar, el resultado («Listo:
+cambios aplicados») toma el foco y «Continuar a Entregar» es la primaria;
 mientras se aplica, la primaria dice el progreso en su propio texto
 («Aplicando la propuesta… 40 %») con `aria-busy` y conserva su color; tras
 «Deshacer», el foco va a «Rehacer». Los botones ocupados usan `aria-disabled`
@@ -362,7 +323,29 @@ con su motivo, nunca `disabled`, para no perder el foco. Cada corrección
 destructiva dice cuántas y cuáles en el botón o junto a él («Eliminar 2
 columnas vacías», «Rellenar hasta 812 nulos en 3 columnas»).
 
-**Explorar** (`src/features/explore/ExplorePhase.tsx`, `explore.css`) muestra un
+**Datos y análisis** (`src/features/review/`, `review.css`), en «Más» → «Ver»,
+solo mira. Abre en «Vista previa» (la tabla paginada) y tiene otra pestaña,
+«Diagnóstico», con el perfil: completitud global, señales, perfil por columna y
+configuración del análisis. No repite la lista de correcciones: está en Limpiar.
+Las columnas con marcadores «sin dato» lo
+dicen donde la completitud podría engañar («incluye N marcadores «sin dato»»),
+y una nota avisa de que el perfil numérico no reconoce marcadores como -999. Las etiquetas de «Distribución numérica» envuelven: el nombre de la columna
+nunca se recorta y Q1/Mediana/Q3 bajan a su propia línea en estrecho.
+«Completitud por columna» solo dibuja las columnas incompletas. Con la
+comparación abierta, «Comparar con otro archivo» es secundaria; su resultado
+son cifras en línea y el paginador de conflictos solo aparece si no caben.
+Un error del perfil y un análisis cancelado llevan dentro «Reintentar
+análisis», y el pie no repite el botón.
+«Comparar con otro archivo» (`DatasetComparisonSection.tsx`) es un plegable en
+dos pasos: la clave, qué cuenta como igual y una sola primaria; después el
+resultado (filas nuevas, filas que faltan, conflictos, coinciden, claves
+repetidas) en solo lectura, con «Combinar en Limpiar» y «Descartar
+comparación». Es el único nombre de la comparación en toda la aplicación. Las
+regiones de tabla (`.table-region`, `.profile-region`, `.quality-chart__table`)
+llevan `position: relative` para que sus textos ocultos no ensanchen la página.
+
+**Gráficos** (`src/features/explore/ExplorePhase.tsx`, `explore.css`), en «Más» →
+«Ver», es opcional. Muestra un
 panel que Columnia arma con todas las filas: una franja de cifras
 (`.explore__kpis`) y debajo una cuadrícula de gráficos (`.explore__grid`) de dos
 columnas. Hay barras por categoría («Filas por valor», cada barra es un botón
@@ -392,22 +375,19 @@ encabezado («Filas por valor», «Distribución», «Filas en el tiempo»). Las
 del eje usan pasos iguales y redondos (1, 2, 2,5 o 5 × 10^n), y la línea de
 lectura sigue al foco de teclado mientras está dentro del gráfico. Sin gráficos hay un único aviso neutro con
 el motivo y, si una fecha está guardada como texto, «Interpretar fechas en
-Preparar»; se ocultan «Personalizar», la pista y el pie. El valor nulo se llama
+Limpiar»; se ocultan «Personalizar», la pista y el pie. El valor nulo se llama
 «nulo». «Ver como tabla» tiene tope de alto con scroll. Por debajo de 760 CSS px
 la cuadrícula pasa a una columna.
 
-**Entregar** (`src/features/delivery/`) es un recorrido lineal en una sola
-columna de hasta 760 CSS px, alineada a la izquierda, con cuatro pasos visibles
-a la vez (no es un asistente, no hay «Siguiente»). Cada paso es una sección con
-un `h3` numerado, porque el orden es información, y se separa del anterior con
-espacio y una línea, sin caja: «1. Destino» (las tarjetas de «¿A dónde va la
-copia?»), «2. Reglas de calidad» (validar o exportar sin validar, reglas
-sugeridas, «Qué se exige» e «Importar o guardar reglas»), «3. Formato y
-protección» o «3. Formato y conexión» con una base de datos (formato,
-protección de datos personales, script T-SQL/BULK o conexión, tabla y
-política) y «4. Confirmar y exportar» (confirmación de exportar sin validar,
-«Vas a exportar», el botón y, mientras valida, el progreso con «Cancelar
-validación»). Una escritura en base de datos gasta el análisis y la
+**Entregar** (`src/features/delivery/`, `delivery.css`), «Guarda una copia»,
+cabe en una pantalla y va en una columna de hasta 760 CSS px: destino y formato
+en una fila; «Calidad», una línea que dice qué se comprobará y se despliega con
+«Cambiar» (validar o exportar sin validar, reglas e «Importar o guardar
+reglas»); los datos personales, solo si se detectan, con su protección o su
+confirmación; «Más opciones», plegado, con lo que casi nadie cambia y las
+configuraciones guardadas; y una frase con filas, columnas y formato sobre el
+único botón. Con una base de datos aparecen además la conexión, la tabla y la
+política. Una escritura en base de datos gasta el análisis y la
 confirmación que la autorizaron: al terminar, el botón conserva su verbo y
 objeto pero queda bloqueado hasta volver a analizar y, con «Reemplazar»,
 volver a confirmar; «Exportar otra copia» existe solo para archivos. La
@@ -419,17 +399,15 @@ muestra, el aviso del borrado desaparece y el motivo dice «Ya se escribió la
 tabla. Para escribir de nuevo, vuelve a analizar la compatibilidad.».
 «Analizar compatibilidad» tiene ancho propio junto a su estado. Con
 «Reemplazar» el botón es una variante de peligro sobria (contorno en
-`--danger`), no el primario verde de las acciones seguras. «Vas a exportar»
+`--danger`), no el primario verde de las acciones seguras. La línea de «Calidad»
 dice la verdad del contrato («N reglas, se comprueban al exportar», «N reglas
 cumplidas» o «N reglas incumplidas: corrige los datos o las reglas antes de
 exportar»), y mientras el título de un contrato fallido tiene el foco el motivo
-junto al botón no repite el anuncio. «Configuraciones de entrega guardadas» va plegada antes del paso
-1, porque rellena destino, formato, protección y tabla. El resultado aparece
-después del paso 4. «Conectar y escribir la
+junto al botón no repite el anuncio. «Conectar y escribir la
 tabla» propone el esquema del motor (`dbo`, `public` o la base en MySQL) y una
 tabla con el nombre del archivo saneado, como el script T-SQL; la política de
 tabla son opciones con descripción. Un contrato fallido no se vuelve a validar
-sin cambios: el motivo dice «corrige los datos en Preparar o ajusta la regla
+sin cambios: el motivo dice «corrige los datos en Limpiar o ajusta la regla
 N», la regla queda marcada con texto y borde completo y «Qué se exige» va
 numerado. El término es «incumplimientos»; también «comprobación previa»,
 «configuraciones guardadas» y «Paquete Columnia».
@@ -459,7 +437,7 @@ numerado. El término es «incumplimientos»; también «comprobación previa»,
   scroll horizontal global.
 - No escondas acciones esenciales detrás de hover ni reduzcas objetivos táctiles
   por debajo de 44 CSS px de alto. Excepción: filas de gráficos y opciones de
-  listas densas (barras de Explorar, casillas de columnas), que miden al menos
+  listas densas (barras de Gráficos, casillas de columnas), que miden al menos
   24 CSS px (WCAG 2.5.8) y tienen alternativa por teclado.
 - En la vista compacta la barra lateral ocupa como mucho el 40 % de la altura,
   también en la ventana mínima de 900 × 640 (UX-02).
@@ -468,9 +446,8 @@ numerado. El término es «incumplimientos»; también «comprobación previa»,
 
 Puntos de corte del shell (`src/shell.css`, salvo que se indique otro archivo):
 
-- 1180 CSS px o más: Preparar pone el historial en columna aparte
-  (`src/data-views.css`). Entregar no cambia: es siempre una columna de hasta
-  760 CSS px y no tiene nada fijo.
+- Limpiar y Entregar son siempre una columna; Entregar mide hasta 760 CSS px y no
+  tiene nada fijo.
 - 901 a 1100: `.load-brief` reduce la ilustración a 100 px
   (`src/workflow-styles.css`).
 - 901 o más de ancho y 700 de alto o menos: barra lateral más ajustada y sin la
@@ -492,7 +469,7 @@ Puntos de corte del shell (`src/shell.css`, salvo que se indique otro archivo):
   superior sin fijar y márgenes de 12 px. Es el modo que usa la evidencia de
   zoom, porque emula un viewport estrecho en una ventana ancha.
 - Otros puntos de corte son de un componente, no del shell: 760 (cuadrícula de
-  Explorar, `src/features/explore/explore.css`) y 640 (selectores de la
+  Gráficos, `src/features/explore/explore.css`) y 640 (selectores de la
   comparación de revisiones, `src/styles.css`).
 
 ## Accesibilidad

@@ -17,9 +17,7 @@ describe("OperationProgressView", () => {
 
     expect(screen.getByRole("status")).toHaveAttribute("aria-atomic", "true");
     expect(screen.getByRole("heading", { name: "Cargando dataset" })).toBeInTheDocument();
-    expect(screen.getByText("Importación")).toBeInTheDocument();
-    expect(screen.getByText("Etapa actual")).toBeInTheDocument();
-    expect(screen.getByText("En curso")).toBeInTheDocument();
+    expect(screen.getByText("Leyendo columnas")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("Cargando dataset: Leyendo columnas.");
     expect(screen.getByRole("region", { name: "Cargando dataset" })).toHaveAttribute("aria-busy", "true");
     expect(screen.getByRole("progressbar", { name: "Progreso: Leyendo columnas" })).toHaveValue(35);

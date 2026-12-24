@@ -54,7 +54,8 @@ import {
   DELIVERY_DESTINATIONS,
   databaseTargetTable,
   deliveryDestination,
-  deliverySummary,
+  deliveryDetails,
+  qualityLine,
   destinationForFormat,
   sqlServerScriptTable,
   estimateTsqlScriptBytes,
@@ -72,6 +73,7 @@ import { DeliveryResult } from "./DeliveryResult";
 import { exportBlockers } from "./exportBlockers";
 import { QualityRulesEditor, withAddedRule } from "./QualityRulesEditor";
 import { errorMessage } from "../../bridge/errors";
+import "./delivery.css";
 
 interface DeliveryPhaseProps {
   dataset: DatasetPreview;
@@ -94,7 +96,7 @@ interface DeliveryPhaseProps {
   /** AUD-061: the dataset is a part of a database table, or had texts cut or replaced. */
   importOrigin?: ImportOrigin | null;
   /**
-   * Takes the person back to Preparar from a failed contract («Corregir en Preparar»).
+   * Takes the person back to Limpiar from a failed contract («Corregir en Limpiar»).
    * Without it the notice only says what to fix.
    */
   onReviewPreparation?: () => void;
@@ -106,7 +108,7 @@ interface DeliveryPhaseProps {
 const QUALITY_ISSUE_GUIDANCE: Record<QualityRuleKind, { title: string; nextStep: string }> = {
   not_null: {
     title: "Valores nulos",
-    nextStep: "Confirma si el campo debe ser obligatorio. Corrige los faltantes en Preparar o ajusta el contrato si son válidos.",
+    nextStep: "Confirma si el campo debe ser obligatorio. Corrige los faltantes en Limpiar o ajusta el contrato si son válidos.",
   },
   non_empty: {
     title: "Texto vacío",
@@ -122,7 +124,7 @@ const QUALITY_ISSUE_GUIDANCE: Record<QualityRuleKind, { title: string; nextStep:
   },
   allowed_values: {
     title: "Fuera de los valores permitidos",
-    nextStep: "Compara el catálogo del contrato con los valores esperados; conserva las diferencias válidas o normalízalas en Preparar.",
+    nextStep: "Compara el catálogo del contrato con los valores esperados; conserva las diferencias válidas o normalízalas en Limpiar.",
   },
   regex: {
     title: "Formato distinto al patrón",
@@ -130,7 +132,7 @@ const QUALITY_ISSUE_GUIDANCE: Record<QualityRuleKind, { title: string; nextStep:
   },
   dtype: {
     title: "Tipo de dato distinto",
-    nextStep: "Verifica el tipo requerido y si corresponde convertir la columna en Preparar.",
+    nextStep: "Verifica el tipo requerido y si corresponde convertir la columna en Limpiar.",
   },
   unique_together: {
     title: "Combinación de valores repetida",
@@ -334,6 +336,10 @@ export function DeliveryPhase({
   const [qualityValidationCancellationPending, setQualityValidationCancellationPending] = useState(false);
   const [qualityValidationCancellationError, setQualityValidationCancellationError] = useState<string | null>(null);
   const [rulesEditorOpen, setRulesEditorOpen] = useState(false);
+  // «Cambiar» under «Calidad»: folded unless the person opens it or asks to edit a rule.
+  const [qualityOpen, setQualityOpen] = useState(false);
+  // Protection chosen inside «Más opciones» stays there, so its select does not move under the focus.
+  const [privacyPickedInOptions, setPrivacyPickedInOptions] = useState(false);
   const [pendingRuleFocus, setPendingRuleFocus] = useState<number | null>(null);
   const rules = contract.kind === "with_contract" ? contract.rules : [];
   const validationError = validateQualityRuleDraft(rules, dataset);
@@ -483,29 +489,29 @@ export function DeliveryPhase({
       changeExportFormat(formats[0]!.format);
     }
   }
-  const summary = deliverySummary({
-    destination: deliveryDestination(destination).label,
-    format: selectedFormatOption?.label ?? exportFormatLabel,
-    rowCount: dataset.rowCount,
-    columnCount: dataset.columns.filter((column) => column.name !== ROW_AUDIT_COLUMN).length,
+  const details = deliveryDetails({
     table: isSqlServerFile
       ? sqlServerScriptTable(sqlServerScript, sqlServerKeys)
       : isDatabaseExportFormat(selectedExportFormat) ? databaseTargetTable(databaseTarget) : null,
     ...(isDatabaseExportFormat(selectedExportFormat)
       ? { connection: databaseConnectionSummary(databaseTarget.connection) }
       : {}),
-    quality: contract.kind === "with_contract"
-      ? {
-          kind: "rules",
-          count: contract.rules.length,
-          status: gatePassed ? "passed" : failedRuleNumbers.length > 0 ? "failed" : "pending",
-          failedCount: failedRuleNumbers.length,
-        }
-      : { kind: "unvalidated" },
-    privacyMode: selectedPrivacyMode,
-    personalDataColumnCount: personalDataColumns.length,
     importOrigin,
   });
+  const qualityState = qualityLine(contract.kind === "with_contract"
+    ? {
+        kind: "rules",
+        count: contract.rules.length,
+        status: validationError ? "invalid" : gatePassed ? "passed" : failedRuleNumbers.length > 0 ? "failed" : "pending",
+        failedCount: failedRuleNumbers.length,
+      }
+    : {
+        kind: "unvalidated",
+        accepted: skipChosen || contract.confirmation === "confirmed",
+        proposed: suggestedRules.length,
+      });
+  const showsPrivacySection = personalDataColumns.length > 0
+    || (selectedPrivacyMode !== "none" && !privacyPickedInOptions);
   const approvedQualitySummary = contract.kind === "with_contract"
     && contract.gate.kind === "ready"
     && contract.gate.result.passed
@@ -555,6 +561,7 @@ export function DeliveryPhase({
   function editQualityRule(index: number) {
     setPendingRuleFocus(index);
     setRulesEditorOpen(true);
+    setQualityOpen(true);
   }
   function changeRules(nextRules: QualityRule[]) {
     exportRequestGeneration.current += 1;
@@ -884,68 +891,87 @@ export function DeliveryPhase({
     }
   }, [contract.gate]);
 
+  const privacySelect = (
+    <label className="privacy-mode">
+      Protección
+      <select
+        aria-label="Protección de datos personales"
+        aria-describedby={selectedPrivacyMode === "hash" ? "privacy-mode-note" : undefined}
+        value={selectedPrivacyMode}
+        onChange={(event) => {
+          setPrivacyPickedInOptions(!showsPrivacySection);
+          changePrivacyMode(event.target.value as PrivacyMode);
+        }}
+        disabled={busy}
+      >
+        <option value="none">Sin protección adicional</option>
+        <option value="mask">Enmascarar columnas detectadas</option>
+        <option value="hash">Seudonimizar columnas detectadas</option>
+      </select>
+      {selectedPrivacyMode === "hash" && (
+        <small id="privacy-mode-note" className="privacy-mode__note">
+          Cada valor se cambia por un código irreversible, distinto en cada exportación (hash SHA-256 con sal): nadie puede recuperar el original probando valores, pero tampoco se pueden cruzar dos exportaciones. Es seudonimización, no anonimización; revisa el archivo antes de compartirlo.
+        </small>
+      )}
+    </label>
+  );
+
   return (
     <>
       <header className="phase-header phase-header--compact">
         <div>
-          <h2>Valida y crea una copia</h2>
-          <p className="phase-lead">Comprueba las reglas de aceptación y exporta. El archivo original no se modifica.</p>
+          <h2>Guarda una copia</h2>
         </div>
       </header>
-      {/* A saved configuration sets destination, format, protection and table at once: it goes before the steps it fills. */}
-      <DeliveryPresets
-        dataset={dataset}
-        currentPreset={(name) => ({
-          version: 1,
-          name,
-          format: selectedExportFormat,
-          selectedColumns: dataset.columns.map((column) => column.name),
-          privacyMode: selectedPrivacyMode,
-          ...(isSqlServerFile ? {
-            sqlServerScript: {
-              ...sqlServerScript,
-              keyColumns: sqlServerScript.mode === "upsert" ? sqlServerKeys : [],
-            },
-          } : {}),
-          ...(isDatabaseExportFormat(selectedExportFormat) ? {
-            databaseTarget: {
-              kind: databaseTarget.kind,
-              schema: databaseTarget.schema,
-              table: databaseTarget.table,
-              tablePolicy: databaseTarget.tablePolicy,
-            },
-          } : {}),
-        })}
-        onApply={applyDeliveryPreset}
-      />
-      {/* One column, four steps in order, all visible: the sequence is information, so the headings are numbered. */}
       <div className="delivery-flow">
-      <section className="delivery-step" aria-labelledby="delivery-step-destination">
-        <h3 id="delivery-step-destination">1. Destino</h3>
       {/* The destination comes first: it decides the format, the table and what the summary says. */}
-      <fieldset className="choice-cards delivery-destination" disabled={busy}>
-        <legend className="visually-hidden">¿A dónde va la copia?</legend>
-        <div className="choice-cards__options">
-          {DELIVERY_DESTINATIONS.map((option) => (
-            <label key={option.id} className="choice-card" data-selected={destination === option.id || undefined}>
-              <input
-                type="radio"
-                name="delivery-destination"
-                value={option.id}
-                checked={destination === option.id}
-                onChange={() => chooseDestination(option.id)}
-              />
-              <span>
-                <strong>{option.label}</strong>
-                <small>{option.description}</small>
-              </span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      </section>
-      <section className="delivery-step" aria-labelledby="quality-contract-title">
-        <h3 id="quality-contract-title">2. Reglas de calidad</h3>
+      <div className="delivery-target">
+        <fieldset className="delivery-destination" disabled={busy}>
+          <legend>Destino</legend>
+          <div className="delivery-destination__options">
+            {DELIVERY_DESTINATIONS.map((option) => (
+              <label key={option.id} data-selected={destination === option.id || undefined}>
+                <input
+                  type="radio"
+                  name="delivery-destination"
+                  value={option.id}
+                  checked={destination === option.id}
+                  onChange={() => chooseDestination(option.id)}
+                />
+                {option.label}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+          <label className="export-format">
+            {destination === "sqlserver" ? "Cómo llevarlo" : "Formato"}
+            <select
+              aria-label="Formato de exportación"
+              aria-describedby="export-format-description"
+              value={selectedExportFormat}
+              onChange={(event) => changeExportFormat(event.target.value as ExportFormat)}
+              disabled={busy}
+            >
+              {destinationFormats.map((option) => (
+                <option key={option.format} value={option.format}>{option.label}</option>
+              ))}
+            </select>
+          </label>
+            <small id="export-format-description" className="delivery-target__note">
+              {selectedFormatOption?.description}
+            </small>
+      </div>
+      <section className="delivery-block" aria-labelledby="quality-contract-title">
+        <h3 id="quality-contract-title" className="visually-hidden">Calidad</h3>
+        <details
+          className="delivery-fold delivery-quality"
+          open={qualityOpen}
+          onToggle={(event) => setQualityOpen(event.currentTarget.open)}
+        >
+          <summary>
+            <span><strong>Calidad</strong> <span className="delivery-quality__state">{qualityState}</span></span>
+            <span className="delivery-quality__change">Cambiar</span>
+          </summary>
 
         <fieldset className="delivery-route">
           <legend className="visually-hidden">Ruta de entrega</legend>
@@ -985,7 +1011,7 @@ export function DeliveryPhase({
             />
             <span>
               <strong>Exportar sin validar</strong>
-              <small>La copia se crea sin comprobar reglas; lo confirmas en el paso 4.</small>
+              <small>La copia se crea sin comprobar reglas.</small>
             </span>
           </label>
         </fieldset>
@@ -1028,7 +1054,6 @@ export function DeliveryPhase({
             <div className="quality-contract__summary" aria-labelledby="quality-rules-summary-title">
               <div>
                 <h4 id="quality-rules-summary-title">Qué se exige</h4>
-                <p>{rules.length === 1 ? "1 regla se comprobará antes de guardar la copia." : `${rules.length} reglas se comprobarán antes de guardar la copia.`}</p>
               </div>
               {/* While editing, the editor itself lists every rule. */}
               {!rulesEditorOpen && (
@@ -1078,11 +1103,6 @@ export function DeliveryPhase({
               </div>
               </div>
             </details>
-            {validationError && (
-              <p id="quality-rule-validation-error" className="notice notice--error" role="alert">
-                {validationError}
-              </p>
-            )}
             {migrationState.kind === "working" && <p className="notice" role="status">Importando y comprobando compatibilidad…</p>}
             {migrationState.kind === "ready" && (
               <div className="notice quality-migration-result" role="status" aria-live="polite">
@@ -1123,6 +1143,14 @@ export function DeliveryPhase({
             {qualityFileState.kind === "error" && <p className="notice notice--error" role="alert">No se pudo guardar el contrato: {qualityFileState.message}</p>}
           </>
         ) : null}
+        </details>
+
+        {/* Whatever stops the export stays outside the fold. */}
+        {validationError && (
+          <p id="quality-rule-validation-error" className="notice notice--error" role="alert">
+            {validationError}
+          </p>
+        )}
 
         {(contract.gate.kind === "ready" || contract.gate.kind === "stale") && (
           // Only an approval is announced as a status; a failure takes the focus on its title instead,
@@ -1153,14 +1181,14 @@ export function DeliveryPhase({
             </span>
             {failedRuleNumbers.length > 0 && (
               <p className="quality-gate__next">
-                No se volverá a validar sin cambios: corrige los datos en Preparar o ajusta {failedRuleNumbers.length === 1
+                No se volverá a validar sin cambios: corrige los datos en Limpiar o ajusta {failedRuleNumbers.length === 1
                   ? `la regla ${failedRuleNumbers[0]}`
                   : `las reglas ${failedRuleNumbers.slice(0, -1).join(", ")} y ${failedRuleNumbers.at(-1)}`}.
               </p>
             )}
             {failedRuleNumbers.length > 0 && onReviewPreparation && (
               <button type="button" className="secondary-action quality-gate__action" onClick={onReviewPreparation}>
-                Corregir en Preparar
+                Corregir en Limpiar
               </button>
             )}
             {contract.gate.result.failedRules > 0 && (
@@ -1191,45 +1219,7 @@ export function DeliveryPhase({
           </div>
         )}
       </section>
-      <section className="delivery-step" aria-labelledby="export-title">
-        <h3 id="export-title">{isDatabaseExportFormat(selectedExportFormat) ? "3. Formato y conexión" : "3. Formato y protección"}</h3>
-        <div className="export-controls">
-          <label className="export-format">
-            {destination === "sqlserver" ? "Cómo llevarlo" : "Formato"}
-            <select
-              aria-label="Formato de exportación"
-              aria-describedby="export-format-description"
-              value={selectedExportFormat}
-              onChange={(event) => changeExportFormat(event.target.value as ExportFormat)}
-              disabled={busy}
-            >
-              {destinationFormats.map((option) => (
-                <option key={option.format} value={option.format}>{option.label}</option>
-              ))}
-            </select>
-            <small id="export-format-description" className="privacy-mode__note">
-              {selectedFormatOption?.description}
-            </small>
-          </label>
-          <label className="privacy-mode">
-            Protección de datos personales
-            <select
-              aria-label="Protección de datos personales"
-              aria-describedby={selectedPrivacyMode === "hash" ? "privacy-mode-note" : undefined}
-              value={selectedPrivacyMode}
-              onChange={(event) => changePrivacyMode(event.target.value as PrivacyMode)}
-              disabled={busy}
-            >
-              <option value="none">Sin protección adicional</option>
-              <option value="mask">Enmascarar columnas detectadas</option>
-              <option value="hash">Seudonimizar columnas detectadas</option>
-            </select>
-            {selectedPrivacyMode === "hash" && (
-              <small id="privacy-mode-note" className="privacy-mode__note">
-                Cada valor se cambia por un código irreversible, distinto en cada exportación (hash SHA-256 con sal): nadie puede recuperar el original probando valores, pero tampoco se pueden cruzar dos exportaciones. Es seudonimización, no anonimización; revisa el archivo antes de compartirlo.
-              </small>
-            )}
-          </label>
+      <div className="delivery-options">
           {exceedsExcel && (
             <div className="notice notice--warning" role="alert">
               <p><strong>Este dataset no cabe en Excel.</strong> CSV y Parquet lo conservan entero.</p>
@@ -1246,26 +1236,6 @@ export function DeliveryPhase({
                 ? " recipe.json lleva la receta activa validada, con sus hashes en manifest.json."
                 : " No lleva recipe.json porque no hay una receta activa: los cambios aplicados desde la propuesta no forman una receta."}
             </p>
-          )}
-          {personalDataColumns.length > 0 && (
-            <div className="notice privacy-signals" role="note" aria-labelledby="privacy-signals-title">
-              <p id="privacy-signals-title">
-                <strong>Datos personales detectados</strong> en {personalDataColumns.length === 1 ? "1 columna" : `${personalDataColumns.length} columnas`}: {personalDataColumns.join(", ")}.
-              </p>
-              {exportsUnprotectedPersonalData ? (
-                <label className="quality-rule__check">
-                  <input
-                    type="checkbox"
-                    checked={confirmedUnprotectedKey === personalDataKey}
-                    disabled={busy}
-                    onChange={(event) => setConfirmedUnprotectedKey(event.target.checked ? personalDataKey : null)}
-                  />
-                  Confirmo que exporto estas columnas sin enmascarar ni aplicar hash
-                </label>
-              ) : (
-                <p>La protección elegida se aplicará a estas columnas en la copia.</p>
-              )}
-            </div>
           )}
           {isSqlServerFile && (
             <SqlServerScriptTarget
@@ -1420,10 +1390,63 @@ export function DeliveryPhase({
               )}
             </fieldset>
           )}
-        </div>
-      </section>
-      <section className="delivery-step" aria-labelledby="delivery-step-confirm">
-        <h3 id="delivery-step-confirm">4. Confirmar y exportar</h3>
+      </div>
+      {showsPrivacySection && (
+        <section className="notice privacy-signals delivery-privacy" aria-labelledby="privacy-signals-title">
+          <h3 id="privacy-signals-title" className="visually-hidden">Datos personales</h3>
+          {personalDataColumns.length > 0 && (
+            <p>
+              <strong>Datos personales detectados</strong> en {personalDataColumns.length === 1 ? "1 columna" : `${personalDataColumns.length} columnas`}: {personalDataColumns.join(", ")}.
+            </p>
+          )}
+          <div className="delivery-privacy__choice">
+            {privacySelect}
+            {exportsUnprotectedPersonalData && (
+              <label className="quality-rule__check">
+                <input
+                  type="checkbox"
+                  checked={confirmedUnprotectedKey === personalDataKey}
+                  disabled={busy}
+                  onChange={(event) => setConfirmedUnprotectedKey(event.target.checked ? personalDataKey : null)}
+                />
+                Confirmo que exporto estas columnas sin enmascarar ni aplicar hash
+              </label>
+            )}
+          </div>
+        </section>
+      )}
+      <details className="delivery-fold delivery-more">
+        <summary>
+          Más opciones{!showsPrivacySection && selectedPrivacyMode !== "none" ? " · protección de datos activada" : ""}
+        </summary>
+        {!showsPrivacySection && privacySelect}
+        <DeliveryPresets
+          dataset={dataset}
+          currentPreset={(name) => ({
+            version: 1,
+            name,
+            format: selectedExportFormat,
+            selectedColumns: dataset.columns.map((column) => column.name),
+            privacyMode: selectedPrivacyMode,
+            ...(isSqlServerFile ? {
+              sqlServerScript: {
+                ...sqlServerScript,
+                keyColumns: sqlServerScript.mode === "upsert" ? sqlServerKeys : [],
+              },
+            } : {}),
+            ...(isDatabaseExportFormat(selectedExportFormat) ? {
+              databaseTarget: {
+                kind: databaseTarget.kind,
+                schema: databaseTarget.schema,
+                table: databaseTarget.table,
+                tablePolicy: databaseTarget.tablePolicy,
+              },
+            } : {}),
+          })}
+          onApply={applyDeliveryPreset}
+        />
+      </details>
+      <div className="delivery-finish">
         {contract.kind === "without_contract" && (
           <label className="export-confirmation">
             <input
@@ -1438,17 +1461,23 @@ export function DeliveryPhase({
             Confirmo que quiero exportar sin validar la calidad
           </label>
         )}
-        {/* PRODUCT.md, principle 2: the full summary, in the flow, right above the only export button. */}
-        <section className="delivery-summary-block" aria-labelledby="delivery-summary-title">
-          <h4 id="delivery-summary-title" className="delivery-commit__title">Vas a exportar</h4>
-          <dl className="delivery-summary">
-            {summary.map((item) => (
-              <div key={item.label}>
-                <dt>{item.label}</dt>
-                <dd>{item.value}</dd>
-              </div>
-            ))}
-          </dl>
+        {/* PRODUCT.md, principle 2: what leaves, in the flow, right above the only export button. */}
+        <section className="delivery-summary-lines" aria-labelledby="delivery-summary-title">
+          <h3 id="delivery-summary-title" className="visually-hidden">Vas a exportar</h3>
+          <p className="delivery-sentence">
+            {plural(dataset.rowCount, "fila", "filas")} · {plural(exportedColumnCount, "columna", "columnas")} · {exportDestinationLabel}
+            <small>El original no se modifica.</small>
+          </p>
+          {details.length > 0 && (
+            <dl className="delivery-summary">
+              {details.map((item) => (
+                <div key={item.label}>
+                  <dt>{item.label}</dt>
+                  <dd>{item.value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
           {replacesTable && (
             <div className="notice notice--warning delivery-replace" role="note">
               {replaceWarning && !wroteTableNow && <p><strong>{replaceWarning}</strong></p>}
@@ -1496,9 +1525,6 @@ export function DeliveryPhase({
             role="status"
             aria-live={gateTitleHasFocus && contract.gate.kind === "ready" ? "off" : undefined}
           >{shownBlockedReason}</p>
-          {contract.kind === "with_contract" && !gatePassed && !validationError && failedRuleNumbers.length === 0 && (
-            <p className="export-requirement">Las reglas se comprobarán antes de crear la copia.</p>
-          )}
           {/* The validation runs from this button, so its progress and its error stay beside it. */}
           {contract.gate.kind === "loading" && (
             <div className="quality-contract__validation-progress">
@@ -1522,7 +1548,7 @@ export function DeliveryPhase({
           )}
           {contract.gate.kind === "error" && <p className="notice notice--error" role="alert">No se pudo validar: {contract.gate.message}</p>}
         </div>
-      </section>
+      </div>
       </div>
       <div className="delivery-outcome">
         {exportState.kind === "loading" && (

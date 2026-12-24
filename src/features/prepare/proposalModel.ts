@@ -43,6 +43,8 @@ export interface ProposalItem {
   id: ProposalItemId;
   title: string;
   hint: string;
+  /** What the person must know before accepting; always visible on the row. */
+  warning?: string;
   examples: ProposalExample[];
   /** Only for "impute" and "types": the exact columns sent to the engine. */
   columns?: ProposalColumn[];
@@ -368,7 +370,7 @@ export function buildPrepareProposal(profile: DatasetProfile, dataset: DatasetPr
 
   const imputable = columns.filter((column) => isImputable(column, profile.rowCount));
   if (imputable.length > 0) {
-    // The same figures Revisar quotes through proposalImputeFigures.
+    // The same figures the title quotes, through proposalImputeFigures.
     const imputeColumns = proposalImputeFigures(profile).columns.map((column) => ({
       name: column.column,
       missing: column.nulls,
@@ -379,6 +381,7 @@ export function buildPrepareProposal(profile: DatasetProfile, dataset: DatasetPr
     items.push({
       id: "impute",
       title: imputeTitle(total, imputeColumns.length),
+      warning: "Inventa valores estimados.",
       hint: "Solo huecos pequeños en números y categorías; nunca identificadores, nombres, fechas ni texto libre.",
       columns: imputeColumns,
       examples: imputable.slice(0, MAX_EXAMPLES).map((column, index) => {

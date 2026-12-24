@@ -48,12 +48,12 @@ Columnia lee el archivo dentro del equipo. La interfaz recibe el nombre visible,
 el esquema, metadatos y una preview paginada; no recibe la ruta local.
 
 Cuando termine la carga, verifica que la preview muestra las filas sintéticas y
-que puedes entrar en **Revisar**. Desde allí puedes analizar calidad y pasar a
-**Preparar** sin modificar el CSV original.
+que se abre **Limpiar**, con los cambios que Columnia propone. Puedes aceptarlos
+o no: el CSV original no se modifica.
 
 ## Qué construiste
 
-Completaste el flujo inicial **Cargar → Revisar** usando una entrada
+Completaste el flujo inicial **Cargar → Limpiar** usando una entrada
 determinista. Para recetas, proyectos, exportación y contratos JSON consulta la
 [referencia de la CLI](../reference/cli.md) y la
 [explicación de la arquitectura](../explanation/local-first-architecture.md).

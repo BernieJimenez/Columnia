@@ -1,0 +1,3 @@
+/* «Datos y análisis»: one column of titled sections, no disclosures. */
+.review-analysis { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; margin-top: 16px; }
+.review-analysis > * { min-width: 0; }
