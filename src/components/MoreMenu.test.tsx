@@ -5,8 +5,8 @@ import { MoreMenu, type MoreMenuGroup } from "./MoreMenu";
 
 type Item = "graficos" | "historial";
 const groups: MoreMenuGroup<Item>[] = [
-  { title: "Ver", items: [{ id: "graficos", label: "Gráficos" }] },
-  { title: "Cambiar", items: [{ id: "historial", label: "Historial" }] },
+  { title: "Ver", items: [{ id: "graficos", label: "Gráficos", icon: "chart" }] },
+  { title: "Cambiar", items: [{ id: "historial", label: "Historial", icon: "history" }] },
 ];
 
 afterEach(cleanup);

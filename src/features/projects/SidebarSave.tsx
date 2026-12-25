@@ -1,5 +1,6 @@
 import { useId } from "react";
 import type { ProjectSummary } from "../../bridge";
+import { Icon } from "../../components/Icon";
 import { suggestedProjectName, type ProjectAutoSaveState, type ProjectOperationState } from "./projectModel";
 
 interface SidebarSaveProps {
@@ -61,7 +62,7 @@ export function SidebarSave({ fileName, activeProject, autoSave, pendingChanges,
           aria-describedby={waiting ? (blockedBy ? `${statusId} busy-reason` : statusId) : undefined}
           onClick={() => onSave(activeProject?.name ?? (suggestedProjectName(fileName) || "Proyecto"))}
         >
-          Guardar proyecto
+          <Icon name="save" size={18} />Guardar proyecto
         </button>
       )}
     </div>

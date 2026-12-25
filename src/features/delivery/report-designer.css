@@ -11,14 +11,14 @@
 .report-designer__controls { display: grid; align-content: start; gap: 16px; min-height: 0; padding: 20px 0 20px 28px; overflow-y: auto; }
 .report-designer__templates { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .report-designer__templates legend { margin-bottom: 8px; padding: 0; font-size: .875rem; font-weight: 650; }
-.sheet-dialog__panel .report-designer__templates label { display: flex; align-items: start; gap: 10px; margin: 0; padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 8px; cursor: pointer; }
+.sheet-dialog__panel .report-designer__templates label { display: flex; align-items: start; gap: 10px; margin: 0; padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-card); cursor: pointer; }
 .sheet-dialog__panel .report-designer__templates label:has(input:checked) { border-color: var(--accent); background: var(--surface-subtle); }
 .report-designer__templates input { flex: 0 0 auto; margin-top: 4px; }
 .report-designer__templates strong,
 .report-designer__templates small { display: block; }
 .report-designer__templates small { color: var(--text-secondary); font-size: .8125rem; font-weight: 400; }
 .sheet-dialog__panel .report-designer__field { display: grid; gap: 6px; margin: 0; }
-.sheet-dialog__panel .report-designer__field select { min-width: 0; border-radius: 4px; background: var(--surface-raised); }
+.sheet-dialog__panel .report-designer__field select { min-width: 0; border-radius: var(--radius-control); background: var(--surface-raised); }
 .report-designer__hint { margin: 0; color: var(--text-secondary); font-size: .875rem; overflow-wrap: anywhere; }
 .report-designer__stage { min-width: 0; min-height: 0; padding: 20px 28px 20px 0; overflow: auto; }
 .report-designer__stage[aria-busy="true"] .report-page { opacity: .6; }

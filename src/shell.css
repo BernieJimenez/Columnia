@@ -1,5 +1,5 @@
 /*
- * Shell (2026-10-30): a dark flow rail (in every theme), a top bar with the
+ * Shell (2026-12-25): a floating flow rail in the theme's own light, a top bar with the
  * active dataset and a full-width work area. Loaded after workflow-styles.css;
  * the rail's colours come from the `.app-sidebar` tokens: the base rule of
  * workflow-styles.css (light and dark themes) and, for paper, ocean and slate,
@@ -9,7 +9,7 @@
 
 .app-shell {
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-columns: 266px minmax(0, 1fr);
   width: 100%;
   max-width: 100%;
   min-height: 100vh;
@@ -19,18 +19,21 @@
 
 .app-sidebar {
   position: sticky;
-  top: 0;
+  top: 10px;
   z-index: 10;
   display: flex;
   flex-direction: column;
-  gap: 28px;
-  height: 100dvh;
+  gap: 26px;
+  height: calc(100dvh - 20px);
   min-width: 0;
-  padding: 22px 14px 14px;
+  margin: 10px 0 10px 10px;
+  padding: 20px 12px 12px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  border-right: 1px solid var(--border-subtle);
-  background: var(--sidebar-surface);
+  border: 1px solid var(--hairline);
+  border-radius: 20px;
+  background: linear-gradient(180deg, oklch(from var(--accent) var(--glow) .08 h / .28), transparent 50%) var(--sidebar-surface);
+  box-shadow: 0 8px 28px rgb(15 42 46 / .1);
   color: var(--text-primary);
 }
 
@@ -50,55 +53,53 @@
 .app-brand__mark { flex: 0 0 24px; width: 24px; height: 24px; color: var(--accent); }
 
 .flow-nav { display: grid; gap: 6px; min-width: 0; }
-.flow-nav__list { display: grid; gap: 2px; min-width: 0; }
+.flow-nav__list { display: grid; gap: 4px; min-width: 0; }
 .flow-nav__item {
   display: flex;
   align-items: center;
   gap: 12px;
   width: 100%;
   min-width: 0;
-  min-height: 44px;
+  min-height: 48px;
   padding: 8px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-secondary);
   font-size: .9375rem;
   font-weight: 600;
   text-align: left;
 }
-.flow-nav__item:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--surface-raised); color: var(--text-primary); }
+.flow-nav__item:hover:not(:disabled, [aria-disabled="true"], [aria-current="step"]) { background: var(--surface-raised); color: var(--text-primary); }
 .flow-nav__item[aria-current="step"] {
-  align-items: flex-start;
-  background: var(--surface);
-  box-shadow: inset 3px 0 0 var(--accent);
-  color: var(--text-primary);
+  background: linear-gradient(var(--action-top), var(--action-fill)) var(--action-fill);
+  box-shadow: 0 2px 7px color-mix(in srgb, var(--action-fill) 38%, transparent), inset 0 1px 0 rgb(255 255 255 / .2);
+  color: var(--on-action);
 }
-.flow-nav__item:disabled,
-.flow-nav__item[aria-disabled="true"] { cursor: not-allowed; color: var(--disabled-text); }
+.flow-nav__item:is(:disabled, [aria-disabled="true"]) { cursor: not-allowed; }
+.flow-nav__item:is(:disabled, [aria-disabled="true"]):not([aria-current="step"]) { cursor: not-allowed; color: var(--disabled-text); }
 .flow-nav__marker {
   display: grid;
-  flex: 0 0 26px;
+  flex: 0 0 28px;
   place-items: center;
-  height: 26px;
-  border: 1px solid var(--border-subtle);
+  height: 28px;
+  border: 1px solid transparent;
   border-radius: 50%;
+  background: color-mix(in srgb, var(--text-secondary) 14%, transparent);
   font-size: .75rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   transition: background-color 160ms ease-out, border-color 160ms ease-out;
 }
-.flow-nav__item--complete .flow-nav__marker { border-color: var(--accent); color: var(--accent); }
+.flow-nav__item--complete .flow-nav__marker { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); }
 .flow-nav__item[aria-current="step"] .flow-nav__marker {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--sidebar-surface);
+  background: var(--on-action);
+  color: var(--action-fill);
   font-weight: 800;
 }
-.flow-nav__item[aria-disabled="true"] .flow-nav__marker { border-style: dashed; }
 .flow-nav__copy { display: grid; gap: 1px; min-width: 0; }
 .flow-nav__copy strong { font-weight: 650; overflow-wrap: normal; hyphens: manual; }
-.flow-nav__description { color: var(--text-secondary); font-size: .8125rem; font-weight: 500; line-height: 1.35; }
+.flow-nav__description { color: inherit; font-size: .8125rem; font-weight: 500; line-height: 1.35; }
 
 /* Preferences and legal stay at the foot of the rail. */
 .app-sidebar .sidebar__tools {
@@ -112,23 +113,23 @@
 .app-sidebar :is(.sidebar__utilities, .sidebar__legal) > summary {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   min-height: 44px;
   padding: 8px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   color: var(--text-secondary);
   font-size: .8125rem;
-  font-weight: 650;
+  font-weight: 600;
 }
+.app-sidebar :is(.sidebar__utilities, .sidebar__legal) > summary > span { flex: 1 1 auto; }
 .app-sidebar :is(.sidebar__utilities, .sidebar__legal) > summary:hover { background: var(--surface-raised); color: var(--text-primary); }
 
 @media (min-width: 901px) {
   .sidebar__utilities-content,
   .sidebar__legal-content {
-    left: 264px;
-    width: min(420px, calc(100vw - 280px));
+    left: 284px;
+    width: min(420px, calc(100vw - 300px));
   }
 }
 
@@ -138,21 +139,27 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background: var(--surface);
 }
 .app-topbar {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px 24px;
   min-height: 64px;
-  padding: 10px 40px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--surface);
+  padding: 10px 32px;
+}
+/* What scrolls under the bar fades out behind the same desk. It is a layer of its
+   own: a filter on the bar would keep the menu inside it from blurring the page. */
+.app-topbar::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -10px;
+  mask-image: linear-gradient(#000 calc(100% - 10px), transparent);
+  content: "";
 }
 .dataset-bar { display: flex; flex: 1 1 280px; align-items: center; gap: 12px; min-width: 0; }
-.dataset-bar__icon { flex: 0 0 22px; width: 22px; height: 22px; color: var(--text-secondary); }
 .dataset-bar__copy { min-width: 0; }
 .dataset-bar__copy p { margin: 0; }
 /* The full file name must be readable without hovering (AUD-054): wrap instead of clipping. */
@@ -210,8 +217,10 @@
   gap: 8px;
   min-height: 44px;
   padding: 0 14px;
-  border: 1px solid var(--control-border);
-  border-radius: 6px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-button);
+  background: var(--surface);
+  box-shadow: var(--shadow-control);
   color: var(--text-primary);
   font-weight: 650;
   cursor: pointer;
@@ -225,26 +234,33 @@
   max-width: calc(100vw - 32px);
   max-height: calc(100dvh - 120px);
   overflow-y: auto;
-  padding: 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  background: var(--surface);
-  box-shadow: 0 8px 24px rgb(0 0 0 / .18);
+  padding: 7px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  -webkit-backdrop-filter: blur(30px) saturate(1.7);
+  backdrop-filter: blur(30px) saturate(1.7);
+  box-shadow: var(--shadow-overlay);
 }
 .more-menu__panel p { margin: 8px 10px 4px; color: var(--text-secondary); font-size: .8125rem; }
 .more-menu__panel button {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   width: 100%;
   min-height: 44px;
-  padding: 8px 10px;
+  padding: 8px 14px 8px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-primary);
   font-weight: 500;
   text-align: left;
 }
-.more-menu__panel button:hover { background: var(--surface-raised); }
+.more-menu__panel .icon { color: var(--accent); }
+.more-menu__panel [role="group"] + [role="group"] { margin-top: 8px; border-top: 1px solid var(--border-subtle); }
+.more-menu__panel button:is(:hover, :focus-visible):not([aria-disabled="true"]) { background: linear-gradient(var(--action-top), var(--action-fill)) var(--action-fill); color: var(--on-action); }
+.more-menu__panel button:is(:hover, :focus-visible):not([aria-disabled="true"]) .icon { color: inherit; }
 .more-menu__panel button[aria-disabled="true"] { color: var(--disabled-text); cursor: not-allowed; }
 
 /* SQL console: a drawer on the right, full height, over the current phase. */
@@ -300,33 +316,20 @@
   max-width: 1360px;
   min-height: 0;
   margin: 0 auto;
-  padding: 32px 40px 48px;
+  padding: 26px 32px 40px;
   border: 0;
   border-radius: 0;
   box-shadow: none;
 }
-.app-shell .workspace h2 { margin-top: 0; font-size: 2rem; }
+.app-shell .workspace h2 { margin-block: 0; font-size: 1.75rem; }
 .phase-lead { margin: 0; color: var(--text-secondary); max-width: 68ch; }
-
-/* Disabled actions: an outline, never a grey block that outweighs the active
-   ones. The text next to the control says what it is waiting for. */
-:root:root .workspace :is(.primary-action, .secondary-action, .pagination button, .history-actions button):is(:disabled, [aria-disabled="true"]) {
-  border-width: 1px;
-  border-style: dashed;
-  border-color: var(--control-border);
-  background: transparent;
-  box-shadow: none;
-  color: var(--disabled-text);
-  cursor: not-allowed;
-  opacity: 1;
-}
 
 /* Entregar (2026-11-14): one column of reading width, four numbered steps in
    order (destination, quality rules, format, confirm and export), all visible.
    Steps part with space and one line, never with a box. */
-.delivery-flow { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 760px; }
-.delivery-outcome { max-width: 760px; min-width: 0; }
-.delivery-flow .quality-rule { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.delivery-flow { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 60rem; }
+.delivery-outcome { max-width: 60rem; min-width: 0; }
+.delivery-flow .quality-rule { grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr)); }
 .export-blocked-reason { grid-column: 1 / -1; margin: 0; color: var(--text-secondary); font-size: .875rem; font-weight: 600; }
 /* Always mounted for the live region; cancel the grid gap while it is empty. */
 .export-blocked-reason:empty { margin-top: -8px; }
@@ -372,6 +375,7 @@ html[data-density="compact"] .prepare-layout { gap: 20px; }
 @media (min-width: 901px) and (min-height: 701px) {
   html { scroll-padding-top: var(--topbar-height, 88px); }
   .app-topbar { position: sticky; top: 0; z-index: 5; }
+  .app-topbar:has(.more-menu[open]) { z-index: 11; }
 }
 
 /* Compact: the rail becomes a band above the work (UX-02) --------------- */
@@ -386,10 +390,9 @@ html[data-density="compact"] .prepare-layout { gap: 20px; }
     align-items: center;
     gap: 10px 16px;
     height: auto;
-    padding: 12px 16px;
+    margin: 8px 8px 0;
+    padding: 10px 12px;
     overflow: visible;
-    border-right: 0;
-    border-bottom: 1px solid var(--border-subtle);
   }
   .app-sidebar:has(.sidebar__tools details[open]) { grid-template-areas: "brand brand" "nav nav" "tools tools"; }
   .app-brand { grid-area: brand; padding: 0; }
@@ -397,7 +400,7 @@ html[data-density="compact"] .prepare-layout { gap: 20px; }
   .flow-nav { grid-area: nav; }
   .flow-nav__list { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
   .flow-nav__item { justify-content: center; gap: 6px; padding: 6px 4px; text-align: center; }
-  .flow-nav__item[aria-current="step"] { align-items: center; box-shadow: inset 0 -3px 0 var(--accent); }
+  .flow-nav__item[aria-current="step"] { align-items: center; }
   .flow-nav__marker { flex-basis: 22px; height: 22px; }
   .flow-nav__description { display: none; }
   .app-sidebar .sidebar__tools {
@@ -423,16 +426,19 @@ html[data-density="compact"] .prepare-layout { gap: 20px; }
   .flow-nav__item--complete .flow-nav__marker {
     display: block;
     position: absolute;
-    top: 2px;
-    right: 3px;
+    top: 4px;
+    right: 4px;
     width: auto;
     height: auto;
     border: 0;
+    background: none;
     font-size: .6875rem;
     line-height: 1;
   }
   .flow-nav__copy strong { font-size: .8125rem; line-height: 1.2; }
-  .app-topbar__status { justify-content: flex-start; }
+  .app-topbar__status { justify-content: flex-start; gap: 8px 12px; }
+  .more-menu > summary { padding-inline: 14px; }
+  .dataset-save { gap: 6px 10px; }
 }
 
 @media (max-width: 420px) {
@@ -466,16 +472,15 @@ html[data-columnia-zoom="2"] .app-sidebar {
   grid-template-areas: "brand" "tools" "nav";
   gap: 10px;
   height: auto;
-  padding: 12px;
+  margin: 8px 8px 0;
+  padding: 10px;
   overflow: visible;
-  border-right: 0;
-  border-bottom: 1px solid var(--border-subtle);
 }
 html[data-columnia-zoom="2"] .app-brand { grid-area: brand; padding: 0; }
 html[data-columnia-zoom="2"] .flow-nav { grid-area: nav; }
 html[data-columnia-zoom="2"] .flow-nav__list { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
 html[data-columnia-zoom="2"] .flow-nav__item { justify-content: center; padding: 6px 2px; text-align: center; }
-html[data-columnia-zoom="2"] .flow-nav__item[aria-current="step"] { align-items: center; box-shadow: inset 0 -3px 0 var(--accent); }
+html[data-columnia-zoom="2"] .flow-nav__item[aria-current="step"] { align-items: center; }
 html[data-columnia-zoom="2"] :is(.flow-nav__marker, .flow-nav__description) { display: none; }
 html[data-columnia-zoom="2"] .flow-nav__copy strong { font-size: .75rem; line-height: 1.2; }
 html[data-columnia-zoom="2"] .flow-nav__item--complete { position: relative; }
@@ -532,4 +537,158 @@ html[data-columnia-zoom="2"] .app-shell .workspace h2 { font-size: 1.5rem; }
 }
 @media (max-width: 420px) {
   .delivery-summary > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
+
+/* Surfaces and controls (2026-12-25) ------------------------------------
+   The page is the canvas; each unit of work is one card on it, never a card
+   inside another. Icons come from one family (Icon.tsx). */
+
+.icon { flex: 0 0 auto; }
+.icon-tile {
+  display: grid;
+  flex: 0 0 36px;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-control);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.icon-tile--large { flex-basis: 76px; width: 76px; height: 76px; border-radius: 20px; background: linear-gradient(var(--action-top), var(--action-fill)); box-shadow: 0 6px 16px color-mix(in srgb, var(--action-fill) 32%, transparent), inset 0 1px 0 rgb(255 255 255 / .28); color: var(--on-action); }
+
+.app-shell .workspace :is(
+  .prepare-proposal, .cleaned-preview, .prepare-decide, .prepare-frame, .prepare-analysis-prompt,
+  .load-secondary, .load-source-panel, .load-change, .reusable-task-panel, .database-import,
+  .delivery-flow, .delivery-result, .review-analysis > *, .review-tool,
+  .explore__panel, .explore__custom, .version-history, .operation-progress, .metrics
+) {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+.app-shell .workspace :is(.prepare-proposal, .prepare-frame, .prepare-analysis-prompt, .load-source-panel, .load-change, .database-import, .delivery-flow, .review-analysis > *) { padding: 20px 22px; }
+.app-shell .workspace .load-change { margin-top: 14px; }
+.app-shell .workspace :is(.prepare-decide, .load-secondary, .review-tool) { margin-top: 14px; padding: 0 22px; &[open] { padding-bottom: 14px; } }
+
+/* Buttons: capsules. One is filled; the rest are raised, white and with a
+   hairline; the smallest actions are links. One rule for every button that
+   looks like one: `:root` repeated outranks the theme rules. */
+:root:root:root :is(.workspace, .app-topbar, .app-sidebar, .sheet-dialog) :is(
+  .primary-action, .secondary-action, .danger-action, .inline-action:not(.load-review-reading), .prepare-proposal__primary,
+  .prepare-card button, .history-actions button, .recipe-files button, .operation-progress button,
+  .quality-contract__management button, .quality-contract__actions button, .quality-gate__issues button, .quality-rule__remove,
+  .pagination button, .local-query__heading button, .local-query__actions button, .recent-datasets__heading > button, .recent-datasets__remove,
+  .project-list__actions button, .conflict-resolution__pager button, .sidebar__diagnostics-trigger, .update-panel__actions button
+) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 9px 18px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-button);
+  background: var(--surface);
+  box-shadow: var(--shadow-control);
+  color: var(--text-primary);
+  font-size: .9375rem;
+  font-weight: 550;
+  text-align: center;
+
+  &:hover:not(:disabled, [aria-disabled="true"]) { background: var(--accent-soft); }
+  &:is(:disabled, [aria-disabled="true"]):not([aria-busy="true"]) {
+    border-color: transparent;
+    background: var(--disabled-surface);
+    box-shadow: none;
+    color: var(--disabled-text);
+    cursor: not-allowed;
+    opacity: 1;
+  }
+  @media (forced-colors: active) { border-color: ButtonText; background: ButtonFace; color: ButtonText; box-shadow: none; }
+}
+.more-menu > summary:hover { background: var(--accent-soft); }
+:root:root:root:root :is(.workspace, .sheet-dialog) :is(.danger-action, .quality-rule__remove, .project-list__delete):not(:disabled, [aria-disabled="true"]) { color: var(--danger); }
+:root:root:root:root :is(.workspace, .sheet-dialog) :is(.primary-action, .prepare-proposal__primary):not(:disabled, [aria-disabled="true"]),
+:root:root:root:root .workspace .prepare-proposal__primary[aria-busy="true"] {
+  padding-inline: 22px;
+  border-color: transparent;
+  background: linear-gradient(var(--action-top), var(--action-fill)) var(--action-fill);
+  box-shadow: 0 2px 7px color-mix(in srgb, var(--action-fill) 38%, transparent), inset 0 1px 0 rgb(255 255 255 / .26);
+  color: var(--on-action);
+  font-weight: 600;
+}
+:root:root:root:root :is(.workspace, .sheet-dialog) :is(.primary-action, .prepare-proposal__primary):hover:not(:disabled, [aria-disabled="true"]) { background: var(--action-hover); }
+
+/* While a local action of Limpiar waits, moving on is a raised button, not the filled one. */
+:root:root:root:root:root .workspace--prepare:has(.prepare-proposal__primary:is(:not(:disabled, [aria-disabled="true"]), [data-waiting])) .flow-footer__next-action:not(:disabled),
+:root:root:root:root:root .workspace--prepare:has(.transform-recipe__footer > button[aria-label="Aplicar receta"]:not(:disabled)) .flow-footer__next-action:not(:disabled) {
+  border-color: var(--hairline);
+  background: var(--surface);
+  box-shadow: var(--shadow-control);
+  color: var(--text-primary);
+  font-weight: 550;
+  &:hover { background: var(--accent-soft); }
+}
+
+/* Each kind of change has its own colour, always beside its name. */
+.icon-tile[data-tone] { color: #fff; box-shadow: inset 0 1px 0 rgb(255 255 255 / .28), 0 1px 2px rgb(15 42 46 / .2); }
+.icon-tile[data-tone="graphite"] { background: linear-gradient(#87929d, #69737e); }
+.icon-tile[data-tone="blue"] { background: linear-gradient(#4a9de0, #1f6fc0); }
+.icon-tile[data-tone="violet"] { background: linear-gradient(#a07adb, #7547bd); }
+.icon-tile[data-tone="red"] { background: linear-gradient(#ea7768, #c94a3b); }
+.icon-tile[data-tone="amber"] { background: linear-gradient(#dd9636, #b36c0e); }
+.icon-tile[data-tone="pink"] { background: linear-gradient(#e0709f, #b8437a); }
+
+/* A native select with the app's own arrow; `:root` repeated outranks the
+   theme rules that paint every field's background. */
+:root:root:root :is(.workspace, .sheet-dialog) select:not([multiple]) {
+  appearance: none;
+  padding-right: 36px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-secondary) 50%), linear-gradient(135deg, var(--text-secondary) 50%, transparent 50%);
+  background-position: right 18px center, right 13px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+
+.workspace :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { border-width: 1px; border-style: solid; }
+
+.sheet-dialog__panel { box-shadow: var(--shadow-overlay); }
+
+/* Tables: horizontal rules only, a tinted header and steady row height. */
+:root:root .workspace :is(.table-region, .profile-region) { border-radius: var(--radius-control); background: var(--surface); }
+.workspace :is(th, td) { border-right: 0; }
+
+/* Groups inside a card: a tint and the control corner, no second card. */
+.workspace :is(
+  .text-cleaning-options fieldset, .recipe-files, .recipe-schema-review, .transform-recipe fieldset, .transform-advisor__metrics > div,
+  .comparison-key-selector, .join-selector, .comparison-key-options label, .join-options label, .comparison-columns > div,
+  .quality-sample-control, .project-continuity, .reusable-task-panel__exceptions,
+  .quality-temporal__table, .quality-temporal-trend__table, .quality-temporal-trend__toolbar, .quality-temporal-line
+),
+.local-query__history-item,
+.sheet-dialog :is(.sheet-import-options, .sheet-import-summary) { border-radius: var(--radius-control); }
+.workspace :is(.text-cleaning-options, .keep-columns) label { border: 1px solid var(--border-subtle); }
+/* The name of a group is its first line, inside the tint, not a label cut into an edge. */
+.workspace :is(.text-cleaning-options fieldset, .comparison-key-selector, .join-selector) > legend { float: left; width: 100%; padding: 0; color: var(--text-primary); font-size: .875rem; font-weight: 600; }
+.workspace :is(.comparison-key-selector, .join-selector) { border: 0; padding: 14px 16px; }
+.workspace :is(.text-cleaning-options, .keep-columns, .comparison-key-options, .join-options) label:has(input:checked):not(.option-toggle) { border-color: var(--accent); background: var(--accent-soft); }
+.workspace .text-cleaning-options .option-toggle { border: 0; }
+
+/* The SQL panel is already a surface of its own. */
+.sql-console .local-query { margin: 0; padding: 0; border: 0; background: transparent; }
+.sql-console #local-query-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.sql-console :is(textarea, select, input) { border-radius: var(--radius-control); }
+
+@media (forced-colors: active) {
+  .icon-tile, .icon-tile--large { border: 1px solid CanvasText; background: Canvas; color: CanvasText; }
+  :root:root:root :is(.workspace, .sheet-dialog) select:not([multiple]) { appearance: auto; background-image: none; }
+  .app-sidebar, .more-menu__panel { background: Canvas; box-shadow: none; }
+  .app-topbar::before { display: none; }
+  .icon-tile[data-tone] { border: 1px solid CanvasText; background: Canvas; color: CanvasText; box-shadow: none; }
+  :root:root:root:root :is(.workspace, .sheet-dialog) :is(.primary-action, .prepare-proposal__primary):not(:disabled, [aria-disabled="true"]) { border-color: Highlight; background: Highlight; color: HighlightText; }
+  .more-menu__panel button:is(:hover, :focus-visible):not([aria-disabled="true"]) { background: Highlight; color: HighlightText; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .more-menu__panel { background: var(--surface); }
 }

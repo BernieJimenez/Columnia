@@ -553,6 +553,26 @@ export interface SafeCorrectionsPreview {
   removedRowCount: number;
   imputedCellCount: number;
   imputations: ImputationPreview[];
+  sample: CorrectionSample;
+}
+
+/** Real rows before and after the plan: the ones it changes first. */
+export interface CorrectionSample {
+  columns: CorrectionSampleColumn[];
+  rows: CorrectionSampleRow[];
+}
+
+interface CorrectionSampleColumn {
+  name: string;
+  beforeType: string;
+  afterType: string;
+}
+
+interface CorrectionSampleRow {
+  /** One-based position in the current dataset. */
+  rowNumber: number;
+  before: Array<string | null>;
+  after: Array<string | null>;
 }
 
 export interface SafeCorrectionOptions {

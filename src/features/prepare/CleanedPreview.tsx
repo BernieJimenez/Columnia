@@ -1,0 +1,80 @@
+import type { CorrectionSample } from "../../bridge";
+import { renderCellValue } from "../../components/CellText";
+import { Icon, type IconName } from "../../components/Icon";
+import { isBooleanType, isDateType, isDatetimeType, isNumericType } from "../../dataTypes";
+import { formatDataType, formatNumber } from "../../format";
+import { plural } from "../../plural";
+
+function typeIcon(dataType: string): IconName {
+  if (isNumericType(dataType)) return "number";
+  if (isDateType(dataType) || isDatetimeType(dataType)) return "calendar";
+  return isBooleanType(dataType) ? "boolean" : "text";
+}
+
+/**
+ * How the data will look with the checked changes: real rows the engine
+ * simulated with the chain «Aplicar» runs. A few examples, and it says so.
+ */
+export function CleanedPreview({ sample, updating }: {
+  /** null while the first simulation runs: the panel keeps its place. */
+  sample: CorrectionSample | null;
+  /** The table still shows the previous selection. */
+  updating: boolean;
+}) {
+  const changes = sample?.rows.some((row) => row.after.some((value, index) => value !== (row.before[index] ?? null))) ?? false;
+  return (
+    <section className="cleaned-preview" aria-labelledby="cleaned-preview-title" aria-busy={updating || undefined}>
+      <header className="cleaned-preview__head">
+        <h3 id="cleaned-preview-title">Así quedarán tus datos</h3>
+        <p>
+          {sample
+            ? <>{changes && <><span className="cleaned-preview__key" aria-hidden="true" />Celdas que cambian · </>}{plural(sample.rows.length, "fila de ejemplo", "filas de ejemplo")}</>
+            : "Calculando el resultado…"}
+        </p>
+      </header>
+      {sample && (
+        <div className="table-region" role="region" tabIndex={0} aria-label="Ejemplo de tus datos con los cambios marcados">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col" className="cell--number">Fila</th>
+                {sample.columns.map((column) => {
+                  const before = formatDataType(column.beforeType);
+                  const after = formatDataType(column.afterType);
+                  return (
+                    <th key={column.name} scope="col" className={isNumericType(column.afterType) ? "cell--number" : undefined}>
+                      <span className="cleaned-preview__column"><Icon name={typeIcon(column.afterType)} size={16} />{column.name}</span>
+                      <small>{before === after ? after : <>{before} → <strong>{after}</strong></>}</small>
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {sample.rows.map((row) => (
+                <tr key={row.rowNumber}>
+                  <th scope="row" className="cell--number">{formatNumber(row.rowNumber)}</th>
+                  {row.after.map((value, index) => {
+                    const before = row.before[index] ?? null;
+                    const changed = before !== value;
+                    const column = sample.columns[index];
+                    return (
+                      <td
+                        key={column?.name ?? index}
+                        className={[changed && "cleaned-preview__changed", column && isNumericType(column.afterType) && "cell--number"].filter(Boolean).join(" ") || undefined}
+                        title={changed ? `Antes: ${before === null ? "nulo" : `«${before}»`}` : undefined}
+                      >
+                        {renderCellValue(value)}
+                        {changed && <span className="visually-hidden"> (cambia; antes: {before === null ? "nulo" : `«${before}»`})</span>}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}

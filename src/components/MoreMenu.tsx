@@ -1,10 +1,11 @@
 import { useCallback, useRef, useState } from "react";
 
 import { useDismissablePanel } from "../useDismissablePanel";
+import { Icon, type IconName } from "./Icon";
 
 export interface MoreMenuGroup<Id extends string> {
   title: string;
-  items: readonly { id: Id; label: string }[];
+  items: readonly { id: Id; label: string; icon: IconName }[];
 }
 
 /** «Más»: the one place for everything outside the three steps. */
@@ -52,7 +53,7 @@ export function MoreMenu<Id extends string>({
                     onSelect(item.id);
                   }}
                 >
-                  {item.label}
+                  <Icon name={item.icon} />{item.label}
                 </button>
               );
             })}

@@ -93,7 +93,7 @@ html[data-density="compact"] .col-profile { min-height: calc(30px + 4.05 * .75re
   margin: 0 0 14px;
   padding: 10px 14px;
   border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--surface);
 }
 .change-result p { flex: 1 1 16rem; min-width: 0; margin: 0; color: var(--text-primary); font-size: .875rem; line-height: 1.45; overflow-wrap: anywhere; }
@@ -106,9 +106,9 @@ html[data-density="compact"] .col-profile { min-height: calc(30px + 4.05 * .75re
 .version-history {
   display: grid;
   gap: 14px;
-  padding: 18px 20px;
+  padding: 20px 22px;
   border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   background: var(--surface);
 }
 .version-history__heading h3 { margin: 0; font-size: 1.125rem; }
@@ -158,10 +158,10 @@ html[data-density="compact"] .col-profile { min-height: calc(30px + 4.05 * .75re
 .version-history__rows { grid-column: 2; color: var(--text-secondary); font-size: .75rem; font-variant-numeric: tabular-nums; }
 .version-history__more { padding: 0 0 10px 26px; color: var(--text-secondary); font-size: .75rem; }
 
-.version-history__latest { padding: 10px 12px; border-radius: 6px; background: var(--surface-subtle); }
+.version-history__latest { padding: 10px 12px; border-radius: var(--radius-control); background: var(--surface-subtle); }
 .version-history__latest span { color: var(--text-secondary); font-size: .75rem; font-weight: 700; }
 .version-history__latest p { margin: 2px 0 0; color: var(--text-primary); font-size: .8125rem; line-height: 1.45; }
-.version-history .history-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; max-width: 420px; }
+.version-history .history-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 9rem)); gap: 8px; }
 .version-history .history-actions button { min-height: 44px; }
 .version-history__hint { margin: -6px 0 0; color: var(--text-secondary); font-size: .8125rem; }
 .version-history__retention summary { display: flex; align-items: center; min-height: 44px; color: var(--text-secondary); font-size: .8125rem; font-weight: 650; cursor: pointer; }
@@ -185,7 +185,7 @@ html[data-density="compact"] .col-profile { min-height: calc(30px + 4.05 * .75re
   min-height: 44px;
   padding: 8px 10px;
   border: 1px solid var(--control-border);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--surface-raised);
   color: var(--text-primary);
   font: inherit;
@@ -201,10 +201,10 @@ html[data-density="compact"] .col-profile { min-height: calc(30px + 4.05 * .75re
 .database-import__engines legend { width: 100%; margin-bottom: 6px; padding: 0; color: var(--text-primary); font-size: .875rem; font-weight: 650; }
 .database-import__engines label {
   display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px;
-  border: 1px solid var(--control-border); border-radius: 8px; background: var(--surface);
+  border: 1px solid var(--hairline); border-radius: var(--radius-button); background: var(--surface-subtle);
   color: var(--text-primary); font-size: .9375rem; font-weight: 600; cursor: pointer;
 }
-.database-import__engines label:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.database-import__engines label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
 .database-import__engines label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .database-import__engines label:has(input:disabled) { cursor: not-allowed; opacity: .6; }
 .database-import__engines input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
@@ -213,27 +213,6 @@ html[data-density="compact"] .col-profile { min-height: calc(30px + 4.05 * .75re
 }
 
 /* Choice cards (2026-10-31): where Entregar sends a copy and where Cargar reads from. */
-.choice-cards { min-width: 0; margin: 0 0 16px; padding: 0; border: 0; }
-.choice-cards legend { margin-bottom: 8px; padding: 0; color: var(--text-primary); font-size: .875rem; font-weight: 650; }
-.choice-cards__options { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
-.choice-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  min-height: 44px;
-  padding: 10px 12px;
-  border: 1px solid var(--control-border);
-  border-radius: 8px;
-  background: var(--surface);
-  cursor: pointer;
-}
-.choice-card:hover { background: var(--surface-subtle); }
-.choice-card[data-selected] { border-color: var(--accent); background: var(--accent-soft, var(--surface-subtle)); box-shadow: inset 0 -3px 0 var(--accent); }
-.choice-card input { flex: 0 0 auto; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--accent); }
-.choice-card span { display: grid; gap: 2px; min-width: 0; }
-.choice-card strong { color: var(--text-primary); font-size: .9375rem; }
-.choice-card small { color: var(--text-secondary); font-size: .8125rem; line-height: 1.35; }
-.choice-cards:disabled .choice-card { cursor: not-allowed; opacity: .7; }
 
 /* Guided SQL Server connection, shared by Cargar and Entregar. */
 .connection-form { display: grid; gap: 12px; min-width: 0; }
@@ -246,7 +225,7 @@ html[data-density="compact"] .col-profile { min-height: calc(30px + 4.05 * .75re
   min-height: 44px;
   padding: 8px 10px;
   border: 1px solid var(--control-border);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--surface-raised);
   color: var(--text-primary);
   font: inherit;
@@ -287,11 +266,10 @@ html[data-density="compact"] .col-profile { min-height: calc(30px + 4.05 * .75re
 
 /* Cargar by source (2026-10-31): the cards, then only that source's panel. */
 .load-sources { margin: 4px 0 18px; }
-.load-sources .choice-cards__options { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+
 .database-import { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 4px; }
 .database-import > h3 { margin: 0; color: var(--text-primary); font-size: 1rem; }
 .load-source-panel .projects { margin-top: 0; padding-top: 0; border-top: 0; }
-.load-sources + .sample-datasets { margin-top: 0; padding-top: 0; border-top: 0; }
 
 /* SQL Server script target (2026-10-31): mode cards, names, keys, text size. */
 .database-target .sqlserver-script-target__modes,
@@ -305,7 +283,7 @@ html[data-density="compact"] .col-profile { min-height: calc(30px + 4.05 * .75re
   min-height: 44px;
   padding: 8px 10px;
   border: 1px solid var(--control-border);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--surface);
   cursor: pointer;
 }
@@ -325,7 +303,7 @@ html[data-density="compact"] .col-profile { min-height: calc(30px + 4.05 * .75re
   overflow: auto;
   padding: 6px 10px;
   border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   /* Scroll hint: a shadow appears at the edge only while more keys lie beyond it. */
   background:
     linear-gradient(var(--surface) 30%, transparent) top / 100% 24px no-repeat local,

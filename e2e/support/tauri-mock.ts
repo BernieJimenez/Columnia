@@ -196,6 +196,20 @@ export async function installTauriMock(page: Page, options: TauriMockOptions): P
           inspection: { ...fixture.databaseImport.inspection, fileName: `${args.schema}.${args.table}.parquet` },
         };
         // Any query answers with the fixture's rows: the mock never runs SQL.
+        case "preview_safe_corrections": {
+          const clean = (value: string | null) => {
+            const text = value === null ? null : args.trimText ? value.trim() : value;
+            return args.normalizeSentinels && text !== null && /^(n\/a|na|sin dato|null|-)$/i.test(text) ? null : text;
+          };
+          const cast = (args.castColumns ?? []) as string[];
+          return {
+            removedRowCount: 0, imputedCellCount: 0, imputations: [],
+            sample: {
+              columns: fixture.dataset.columns.map(({ name, dataType }) => ({ name, beforeType: dataType, afterType: cast.includes(name) ? "Int64" : dataType })),
+              rows: fixture.dataset.rows.slice(0, 12).map((before, index) => ({ rowNumber: index + 1, before, after: before.map(clean) })),
+            },
+          };
+        }
         case "query_dataset": return {
           engine: "polars",
           columns: fixture.dataset.columns,

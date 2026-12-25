@@ -3369,7 +3369,7 @@ describe("App", () => {
 
   it.each(["Preferencias y recursos", "Licencia y privacidad"])("cierra el panel «%s» con Esc y devuelve el foco a su botón", (label) => {
     renderAppWithHeaderConfirmation();
-    const summary = screen.getByText(label);
+    const summary = screen.getByText(label).closest("summary")!;
     const details = summary.closest("details");
     fireEvent.click(summary);
     expect(details).toHaveAttribute("open");
@@ -3384,7 +3384,7 @@ describe("App", () => {
     const details = summary.closest("details");
     fireEvent.click(summary);
     expect(details).toHaveAttribute("open");
-    const other = screen.getByText("Licencia y privacidad");
+    const other = screen.getByText("Licencia y privacidad").closest("summary")!;
     other.focus();
     fireEvent.click(document.body);
     expect(details).not.toHaveAttribute("open");

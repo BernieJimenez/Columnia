@@ -1,9 +1,29 @@
 /* The source choice as one discreet line, and the ways to review a direct load. */
-.load-sources { display: flex; flex-wrap: wrap; gap: 0 20px; padding: 0; border: 0; }
-.load-sources label { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
-.load-sources input { width: 18px; height: 18px; accent-color: var(--accent); }
-.load-review-reading { min-height: 44px; }
+.load-sources { display: flex; flex-wrap: wrap; gap: 4px; width: fit-content; max-width: 100%; margin: 0 0 16px; padding: 4px; border: 0; border-radius: 26px; background: color-mix(in srgb, var(--text-secondary) 14%, var(--canvas)); }
+/* One segmented control: the radio stays for keyboard and screen readers, the raised segment shows it. */
+.workspace .load-sources label { position: relative; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: var(--radius-button); color: var(--text-primary); font-weight: 600; cursor: pointer; }
+.load-sources label:has(input:checked) { background: var(--surface); box-shadow: 0 1px 3px rgb(15 42 46 / .2); }
+.load-sources label:has(input:checked) .icon { color: var(--accent); }
+.load-sources label:hover:not(:has(input:checked)) { background: color-mix(in srgb, var(--surface) 50%, transparent); }
+.load-sources label:has(input:focus-visible) { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.load-sources input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+@media (forced-colors: active) { .load-sources label:has(input:checked) { outline: 2px solid Highlight; outline-offset: -2px; } .load-sources label:has(input:focus-visible) { outline: 3px solid Highlight; outline-offset: 2px; } }
+
+/* Where a file is chosen or dropped: the only dashed edge of the app. */
+:root:root .workspace .load-brief { display: grid; place-items: center; min-height: min(440px, calc(100dvh - 300px)); margin: 0; padding: 40px 24px; border: 1.5px dashed var(--control-border); border-radius: var(--radius-card); background: var(--surface); text-align: center; }
+.load-brief .load-brief__lead { display: grid; justify-items: center; gap: 18px; }
+.load-brief .load-brief__lead > div { display: grid; justify-items: center; }
+.load-brief h3 { margin: 0 0 8px; font-size: 1.5rem; }
+.workspace .load-review-reading { min-height: 44px; margin: 4px 0 0; padding: 0; border: 0; background: none; color: var(--accent); font-size: .875rem; font-weight: 600; text-decoration: none; }
 /* One quiet line above the title: it informs, the proposal below is the work. */
 .workspace .direct-load-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; margin: -16px 0 8px; color: var(--text-secondary); font-size: .875rem; }
 .direct-load-notice p { margin: 0; }
-.workspace .direct-load-notice button { min-height: 44px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.workspace .direct-load-notice button { min-height: 44px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+.workspace :is(.direct-load-notice button, .load-review-reading):hover { text-decoration: underline; text-underline-offset: 3px; }
+:root[data-resolved-theme="dark"] .workspace .load-sources label:has(input:checked),
+:root:root[data-resolved-theme="dark"] .workspace .stage-tabs .stage-tab--active { background: color-mix(in srgb, var(--text-primary) 20%, var(--surface)); }
+@media (max-width: 520px) {
+  .load-sources { width: 100%; flex-wrap: nowrap; }
+  .workspace .load-sources label { flex: 1 1 auto; justify-content: center; min-width: 0; padding: 0 8px; font-size: .8125rem; text-align: center; }
+  .load-sources .icon { display: none; }
+}

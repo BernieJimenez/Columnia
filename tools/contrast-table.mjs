@@ -18,6 +18,8 @@ const PAIRS = [
   ["text-secondary", "surface", 4.5],
   ["accent", "surface", 4.5],
   ["danger", "surface", 4.5],
+  ["on-action", "action-fill", 4.5],
+  ["on-action", "action-top", 4.5],
   ["control-border", "surface", 3],
   ["control-border", "canvas", 3],
 ];
@@ -25,12 +27,13 @@ const PAIRS = [
 /**
  * What the sidebar paints, measured only on the sidebar: the focus ring against its
  * surface (WCAG 1.4.11) and the text and accent of the rail, on the rail itself and
- * on the highlighted current step (`--surface` inside `.app-sidebar`).
+ * on the panels it opens (`--surface` inside `.app-sidebar`).
  */
 const SIDEBAR_PAIRS = [
   ["text-primary", "sidebar-surface", 4.5],
   ["text-secondary", "sidebar-surface", 4.5],
   ["accent", "sidebar-surface", 4.5],
+  ["danger", "surface", 4.5],
   ["text-primary", "surface", 4.5],
   ["text-secondary", "surface", 4.5],
   ["focus-ring", "sidebar-surface", 3],
@@ -64,13 +67,13 @@ function tokensOf(body) {
 
 /**
  * What the sidebar really paints in each theme: the base `.app-sidebar` rule of
- * workflow-styles.css (every sidebar is dark) overlaid with the theme's own
+ * workflow-styles.css (the light rail) overlaid with the theme's own
  * `:root[data-theme] .app-sidebar` block of styles.css, if it has one.
  */
 export function sidebarBlocks(css, workflowCss) {
   const base = tokensOf(workflowCss.match(/(?:^|\n)\.app-sidebar\s*\{([^}]*)\}/)?.[1] ?? "");
   return SIDEBAR_THEMES.map((theme) => {
-    const own = css.match(new RegExp(String.raw`(?:^|\n)\s*:root\[data-theme="${theme}"\] \.app-sidebar\s*\{([^}]*)\}`))?.[1] ?? "";
+    const own = css.match(new RegExp(String.raw`(?:^|\n)\s*:root\[data-(?:resolved-)?theme="${theme}"\] \.app-sidebar\s*\{([^}]*)\}`))?.[1] ?? "";
     return { selector: `.app-sidebar (${theme})`, tokens: { ...base, ...tokensOf(own) } };
   });
 }

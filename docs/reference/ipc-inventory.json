@@ -732,6 +732,18 @@
       "typescript": "SafeCorrectionsPreview"
     },
     {
+      "rust": "CorrectionSample",
+      "typescript": "CorrectionSample"
+    },
+    {
+      "rust": "CorrectionSampleColumn",
+      "typescript": "CorrectionSampleColumn"
+    },
+    {
+      "rust": "CorrectionSampleRow",
+      "typescript": "CorrectionSampleRow"
+    },
+    {
       "rust": "DateColumnPlan",
       "typescript": "DateColumnPlan"
     },

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { DatasetProfile, SafeCorrectionOptions, SafeCorrectionsPreview } from "../../bridge";
@@ -42,10 +42,14 @@ describe("PrepareProposal fill preview (RV17)", () => {
     const onPreview = vi.fn(() => new Promise<SafeCorrectionsPreview>((done) => { resolve = done; }));
     const onApply = renderProposal(onPreview);
 
-    expect(onPreview).not.toHaveBeenCalled();
+    // The first simulation only feeds the example rows: nothing waits for it.
+    expect(onPreview).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Aplicar 1 cambio" })).not.toHaveAttribute("aria-disabled");
+    resolve({ removedRowCount: 1, imputedCellCount: 0, imputations: [], sample: { columns: [], rows: [] } });
+    await waitFor(() => expect(screen.queryByText("Calculando el resultado…")).not.toBeInTheDocument());
     fireEvent.click(screen.getByLabelText("Rellenar 3 nulos en 1 columna"));
 
-    expect(onPreview).toHaveBeenCalledWith(expect.objectContaining({
+    expect(onPreview).toHaveBeenLastCalledWith(expect.objectContaining({
       removeDuplicates: true,
       imputeMissing: true,
       imputeColumns: ["categoria"],
@@ -57,7 +61,7 @@ describe("PrepareProposal fill preview (RV17)", () => {
     expect(apply).toHaveAttribute("data-waiting");
 
     // The duplicate row held one of the gaps.
-    resolve({ removedRowCount: 1, imputedCellCount: 2, imputations: [{ column: "categoria", value: "A", cellCount: 2 }] });
+    resolve({ removedRowCount: 1, imputedCellCount: 2, imputations: [{ column: "categoria", value: "A", cellCount: 2 }], sample: { columns: [], rows: [] } });
     expect(await screen.findByLabelText("Rellenar 2 nulos en 1 columna")).toBeChecked();
     expect(apply).not.toHaveAttribute("aria-disabled");
     expect(apply).not.toHaveAttribute("data-waiting");
@@ -98,6 +102,7 @@ describe("PrepareProposal fill preview (RV17)", () => {
       removedRowCount: options.removeDuplicates ? 1 : 0,
       imputedCellCount: options.removeDuplicates ? 2 : 3,
       imputations: [{ column: "categoria", value: "A", cellCount: options.removeDuplicates ? 2 : 3 }],
+      sample: { columns: [], rows: [] },
     }));
     renderProposal(onPreview);
 
@@ -236,7 +241,7 @@ describe("PrepareProposal result", () => {
 
 describe("PrepareProposal duplicate count (FUN-12)", () => {
   it("counts the duplicates that trimming spaces creates, as the engine will remove them", async () => {
-    const onPreview = vi.fn(async () => ({ removedRowCount: 3, imputedCellCount: 0, imputations: [] }));
+    const onPreview = vi.fn(async () => ({ removedRowCount: 3, imputedCellCount: 0, imputations: [], sample: { columns: [], rows: [] } }));
     render(
       <PrepareProposal
         items={[
@@ -479,5 +484,62 @@ describe("PrepareProposal filas", () => {
     render(<PrepareProposal items={[rows[1]!]} columnCount={2} busy={false} canUndo={false} result={null}
       onApply={vi.fn()} onUndo={vi.fn()} onDismissResult={vi.fn()} />);
     expect(screen.getByRole("heading", { name: "1 cosa por corregir" })).toBeInTheDocument();
+  });
+});
+
+describe("«Así quedarán tus datos»", () => {
+  const sample = {
+    columns: [
+      { name: "ciudad", beforeType: "str", afterType: "str" },
+      { name: "total", beforeType: "str", afterType: "i64" },
+    ],
+    rows: [
+      { rowNumber: 1, before: ["Cali", "4"], after: ["Cali", "4"] },
+      { rowNumber: 7, before: [" Bogotá", "5"], after: ["Bogotá", "5"] },
+      { rowNumber: 1200, before: ["N/A", "6"], after: [null, "6"] },
+    ],
+  };
+  const answer = { removedRowCount: 0, imputedCellCount: 0, imputations: [], sample };
+
+  it("enseña filas reales, marca las celdas que cambian y dice el valor de antes", async () => {
+    renderProposal(() => Promise.resolve(answer));
+
+    const table = await screen.findByRole("table");
+    expect(screen.getByText(/3 filas de ejemplo/)).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: /total/ })).toHaveTextContent("Texto → Entero");
+    const changed = table.querySelectorAll(".cleaned-preview__changed");
+    expect(changed).toHaveLength(2);
+    expect(changed[0]).toHaveTextContent("Bogotá (cambia; antes: « Bogotá»)");
+    expect(changed[1]).toHaveTextContent("antes: «N/A»");
+  });
+
+  it("simula de una en una: varios clics seguidos solo piden la última selección", async () => {
+    const pending: Array<() => void> = [];
+    const onPreview = vi.fn<(options: SafeCorrectionOptions) => Promise<SafeCorrectionsPreview>>(() => new Promise<SafeCorrectionsPreview>((done) => { pending.push(() => done(answer)); }));
+    renderProposal(onPreview);
+    const duplicates = screen.getByLabelText("Quitar 1 fila duplicada");
+    fireEvent.click(duplicates);
+    fireEvent.click(duplicates);
+    fireEvent.click(duplicates);
+    expect(onPreview).toHaveBeenCalledOnce();
+
+    pending[0]?.();
+    await waitFor(() => expect(onPreview).toHaveBeenCalledTimes(2));
+    expect(onPreview).toHaveBeenLastCalledWith(expect.objectContaining({ removeDuplicates: false }));
+    pending[1]?.();
+    await waitFor(() => expect(screen.getByRole("region", { name: "Así quedarán tus datos" })).not.toHaveAttribute("aria-busy"));
+    expect(onPreview).toHaveBeenCalledTimes(2);
+  });
+
+  it("sin simulación (archivo muy grande) no deja un hueco ni vuelve a montar la lista", async () => {
+    let reject!: (reason: Error) => void;
+    renderProposal(() => new Promise((_, fail) => { reject = fail; }));
+    const checkbox = screen.getByLabelText("Quitar 1 fila duplicada");
+    checkbox.focus();
+    expect(screen.getByText("Calculando el resultado…")).toBeInTheDocument();
+
+    reject(new Error("No disponible para archivos grandes."));
+    await waitFor(() => expect(screen.queryByText("Así quedarán tus datos")).not.toBeInTheDocument());
+    expect(checkbox).toHaveFocus();
   });
 });

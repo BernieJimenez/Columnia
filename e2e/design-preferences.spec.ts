@@ -9,21 +9,21 @@ test("abre preferencias con un clic y conserva el tema del sistema", async ({ pa
   await expect(panel).toHaveAttribute("open", "");
   await expect(page.getByRole("group", { name: "Tema de la interfaz" })).toBeVisible();
 
-  const surface = () => page.locator(".workspace").evaluate((element) => getComputedStyle(element).backgroundColor);
+  const canvas = () => page.locator("body").evaluate((element) => getComputedStyle(element).backgroundColor);
   await page.getByRole("button", { name: "Oscuro", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect.poll(surface).toBe("rgb(27, 38, 42)");
+  await expect.poll(canvas).toBe("rgb(16, 23, 26)");
 
   await page.getByRole("button", { name: "Claro", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  await expect.poll(surface).toBe("rgb(255, 255, 255)");
+  await expect.poll(canvas).toBe("rgb(238, 242, 239)");
 
   await page.getByRole("button", { name: "Sistema", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "system");
-  await expect.poll(surface).toBe("rgb(27, 38, 42)");
+  await expect.poll(canvas).toBe("rgb(16, 23, 26)");
 
   await page.emulateMedia({ colorScheme: "light" });
-  await expect.poll(surface).toBe("rgb(255, 255, 255)");
+  await expect.poll(canvas).toBe("rgb(238, 242, 239)");
 
   await trigger.focus();
   await page.keyboard.press("Enter");

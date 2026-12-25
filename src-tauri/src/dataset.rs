@@ -7585,6 +7585,10 @@ pub(super) struct SafeCorrectionPlanFrame {
     pub(super) imputed_cell_count: usize,
     /// What the imputation wrote, per column, after every earlier step.
     pub(super) imputations: Vec<ImputationPreview>,
+    /// For each row left in `frame`, its row in the source.
+    pub(super) kept_rows: Vec<usize>,
+    /// One flag per source row whose cells the plan changes.
+    pub(super) changed_rows: Vec<bool>,
 }
 
 /// One column the plan fills: the name the person saw, the value it receives
@@ -7605,6 +7609,105 @@ pub struct SafeCorrectionsPreview {
     removed_row_count: usize,
     imputed_cell_count: usize,
     imputations: Vec<ImputationPreview>,
+    sample: CorrectionSample,
+}
+
+/// How many rows the before-and-after sample carries.
+pub(super) const CORRECTION_SAMPLE_ROWS: usize = 12;
+/// How many rows are searched for values that only a type change rewrites.
+const CORRECTION_SAMPLE_SCAN: usize = 500;
+
+/// Real rows before and after a plan, in file order: the ones it changes first
+/// and, when they are fewer than the limit, the first untouched ones.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CorrectionSample {
+    pub(super) columns: Vec<CorrectionSampleColumn>,
+    pub(super) rows: Vec<CorrectionSampleRow>,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CorrectionSampleColumn {
+    pub(super) name: String,
+    pub(super) before_type: String,
+    pub(super) after_type: String,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CorrectionSampleRow {
+    /// One-based position in the current dataset.
+    pub(super) row_number: usize,
+    pub(super) before: Vec<Option<String>>,
+    pub(super) after: Vec<Option<String>>,
+}
+
+pub(super) fn correction_sample(
+    source: &DataFrame,
+    plan: &SafeCorrectionPlanFrame,
+    limit: usize,
+) -> Result<CorrectionSample, String> {
+    // A typed column can read differently («01/02/2026» as 2026-02-01). Comparing
+    // every value would cost as much as the plan, so only the first rows are read.
+    let near = plan.kept_rows.len().min(CORRECTION_SAMPLE_SCAN);
+    let mut reads_differently = vec![false; near];
+    for (before, after) in source.columns().iter().zip(plan.frame.columns()) {
+        if before.dtype() == after.dtype() {
+            continue;
+        }
+        for (kept_row, differs) in reads_differently.iter_mut().enumerate() {
+            let value = |column: &Column, row: usize| {
+                column
+                    .get(row)
+                    .map(preview_value)
+                    .map_err(|error| format!("No se pudo preparar la vista previa: {error}"))
+            };
+            *differs |= value(before, plan.kept_rows[kept_row])? != value(after, kept_row)?;
+        }
+    }
+    let is_changed = |kept_row: &usize| {
+        plan.changed_rows.get(plan.kept_rows[*kept_row]) == Some(&true)
+            || reads_differently.get(*kept_row) == Some(&true)
+    };
+    let mut picked = (0..plan.kept_rows.len())
+        .filter(is_changed)
+        .take(limit)
+        .collect::<Vec<_>>();
+    let missing = limit - picked.len();
+    picked.extend(
+        (0..plan.kept_rows.len())
+            .filter(|kept_row| !is_changed(kept_row))
+            .take(missing),
+    );
+    picked.sort_unstable();
+
+    let one_row = |frame: &DataFrame, row: usize| {
+        dataset_page(frame, row, 1).map(|page| page.rows.into_iter().next().unwrap_or_default())
+    };
+    let rows = picked
+        .into_iter()
+        .map(|kept_row| {
+            let source_row = plan.kept_rows[kept_row];
+            Ok(CorrectionSampleRow {
+                row_number: source_row + 1,
+                before: one_row(source, source_row)?,
+                after: one_row(&plan.frame, kept_row)?,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    // The plan never adds, drops or reorders columns, so they pair by position.
+    let columns = source
+        .columns()
+        .iter()
+        .zip(plan.frame.columns())
+        .map(|(before, after)| CorrectionSampleColumn {
+            name: before.name().to_string(),
+            before_type: before.dtype().to_string(),
+            after_type: after.dtype().to_string(),
+        })
+        .collect();
+    Ok(CorrectionSample { columns, rows })
 }
 
 /// Safe corrections plus the optional conservative imputation, as one candidate
@@ -7705,6 +7808,8 @@ pub(super) fn safe_corrected_plan_frame(
         dated_column_count,
         imputed_cell_count,
         imputations,
+        kept_rows: affected_rows.kept,
+        changed_rows: affected_rows.changed,
     })
 }
 
@@ -12824,6 +12929,7 @@ pub async fn preview_safe_corrections(
     normalize_column_names: bool,
     normalize_sentinels: Option<bool>,
     remove_duplicates: Option<bool>,
+    impute_missing: Option<bool>,
     impute_columns: Option<Vec<String>>,
     cast_columns: Option<Vec<String>>,
     date_columns: Option<Vec<DateColumnPlan>>,
@@ -12843,18 +12949,22 @@ pub async fn preview_safe_corrections(
             );
         }
         let frame = materialized_dataset_frame_with_cancel(dataset, || false)?;
+        // The plan reads its own handle: pages and other reads need not wait for it.
+        drop(current);
         let plan = safe_corrected_plan_frame(
             &frame,
             trim_text,
             normalize_column_names,
             normalize_sentinels.unwrap_or(false),
             remove_duplicates.unwrap_or(false),
-            true,
+            impute_missing.unwrap_or(false),
             impute_columns.as_deref(),
             cast_columns.as_deref(),
             date_columns.as_deref(),
         )?;
+        let sample = correction_sample(&frame, &plan, CORRECTION_SAMPLE_ROWS)?;
         Ok(SafeCorrectionsPreview {
+            sample,
             removed_row_count: plan.removed_row_count,
             imputed_cell_count: plan.imputed_cell_count,
             imputations: plan.imputations,

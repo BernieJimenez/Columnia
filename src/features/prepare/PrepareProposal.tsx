@@ -4,7 +4,9 @@ import type { DatasetProfile, SafeCorrectionOptions, SafeCorrectionsPreview } fr
 import { busyDescribedBy } from "../../busyReasons";
 import { plural } from "../../plural";
 import { CellText } from "../../components/CellText";
+import { Icon, type IconName } from "../../components/Icon";
 import { MissingValue } from "../../components/MissingValue";
+import { CleanedPreview } from "./CleanedPreview";
 import "./prepare.css";
 import {
   applyLabel,
@@ -45,7 +47,7 @@ interface PrepareProposalProps {
   canUndo: boolean;
   result: ProposalResult | null;
   onApply: (options: SafeCorrectionOptions) => void;
-  /** Simulates the selected chain so «Rellenar» announces exactly what it fills. */
+  /** Simulates the selected chain: what «Rellenar» fills and how the rows will look. */
   onPreview?: (options: SafeCorrectionOptions) => Promise<SafeCorrectionsPreview>;
   onUndo: () => void;
   onDismissResult: () => void;
@@ -109,6 +111,30 @@ function missingTotal(profile: DatasetProfile): number {
 
 const MAX_BEFORE_AFTER_ROWS = 8;
 
+const ITEM_ICONS: Record<ProposalItemId, IconName> = {
+  sentinels: "empty",
+  trim: "trim",
+  types: "number",
+  dates: "calendar",
+  duplicates: "copies",
+  impute: "fill",
+};
+
+const ITEM_TONES: Record<ProposalItemId, string> = {
+  sentinels: "graphite",
+  trim: "blue",
+  types: "violet",
+  dates: "red",
+  duplicates: "amber",
+  impute: "pink",
+};
+
+/** The title with its first figure stressed; a digit inside a «column name» is not a figure. */
+function stressFigure(title: string) {
+  const match = /^([^«\d]*)(\d[\d.]*)(.*)$/.exec(title);
+  return match ? <span>{match[1]}<strong>{match[2]}</strong>{match[3]}</span> : <span>{title}</span>;
+}
+
 export function PrepareProposal({
   items,
   columnCount,
@@ -152,20 +178,24 @@ export function PrepareProposal({
   // that (FUN-12).
   const dependsOnChain = (selection.impute && items.some((item) => item.id === "impute"))
     || (selection.duplicates && selection.trim && items.some((item) => item.id === "duplicates"));
-  const previewKey = onPreview && dependsOnChain
-    ? JSON.stringify(proposalOptions(items, selection, false, ambiguousDateOrder))
+  const previewKey = onPreview && items.length > 0 && !result
+    ? JSON.stringify([signature, proposalOptions(items, selection, false, ambiguousDateOrder)])
     : null;
   const [fills, setFills] = useState<{ key: string; preview: SafeCorrectionsPreview | null } | null>(null);
+  // One simulation at a time: each reads the whole dataset, so quick clicks only
+  // ask for the last selection once the running one ends.
+  const simulating = useRef(false);
   useEffect(() => {
-    if (previewKey === null || !onPreview) return;
-    let current = true;
-    onPreview(JSON.parse(previewKey) as SafeCorrectionOptions).then(
-      (preview) => { if (current) setFills({ key: previewKey, preview }); },
-      // Without a simulation the profile estimate stays visible.
-      () => { if (current) setFills({ key: previewKey, preview: null }); },
-    );
-    return () => { current = false; };
-  }, [previewKey, onPreview]);
+    if (previewKey === null || !onPreview || simulating.current || fills?.key === previewKey) return;
+    simulating.current = true;
+    const finish = (preview: SafeCorrectionsPreview | null) => {
+      simulating.current = false;
+      setFills({ key: previewKey, preview });
+    };
+    const [, options] = JSON.parse(previewKey) as [string, SafeCorrectionOptions];
+    // Without a simulation the profile estimate stays visible.
+    onPreview(options).then(finish, () => finish(null));
+  }, [previewKey, onPreview, fills]);
   // ACC-17: «Siguiente», «Atrás», «Personalizar» and «Aplicar» replace the
   // button just pressed; the new view's title takes the focus instead of
   // leaving it on the page body. Not on the first render, except for the
@@ -179,8 +209,10 @@ export function PrepareProposal({
     shownView.current = view;
     titleRef.current?.focus();
   }, [view]);
-  const fillsReady = previewKey === null || fills?.key === previewKey;
-  const preview = fillsReady && previewKey !== null ? fills?.preview ?? null : null;
+  const previewReady = previewKey === null || fills?.key === previewKey;
+  // Only the titles that depend on the chain wait for it; the rest apply at once.
+  const fillsReady = !dependsOnChain || previewReady;
+  const preview = dependsOnChain && previewReady && previewKey !== null ? fills?.preview ?? null : null;
   const titleOf = (item: ProposalItem) => (
     item.id === "impute" && !fillsReady
       ? "Rellenar nulos: calculando cuántos…"
@@ -416,7 +448,10 @@ export function PrepareProposal({
     );
   }
 
-  return (
+  // Without a simulation (a very large file) the list takes the whole width.
+  const sample = fills?.preview?.sample ?? null;
+  const showsSample = previewKey !== null && (sample !== null || fills === null);
+  const proposal = (
     <section className="prepare-proposal" aria-labelledby="prepare-proposal-title">
       <h3 id="prepare-proposal-title" ref={titleRef} tabIndex={-1} className="prepare-proposal__title">
         {items.length === 1 ? "1 cosa por corregir" : `${items.length} cosas por corregir`}
@@ -440,7 +475,7 @@ export function PrepareProposal({
                   aria-describedby={busyDescribedBy(disabled, described || undefined)}
                   onChange={(event) => setSelection((previous) => ({ ...previous, [item.id]: event.target.checked }))}
                 />
-                <label htmlFor={`prepare-item-${item.id}`}>{title}</label>
+                <label htmlFor={`prepare-item-${item.id}`}><span className="icon-tile" data-tone={ITEM_TONES[item.id]} aria-hidden="true"><Icon name={ITEM_ICONS[item.id]} /></span>{stressFigure(title)}</label>
                 <button
                   type="button"
                   className="prepare-proposal__link"
@@ -491,5 +526,12 @@ export function PrepareProposal({
         )}
       </div>
     </section>
+  );
+  // The wrapper is always there: the list must not remount, and lose the focus, when the table leaves.
+  return (
+    <div className="prepare-board">
+      {proposal}
+      {showsSample && <CleanedPreview sample={sample} updating={!previewReady} />}
+    </div>
   );
 }

@@ -31,6 +31,7 @@ import {
   type SavedRecipe,
   type SqlServerScriptOptions,
 } from "../../bridge";
+import { Icon, type IconName } from "../../components/Icon";
 import { OperationProgressView } from "../../components/OperationProgressView";
 import { ROW_AUDIT_COLUMN } from "../../rowAudit";
 import { DEFAULT_SQL_SERVER_SCRIPT, SqlServerScriptTarget } from "./SqlServerScriptTarget";
@@ -84,6 +85,8 @@ const ReportDesigner = lazy(async () => {
   return { default: module.ReportDesigner };
 });
 import "./delivery.css";
+
+const DESTINATION_ICONS: Record<DeliveryDestination, IconName> = { file: "file", sqlserver: "database", powerbi: "chart", database: "table" };
 
 interface DeliveryPhaseProps {
   dataset: DatasetPreview;
@@ -958,7 +961,7 @@ export function DeliveryPhase({
                   checked={destination === option.id}
                   onChange={() => chooseDestination(option.id)}
                 />
-                {option.label}
+                <Icon name={DESTINATION_ICONS[option.id]} size={18} />{option.label}
               </label>
             ))}
           </div>

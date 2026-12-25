@@ -2,8 +2,9 @@
 
 Esta guía documenta el lenguaje visual que ya existe en la aplicación: sirve
 para que cambios y contribuciones nuevas conserven la misma jerarquía, claridad
-y accesibilidad. El shell actual (barra lateral oscura en todos los temas, barra
-superior con el dataset y trabajo a todo el ancho) es del 2026-10-30; sus
+y accesibilidad. El shell actual (barra lateral flotante, barra
+superior con el dataset y trabajo a todo el ancho) es del 2026-10-30 y su
+acabado actual, inspirado en macOS, del 2026-12-25; sus
 estilos viven en `src/shell.css`.
 
 ## Personalidad
@@ -62,7 +63,7 @@ Los tokens de `src/styles.css` son la fuente de verdad:
 | Uso | Token principal |
 | --- | --- |
 | Fondo de aplicación | `--canvas` |
-| Barra lateral (oscura en todos los temas) | `--sidebar-surface` y los tokens de `.app-sidebar` |
+| Barra lateral flotante | `--sidebar-surface` y los tokens de `.app-sidebar` |
 | Contenido | `--surface`, `--surface-subtle`, `--surface-raised` |
 | Texto | `--text-primary`, `--text-secondary` |
 | Separación | `--border-subtle` |
@@ -76,35 +77,27 @@ reserva para selección actual, foco y acción principal. El color nunca es la
 
 ### Barra lateral
 
-La barra lateral es oscura en todos los temas, también en el claro:
-`.app-sidebar` redefine sus propios tokens y el resto de la
-aplicación no los ve. Los valores salen de dos sitios:
+La barra flota sobre el fondo, con las esquinas a 20 px y un borde fino. Es
+clara en los temas claros y oscura en el oscuro. `.app-sidebar` define sus
+propios tokens, que el resto de la aplicación no ve:
 
-- La regla base `.app-sidebar` de `src/workflow-styles.css` sirve a los temas
-  claro y oscuro (la barra es la misma en los dos): `--sidebar-surface` #142d33,
-  `--surface` #20383e (etapa actual), `--surface-subtle` #243e44,
-  `--surface-raised` #29474c (hover), `--border-subtle` #3a5157,
-  `--text-primary` #e8f0ed, `--text-secondary` #b7c8c5, `--accent` #9cdebd,
-  `--danger` #f4a39b, `--disabled-text` #a5b8b5 y `--focus-ring` #efba70.
-- Los bloques `:root[data-theme="…"] .app-sidebar` de `src/styles.css` tiñen la
-  barra en Papel, Océano y Slate: cambian `--sidebar-surface`, `--surface`,
-  `--surface-subtle`, `--surface-raised`, `--border-subtle`, `--control-border` y
-  `--accent`; los textos, el rojo y el foco siguen los de la regla base. Los
-  fondos son #332a25 (Papel), #102f3b (Océano) y #242c34 (Slate).
-- Los `--sidebar-surface` de `:root` en el tema claro (#ecf0ec) y en el oscuro
-  (#101a1d) no llegan a pintarse: la regla base de la barra los sustituye. El
-  fondo real de la barra en esos dos temas es #142d33.
+- La regla base de `src/workflow-styles.css` sirve al tema claro.
+- `:root[data-resolved-theme="dark"] .app-sidebar` y los bloques
+  `:root[data-theme="…"] .app-sidebar` de `src/styles.css` la cambian en
+  Oscuro, Papel, Océano y Slate.
+- El paso actual va relleno (`--action-top` a `--action-fill`, texto
+  `--on-action`). Los pasos terminados llevan ✓.
 - Con `forced-colors` la barra usa colores del sistema (`Canvas`, `CanvasText`,
   `Highlight`; `src/workflow-styles.css`, bloque `forced-colors`).
 
 La tabla de contraste incluye, por tema, texto principal y secundario sobre la
-barra, el texto sobre la etapa actual (`--surface` dentro de la barra), el
+barra y sobre sus paneles (`--surface` dentro de la barra), el
 acento y el anillo de foco.
 
 ## Tipografía
 
-- Títulos y rótulos de navegación: `--font-display`, actualmente Bahnschrift con
-  fallbacks Aptos Display y Segoe UI.
+- Títulos y rótulos de navegación: `--font-display`, actualmente Segoe UI Variable Display
+  con fallbacks Aptos Display y Segoe UI.
 - Cuerpo, formularios y tablas: `--font-body`, actualmente Aptos con fallbacks
   Segoe UI Variable Text y Segoe UI.
 - El texto base es de 16 CSS px. Las notas, tablas, rótulos y metadatos usan
@@ -117,16 +110,35 @@ acento y el anillo de foco.
 - Usa layout, proximidad y encabezados antes de añadir contenedores.
 - Una tarjeta solo se justifica cuando representa una unidad seleccionable,
   repetible o con estado propio.
-- Evita mosaicos de tarjetas, iconos ornamentales, pills decorativas, gradientes,
-  sombras expresivas y radios grandes uniformes.
+- El área de trabajo es el lienzo (`--canvas`); cada unidad de trabajo es una
+  tarjeta (`--surface`, `--radius-card`, `--shadow-card`) y nunca hay una
+  tarjeta dentro de otra: los grupos de dentro usan `--surface-subtle` y
+  `--radius-control`. La lista de tarjetas está en «Surfaces and controls» de
+  `src/shell.css`; una pantalla nueva se añade ahí.
+- Radios: botones en cápsula (`--radius-button`), `--radius-control` 10 px y
+  `--radius-card` 16 px. Tres sombras (`--shadow-control`, `--shadow-card`,
+  `--shadow-overlay`). Sin franjas laterales de color en avisos o tarjetas.
+- El fondo (`body`) lleva dos luces suaves con el tono del tema; el velo de la
+  barra superior repite el mismo fondo para que no se note el corte.
+- Los iconos salen de una sola familia (`src/components/Icon.tsx`: 24 px, trazo
+  de 1,75) y siempre acompañan a su texto; `.icon-tile` es su ficha teñida.
+- Botones: uno relleno por vista (`.primary-action`), los demás elevados sobre
+  blanco con un borde fino (`--hairline`) y las acciones menores como enlace.
+  El borde fino no llega a 3:1 a propósito: el texto identifica el botón. Los
+  campos sí conservan `--control-border`. Una sola regla de `src/shell.css` les
+  da forma a todos y miden al menos 44 px de alto.
+- El menú «Más» es translúcido y rellena la entrada señalada; con
+  `prefers-reduced-transparency` es opaco.
+- Cada tipo de cambio de la propuesta tiene su color (`.icon-tile[data-tone]`),
+  siempre junto a su texto.
 - Los botones primarios representan la siguiente acción segura; las acciones
   destructivas conservan texto explícito y confirmación.
 - Los controles deshabilitados explican el requisito faltante de forma visible,
-  no solo mediante tooltip. Un botón deshabilitado del área de trabajo se
-  dibuja con borde discontinuo y fondo transparente, nunca como bloque gris.
+  no solo mediante tooltip. Un botón deshabilitado conserva
+  su forma, apagado y sin sombra (`--disabled-surface`, `--disabled-text`).
 - Una elección que cambia todo lo que sigue (de dónde vienen los datos en
   Cargar, a dónde va la copia en Entregar) se hace con tarjetas de opción
-  (`.choice-card`: radio, nombre y una línea de descripción) y debajo solo
+  (radio, icono y nombre) y debajo solo
   aparece lo de la opción elegida. Los formatos de esa opción van en un
   selector con la descripción del elegido debajo.
 - Antes de una acción que saca datos del equipo, un resumen en pocas líneas
@@ -156,7 +168,7 @@ acento y el anillo de foco.
   línea de estado lo dice. Los motivos de campo («Indica el servidor.») salen
   al salir del campo o cambiarlo, o cuando Entregar intenta usar la conexión;
   un formulario sin tocar solo muestra la guía general.
-- Con el foco de teclado, el anillo `--focus-ring` rodea la `.choice-card`
+- Con el foco de teclado, el anillo `--focus-ring` rodea la opción
   entera (`:has(input:focus-visible)`), no solo el radio; en forced-colors es
   `Highlight`.
 - Las etiquetas y leyendas de los diálogos van en escala secundaria (.875rem,
@@ -211,7 +223,7 @@ Automatizar y Preparar para BI no aparecen hasta que tengan interfaz.
 ## Pantallas del flujo
 
 **Cargar** (`src/features/load/LoadPhase.tsx`, `load.css`), «Abre tus datos»,
-pregunta de dónde vienen con una línea de radios: Archivo, Base de datos y
+pregunta de dónde vienen con un selector de segmentos (radios, `.load-sources`): Archivo, Base de datos y
 Proyecto guardado. Una opción solo aparece si su panel existe y, con una sola, no
 se muestran. Los ejemplos van en un plegable «Datos de ejemplo».
 
@@ -228,8 +240,9 @@ Debajo va lo de la opción elegida: para Archivo, la zona de selección
 puede arrastrar un archivo y los formatos admitidos) y, en un plegable
 `.load-secondary`, los archivos recientes; «Elegir archivo» se abre también con
 Ctrl+O (`aria-keyshortcuts`) mientras Archivo está activo, salvo con el foco en un
-campo de texto o en un diálogo. `.load-brief` lleva borde sólido
-`--border-subtle`, no discontinuo: el archivo se puede soltar en toda la ventana.
+campo de texto o en un diálogo. `.load-brief` va centrada y lleva borde
+`--control-border` discontinuo, el único de la app, aunque el archivo se puede soltar
+en toda la ventana.
 Con un dataset ya cargado, la cabecera lleva el nombre, sus cifras y a la derecha
 la única acción primaria, «Continuar a Limpiar»; el pie de navegación no se
 dibuja en Cargar para no repetirla. Debajo, un h3 «Cambiar de datos» precede a
@@ -263,6 +276,12 @@ pantalla donde se abre un archivo. Muestra una sola cosa: la propuesta
 (`PrepareProposal.tsx`), «N cosas por corregir», una fila con casilla por cambio
 y «Ver» para su explicación y su antes y después. Hay una acción primaria
 («Aplicar N cambios») y «Personalizar paso a paso», que pregunta de uno en uno.
+Al lado, «Así quedarán tus datos» (`CleanedPreview.tsx`) enseña hasta 12 filas
+reales que el motor simula con la misma cadena que «Aplicar»: marca con
+`--changed` y negrita las celdas que cambian, dice en la cabecera el cambio de
+tipo y el valor de antes en el título y para lectores de pantalla. Son filas de
+ejemplo y lo dice. En un archivo muy grande no hay simulación y la lista ocupa
+todo el ancho; en una columna estrecha la tabla pasa debajo.
 Lo que Columnia no corrige sola (nulos sin rellenar, datos personales, coma
 decimal, valores no finitos) va en un plegable, «N cosas que decides tú». Al
 aplicar, la propuesta se sustituye por el resultado, con las cifras que
@@ -384,7 +403,7 @@ Limpiar»; se ocultan «Personalizar», la pista y el pie. El valor nulo se llam
 la cuadrícula pasa a una columna.
 
 **Entregar** (`src/features/delivery/`, `delivery.css`), «Guarda una copia»,
-cabe en una pantalla y va en una columna de hasta 760 CSS px: destino y formato
+cabe en una pantalla y va en una columna de hasta 60 rem: destino y formato
 en una fila; «Calidad», una línea que dice qué se comprobará y se despliega con
 «Cambiar» (validar o exportar sin validar, reglas e «Importar o guardar
 reglas»); los datos personales, solo si se detectan, con su protección o su
@@ -450,7 +469,7 @@ numerado. El término es «incumplimientos»; también «comprobación previa»,
 
 Puntos de corte del shell (`src/shell.css`, salvo que se indique otro archivo):
 
-- Limpiar y Entregar son siempre una columna; Entregar mide hasta 760 CSS px y no
+- Limpiar y Entregar son siempre una columna; Entregar mide hasta 60 rem y no
   tiene nada fijo.
 - 901 a 1100: `.load-brief` reduce la ilustración a 100 px
   (`src/workflow-styles.css`).
@@ -490,25 +509,31 @@ Puntos de corte del shell (`src/shell.css`, salvo que se indique otro archivo):
 <!-- contrast-table:start -->
 | Tema | Color | Fondo | Contraste | Mínimo |
 | --- | --- | --- | ---: | ---: |
-| `:root` | `--text-primary` #202e31 | `--canvas` #f5f5f1 | 12.84:1 | 4.5:1 |
+| `:root` | `--text-primary` #202e31 | `--canvas` #eef2ef | 12.42:1 | 4.5:1 |
 | `:root` | `--text-primary` #202e31 | `--surface` #ffffff | 14.03:1 | 4.5:1 |
 | `:root` | `--text-secondary` #536469 | `--surface` #ffffff | 6.19:1 | 4.5:1 |
 | `:root` | `--accent` #176d62 | `--surface` #ffffff | 6.18:1 | 4.5:1 |
 | `:root` | `--danger` #b5463c | `--surface` #ffffff | 5.38:1 | 4.5:1 |
+| `:root` | `--on-action` #ffffff | `--action-fill` #176d62 | 6.18:1 | 4.5:1 |
+| `:root` | `--on-action` #ffffff | `--action-top` #21796d | 5.22:1 | 4.5:1 |
 | `:root` | `--control-border` #7d8b8e | `--surface` #ffffff | 3.53:1 | 3:1 |
-| `:root` | `--control-border` #7d8b8e | `--canvas` #f5f5f1 | 3.23:1 | 3:1 |
-| `:root[data-resolved-theme="dark"]` | `--text-primary` #e5edeb | `--canvas` #141c1f | 14.52:1 | 4.5:1 |
+| `:root` | `--control-border` #7d8b8e | `--canvas` #eef2ef | 3.12:1 | 3:1 |
+| `:root[data-resolved-theme="dark"]` | `--text-primary` #e5edeb | `--canvas` #10171a | 15.22:1 | 4.5:1 |
 | `:root[data-resolved-theme="dark"]` | `--text-primary` #e5edeb | `--surface` #1b262a | 13.00:1 | 4.5:1 |
 | `:root[data-resolved-theme="dark"]` | `--text-secondary` #b3c3c1 | `--surface` #1b262a | 8.47:1 | 4.5:1 |
 | `:root[data-resolved-theme="dark"]` | `--accent` #84d7bd | `--surface` #1b262a | 9.16:1 | 4.5:1 |
 | `:root[data-resolved-theme="dark"]` | `--danger` #f08a82 | `--surface` #1b262a | 6.38:1 | 4.5:1 |
+| `:root[data-resolved-theme="dark"]` | `--on-action` #ffffff | `--action-fill` #226e61 | 6.05:1 | 4.5:1 |
+| `:root[data-resolved-theme="dark"]` | `--on-action` #ffffff | `--action-top` #2a7d6f | 4.93:1 | 4.5:1 |
 | `:root[data-resolved-theme="dark"]` | `--control-border` #718385 | `--surface` #1b262a | 3.90:1 | 3:1 |
-| `:root[data-resolved-theme="dark"]` | `--control-border` #718385 | `--canvas` #141c1f | 4.35:1 | 3:1 |
+| `:root[data-resolved-theme="dark"]` | `--control-border` #718385 | `--canvas` #10171a | 4.56:1 | 3:1 |
 | `:root[data-theme="paper"]` | `--text-primary` #342b24 | `--canvas` #f3ecdf | 11.78:1 | 4.5:1 |
 | `:root[data-theme="paper"]` | `--text-primary` #342b24 | `--surface` #fffaf0 | 13.31:1 | 4.5:1 |
 | `:root[data-theme="paper"]` | `--text-secondary` #67574a | `--surface` #fffaf0 | 6.64:1 | 4.5:1 |
 | `:root[data-theme="paper"]` | `--accent` #9a4f2e | `--surface` #fffaf0 | 5.71:1 | 4.5:1 |
 | `:root[data-theme="paper"]` | `--danger` #ad3f38 | `--surface` #fffaf0 | 5.69:1 | 4.5:1 |
+| `:root[data-theme="paper"]` | `--on-action` #ffffff | `--action-fill` #9a4f2e | 5.95:1 | 4.5:1 |
+| `:root[data-theme="paper"]` | `--on-action` #ffffff | `--action-top` #a45736 | 5.26:1 | 4.5:1 |
 | `:root[data-theme="paper"]` | `--control-border` #8f7f6e | `--surface` #fffaf0 | 3.72:1 | 3:1 |
 | `:root[data-theme="paper"]` | `--control-border` #8f7f6e | `--canvas` #f3ecdf | 3.29:1 | 3:1 |
 | `:root[data-theme="ocean"]` | `--text-primary` #17313a | `--canvas` #edf4f6 | 12.28:1 | 4.5:1 |
@@ -516,6 +541,8 @@ Puntos de corte del shell (`src/shell.css`, salvo que se indique otro archivo):
 | `:root[data-theme="ocean"]` | `--text-secondary` #496772 | `--surface` #fbfeff | 5.98:1 | 4.5:1 |
 | `:root[data-theme="ocean"]` | `--accent` #076f85 | `--surface` #fbfeff | 5.72:1 | 4.5:1 |
 | `:root[data-theme="ocean"]` | `--danger` #b74343 | `--surface` #fbfeff | 5.32:1 | 4.5:1 |
+| `:root[data-theme="ocean"]` | `--on-action` #ffffff | `--action-fill` #087b91 | 4.94:1 | 4.5:1 |
+| `:root[data-theme="ocean"]` | `--on-action` #ffffff | `--action-top` #0a7d94 | 4.80:1 | 4.5:1 |
 | `:root[data-theme="ocean"]` | `--control-border` #708a94 | `--surface` #fbfeff | 3.60:1 | 3:1 |
 | `:root[data-theme="ocean"]` | `--control-border` #708a94 | `--canvas` #edf4f6 | 3.28:1 | 3:1 |
 | `:root[data-theme="slate"]` | `--text-primary` #202a33 | `--canvas` #eef0f2 | 12.76:1 | 4.5:1 |
@@ -523,44 +550,65 @@ Puntos de corte del shell (`src/shell.css`, salvo que se indique otro archivo):
 | `:root[data-theme="slate"]` | `--text-secondary` #56636e | `--surface` #fcfdfe | 6.05:1 | 4.5:1 |
 | `:root[data-theme="slate"]` | `--accent` #426c8a | `--surface` #fcfdfe | 5.51:1 | 4.5:1 |
 | `:root[data-theme="slate"]` | `--danger` #aa4646 | `--surface` #fcfdfe | 5.61:1 | 4.5:1 |
+| `:root[data-theme="slate"]` | `--on-action` #ffffff | `--action-fill` #426c8a | 5.61:1 | 4.5:1 |
+| `:root[data-theme="slate"]` | `--on-action` #ffffff | `--action-top` #4a7492 | 4.99:1 | 4.5:1 |
 | `:root[data-theme="slate"]` | `--control-border` #7c8790 | `--surface` #fcfdfe | 3.60:1 | 3:1 |
 | `:root[data-theme="slate"]` | `--control-border` #7c8790 | `--canvas` #eef0f2 | 3.21:1 | 3:1 |
-| `:root[data-theme="paper"] .app-sidebar` | `--accent` #f1b38e | `--surface` #4a3b32 | 5.90:1 | 4.5:1 |
-| `:root[data-theme="paper"] .app-sidebar` | `--control-border` #9c8f86 | `--surface` #4a3b32 | 3.41:1 | 3:1 |
-| `:root[data-theme="ocean"] .app-sidebar` | `--accent` #8edced | `--surface` #1b4352 | 6.90:1 | 4.5:1 |
-| `:root[data-theme="ocean"] .app-sidebar` | `--control-border` #839da5 | `--surface` #1b4352 | 3.72:1 | 3:1 |
-| `:root[data-theme="slate"] .app-sidebar` | `--accent` #acd2eb | `--surface` #35424d | 6.46:1 | 4.5:1 |
-| `:root[data-theme="slate"] .app-sidebar` | `--control-border` #8d979f | `--surface` #35424d | 3.46:1 | 3:1 |
-| `.app-sidebar (light)` | `--text-primary` #e8f0ed | `--sidebar-surface` #142d33 | 12.47:1 | 4.5:1 |
-| `.app-sidebar (light)` | `--text-secondary` #b7c8c5 | `--sidebar-surface` #142d33 | 8.32:1 | 4.5:1 |
-| `.app-sidebar (light)` | `--accent` #9cdebd | `--sidebar-surface` #142d33 | 9.36:1 | 4.5:1 |
-| `.app-sidebar (light)` | `--text-primary` #e8f0ed | `--surface` #20383e | 10.68:1 | 4.5:1 |
-| `.app-sidebar (light)` | `--text-secondary` #b7c8c5 | `--surface` #20383e | 7.12:1 | 4.5:1 |
-| `.app-sidebar (light)` | `--focus-ring` #efba70 | `--sidebar-surface` #142d33 | 8.21:1 | 3:1 |
-| `.app-sidebar (dark)` | `--text-primary` #e8f0ed | `--sidebar-surface` #142d33 | 12.47:1 | 4.5:1 |
-| `.app-sidebar (dark)` | `--text-secondary` #b7c8c5 | `--sidebar-surface` #142d33 | 8.32:1 | 4.5:1 |
-| `.app-sidebar (dark)` | `--accent` #9cdebd | `--sidebar-surface` #142d33 | 9.36:1 | 4.5:1 |
-| `.app-sidebar (dark)` | `--text-primary` #e8f0ed | `--surface` #20383e | 10.68:1 | 4.5:1 |
-| `.app-sidebar (dark)` | `--text-secondary` #b7c8c5 | `--surface` #20383e | 7.12:1 | 4.5:1 |
-| `.app-sidebar (dark)` | `--focus-ring` #efba70 | `--sidebar-surface` #142d33 | 8.21:1 | 3:1 |
-| `.app-sidebar (paper)` | `--text-primary` #e8f0ed | `--sidebar-surface` #332a25 | 12.09:1 | 4.5:1 |
-| `.app-sidebar (paper)` | `--text-secondary` #b7c8c5 | `--sidebar-surface` #332a25 | 8.06:1 | 4.5:1 |
-| `.app-sidebar (paper)` | `--accent` #f1b38e | `--sidebar-surface` #332a25 | 7.73:1 | 4.5:1 |
-| `.app-sidebar (paper)` | `--text-primary` #e8f0ed | `--surface` #4a3b32 | 9.23:1 | 4.5:1 |
-| `.app-sidebar (paper)` | `--text-secondary` #b7c8c5 | `--surface` #4a3b32 | 6.16:1 | 4.5:1 |
-| `.app-sidebar (paper)` | `--focus-ring` #efba70 | `--sidebar-surface` #332a25 | 7.96:1 | 3:1 |
-| `.app-sidebar (ocean)` | `--text-primary` #e8f0ed | `--sidebar-surface` #102f3b | 12.15:1 | 4.5:1 |
-| `.app-sidebar (ocean)` | `--text-secondary` #b7c8c5 | `--sidebar-surface` #102f3b | 8.10:1 | 4.5:1 |
-| `.app-sidebar (ocean)` | `--accent` #8edced | `--sidebar-surface` #102f3b | 9.12:1 | 4.5:1 |
-| `.app-sidebar (ocean)` | `--text-primary` #e8f0ed | `--surface` #1b4352 | 9.19:1 | 4.5:1 |
-| `.app-sidebar (ocean)` | `--text-secondary` #b7c8c5 | `--surface` #1b4352 | 6.13:1 | 4.5:1 |
-| `.app-sidebar (ocean)` | `--focus-ring` #efba70 | `--sidebar-surface` #102f3b | 8.00:1 | 3:1 |
-| `.app-sidebar (slate)` | `--text-primary` #e8f0ed | `--sidebar-surface` #242c34 | 12.20:1 | 4.5:1 |
-| `.app-sidebar (slate)` | `--text-secondary` #b7c8c5 | `--sidebar-surface` #242c34 | 8.14:1 | 4.5:1 |
-| `.app-sidebar (slate)` | `--accent` #acd2eb | `--sidebar-surface` #242c34 | 8.87:1 | 4.5:1 |
-| `.app-sidebar (slate)` | `--text-primary` #e8f0ed | `--surface` #35424d | 8.89:1 | 4.5:1 |
-| `.app-sidebar (slate)` | `--text-secondary` #b7c8c5 | `--surface` #35424d | 5.93:1 | 4.5:1 |
-| `.app-sidebar (slate)` | `--focus-ring` #efba70 | `--sidebar-surface` #242c34 | 8.03:1 | 3:1 |
+| `:root[data-resolved-theme="dark"] .app-sidebar` | `--text-primary` #e5edeb | `--surface` #1b262a | 13.00:1 | 4.5:1 |
+| `:root[data-resolved-theme="dark"] .app-sidebar` | `--text-secondary` #b3c3c1 | `--surface` #1b262a | 8.47:1 | 4.5:1 |
+| `:root[data-resolved-theme="dark"] .app-sidebar` | `--accent` #84d7bd | `--surface` #1b262a | 9.16:1 | 4.5:1 |
+| `:root[data-resolved-theme="dark"] .app-sidebar` | `--danger` #f4a39b | `--surface` #1b262a | 7.78:1 | 4.5:1 |
+| `:root[data-resolved-theme="dark"] .app-sidebar` | `--control-border` #7d8f91 | `--surface` #1b262a | 4.58:1 | 3:1 |
+| `:root[data-theme="paper"] .app-sidebar` | `--text-primary` #342b24 | `--surface` #fffaf0 | 13.31:1 | 4.5:1 |
+| `:root[data-theme="paper"] .app-sidebar` | `--text-secondary` #5f4f43 | `--surface` #fffaf0 | 7.51:1 | 4.5:1 |
+| `:root[data-theme="paper"] .app-sidebar` | `--accent` #94491f | `--surface` #fffaf0 | 6.25:1 | 4.5:1 |
+| `:root[data-theme="paper"] .app-sidebar` | `--danger` #a83a33 | `--surface` #fffaf0 | 6.08:1 | 4.5:1 |
+| `:root[data-theme="paper"] .app-sidebar` | `--control-border` #8a7a69 | `--surface` #fffaf0 | 3.98:1 | 3:1 |
+| `:root[data-theme="ocean"] .app-sidebar` | `--text-primary` #17313a | `--surface` #fbfeff | 13.48:1 | 4.5:1 |
+| `:root[data-theme="ocean"] .app-sidebar` | `--text-secondary` #42606b | `--surface` #fbfeff | 6.65:1 | 4.5:1 |
+| `:root[data-theme="ocean"] .app-sidebar` | `--accent` #076f85 | `--surface` #fbfeff | 5.72:1 | 4.5:1 |
+| `:root[data-theme="ocean"] .app-sidebar` | `--danger` #b03c3c | `--surface` #fbfeff | 5.82:1 | 4.5:1 |
+| `:root[data-theme="ocean"] .app-sidebar` | `--control-border` #6b858f | `--surface` #fbfeff | 3.85:1 | 3:1 |
+| `:root[data-theme="slate"] .app-sidebar` | `--text-primary` #202a33 | `--surface` #fcfdfe | 14.32:1 | 4.5:1 |
+| `:root[data-theme="slate"] .app-sidebar` | `--text-secondary` #4f5c67 | `--surface` #fcfdfe | 6.74:1 | 4.5:1 |
+| `:root[data-theme="slate"] .app-sidebar` | `--accent` #3f6885 | `--surface` #fcfdfe | 5.84:1 | 4.5:1 |
+| `:root[data-theme="slate"] .app-sidebar` | `--danger` #a34040 | `--surface` #fcfdfe | 6.13:1 | 4.5:1 |
+| `:root[data-theme="slate"] .app-sidebar` | `--control-border` #78838c | `--surface` #fcfdfe | 3.80:1 | 3:1 |
+| `.app-sidebar (light)` | `--text-primary` #17272a | `--sidebar-surface` #f4faf8 | 14.61:1 | 4.5:1 |
+| `.app-sidebar (light)` | `--text-secondary` #46575b | `--sidebar-surface` #f4faf8 | 7.16:1 | 4.5:1 |
+| `.app-sidebar (light)` | `--accent` #176d62 | `--sidebar-surface` #f4faf8 | 5.85:1 | 4.5:1 |
+| `.app-sidebar (light)` | `--danger` #a93e35 | `--surface` #ffffff | 6.13:1 | 4.5:1 |
+| `.app-sidebar (light)` | `--text-primary` #17272a | `--surface` #ffffff | 15.44:1 | 4.5:1 |
+| `.app-sidebar (light)` | `--text-secondary` #46575b | `--surface` #ffffff | 7.57:1 | 4.5:1 |
+| `.app-sidebar (light)` | `--focus-ring` #a35f10 | `--sidebar-surface` #f4faf8 | 4.73:1 | 3:1 |
+| `.app-sidebar (dark)` | `--text-primary` #e5edeb | `--sidebar-surface` #1a2529 | 13.16:1 | 4.5:1 |
+| `.app-sidebar (dark)` | `--text-secondary` #b3c3c1 | `--sidebar-surface` #1a2529 | 8.57:1 | 4.5:1 |
+| `.app-sidebar (dark)` | `--accent` #84d7bd | `--sidebar-surface` #1a2529 | 9.28:1 | 4.5:1 |
+| `.app-sidebar (dark)` | `--danger` #f4a39b | `--surface` #1b262a | 7.78:1 | 4.5:1 |
+| `.app-sidebar (dark)` | `--text-primary` #e5edeb | `--surface` #1b262a | 13.00:1 | 4.5:1 |
+| `.app-sidebar (dark)` | `--text-secondary` #b3c3c1 | `--surface` #1b262a | 8.47:1 | 4.5:1 |
+| `.app-sidebar (dark)` | `--focus-ring` #efba70 | `--sidebar-surface` #1a2529 | 8.90:1 | 3:1 |
+| `.app-sidebar (paper)` | `--text-primary` #342b24 | `--sidebar-surface` #fbf4e8 | 12.66:1 | 4.5:1 |
+| `.app-sidebar (paper)` | `--text-secondary` #5f4f43 | `--sidebar-surface` #fbf4e8 | 7.15:1 | 4.5:1 |
+| `.app-sidebar (paper)` | `--accent` #94491f | `--sidebar-surface` #fbf4e8 | 5.94:1 | 4.5:1 |
+| `.app-sidebar (paper)` | `--danger` #a83a33 | `--surface` #fffaf0 | 6.08:1 | 4.5:1 |
+| `.app-sidebar (paper)` | `--text-primary` #342b24 | `--surface` #fffaf0 | 13.31:1 | 4.5:1 |
+| `.app-sidebar (paper)` | `--text-secondary` #5f4f43 | `--surface` #fffaf0 | 7.51:1 | 4.5:1 |
+| `.app-sidebar (paper)` | `--focus-ring` #176b73 | `--sidebar-surface` #fbf4e8 | 5.67:1 | 3:1 |
+| `.app-sidebar (ocean)` | `--text-primary` #17313a | `--sidebar-surface` #f0f8fa | 12.70:1 | 4.5:1 |
+| `.app-sidebar (ocean)` | `--text-secondary` #42606b | `--sidebar-surface` #f0f8fa | 6.26:1 | 4.5:1 |
+| `.app-sidebar (ocean)` | `--accent` #076f85 | `--sidebar-surface` #f0f8fa | 5.39:1 | 4.5:1 |
+| `.app-sidebar (ocean)` | `--danger` #b03c3c | `--surface` #fbfeff | 5.82:1 | 4.5:1 |
+| `.app-sidebar (ocean)` | `--text-primary` #17313a | `--surface` #fbfeff | 13.48:1 | 4.5:1 |
+| `.app-sidebar (ocean)` | `--text-secondary` #42606b | `--surface` #fbfeff | 6.65:1 | 4.5:1 |
+| `.app-sidebar (ocean)` | `--focus-ring` #a95718 | `--sidebar-surface` #f0f8fa | 4.80:1 | 3:1 |
+| `.app-sidebar (slate)` | `--text-primary` #202a33 | `--sidebar-surface` #f4f6f8 | 13.46:1 | 4.5:1 |
+| `.app-sidebar (slate)` | `--text-secondary` #4f5c67 | `--sidebar-surface` #f4f6f8 | 6.34:1 | 4.5:1 |
+| `.app-sidebar (slate)` | `--accent` #3f6885 | `--sidebar-surface` #f4f6f8 | 5.49:1 | 4.5:1 |
+| `.app-sidebar (slate)` | `--danger` #a34040 | `--surface` #fcfdfe | 6.13:1 | 4.5:1 |
+| `.app-sidebar (slate)` | `--text-primary` #202a33 | `--surface` #fcfdfe | 14.32:1 | 4.5:1 |
+| `.app-sidebar (slate)` | `--text-secondary` #4f5c67 | `--surface` #fcfdfe | 6.74:1 | 4.5:1 |
+| `.app-sidebar (slate)` | `--focus-ring` #9b5d19 | `--sidebar-surface` #f4f6f8 | 4.88:1 | 3:1 |
 <!-- contrast-table:end -->
 
 - `forced-colors` usa colores del sistema y mantiene bordes, foco y estado.

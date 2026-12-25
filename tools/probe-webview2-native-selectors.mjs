@@ -581,6 +581,29 @@ async function runPrepareFlow(page) {
   }
 }
 
+/** The rows «Así quedarán tus datos» shows, as [cell or null]; null when the table is not there (very large files). */
+async function readCleanedPreview(page) {
+  const table = page.locator(".cleaned-preview:not([aria-busy]) table");
+  if (await page.locator(".cleaned-preview").count() === 0) return null;
+  await table.waitFor({ state: "visible", timeout: analysisTimeoutMs });
+  return table.evaluate((element) => [...element.querySelectorAll("tbody tr")].map((row) => [...row.querySelectorAll("td")].map((cell) => {
+    if (cell.querySelector(".null-value")) return null;
+    const copy = cell.cloneNode(true);
+    copy.querySelectorAll(".visually-hidden").forEach((hidden) => hidden.remove());
+    return copy.textContent.trim();
+  })));
+}
+
+/** The previewed rows must be, in order, rows of the cleaned dataset: the table never promises something else. */
+async function previewedRowsAreApplied(page, previewed) {
+  const { rows } = await invoke(page, "get_dataset_page", { offset: 0, limit: 200 });
+  let next = 0;
+  for (const row of rows) {
+    if (next < previewed.length && JSON.stringify(row.map((cell) => cell?.trim() ?? null)) === JSON.stringify(previewed[next])) next += 1;
+  }
+  return next === previewed.length;
+}
+
 // RV17: check «Rellenar», wait for the engine's simulation and keep what it
 // announces per column (column and cells; the value only in a local
 // screenshot), then leave the default selection as it was.
@@ -927,6 +950,7 @@ async function runPrepareFlowSteps(page) {
   const moreEntries = await openEveryMoreEntry(page);
   const proposal = await page.locator(".prepare-proposal__item label").allInnerTexts();
   const fillPreview = await readFillPreview(page);
+  const cleanedPreview = await readCleanedPreview(page);
   const applyLabel = (await apply.textContent())?.trim() ?? "";
   const typesBefore = await columnTypes(page);
 
@@ -952,6 +976,7 @@ async function runPrepareFlowSteps(page) {
   await sampler;
   await result.getByText("Calculando las cifras de antes y después…").waitFor({ state: "detached", timeout: analysisTimeoutMs });
   await capturePhase(page, "4-resultado");
+  if (cleanedPreview && !(await previewedRowsAreApplied(page, cleanedPreview))) throw new Error("cleaned_preview_differs_from_applied");
   const resultText = (await result.innerText()).replace(/\s+/g, " ").trim();
   // RV18: which columns reach the delivery as numbers. Names and engine types only.
   const typed = await columnTypes(page)

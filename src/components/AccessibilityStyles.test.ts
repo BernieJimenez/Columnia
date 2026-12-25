@@ -24,7 +24,7 @@ describe("contratos CSS de accesibilidad", () => {
   it("ajusta la barra lateral y sus paneles a la resolución disponible", () => {
     const sidebarRule = shellStyles.match(/\.app-sidebar\s*\{([^}]*)\}/)?.[1] ?? "";
 
-    expect(sidebarRule).toContain("height: 100dvh");
+    expect(sidebarRule).toContain("height: calc(100dvh - 20px)");
     // The rail scrolls on its own in a short window; the panels are fixed, so it never clips them.
     expect(sidebarRule).toContain("overflow-y: auto");
     expect(styles).toMatch(/@media \(min-width: 901px\)[\s\S]*\.sidebar__utilities-content,[\s\S]*\.sidebar__legal-content\s*\{[^}]*position:\s*fixed/);
@@ -79,20 +79,19 @@ describe("contratos CSS de accesibilidad", () => {
     // AUD-045: the focus ring that the sidebar paints (its base rule) over each theme's sidebar surface.
     const sidebarBase = Object.fromEntries([...(workflowStyles.match(/(?:^|\n)\.app-sidebar\s*\{([^}]*)\}/)?.[1] ?? "").matchAll(/--([a-z-]+):\s*(#[0-9a-f]{6})/g)].map(([, name, value]) => [name, value]));
     for (const theme of ["light", "dark", "paper", "ocean", "slate"]) {
-      const own = baseStyles.match(new RegExp(String.raw`(?:^|\n)\s*:root\[data-theme="${theme}"\] \.app-sidebar\s*\{([^}]*)\}`))?.[1] ?? "";
+      const own = baseStyles.match(new RegExp(String.raw`(?:^|\n)\s*:root\[data-(?:resolved-)?theme="${theme}"\] \.app-sidebar\s*\{([^}]*)\}`))?.[1] ?? "";
       const tokens = { ...sidebarBase, ...Object.fromEntries([...own.matchAll(/--([a-z-]+):\s*(#[0-9a-f]{6})/g)].map(([, name, value]) => [name, value])) };
       expect(tokens["focus-ring"], `${theme} focus-ring`).toBeDefined();
       expect(ratio(tokens["focus-ring"], tokens["sidebar-surface"]), `${theme} focus-ring sobre la barra`).toBeGreaterThanOrEqual(3);
-      // AUD-069: the rail's text and accent on its own surface and on the current step.
-      for (const [foreground, background] of [["text-primary", "sidebar-surface"], ["text-secondary", "sidebar-surface"], ["accent", "sidebar-surface"], ["text-primary", "surface"], ["text-secondary", "surface"]]) {
+      // AUD-069: the rail's text and accent on its own surface and on the panels it opens; ACC-15: its danger colour too.
+      for (const [foreground, background] of [["text-primary", "sidebar-surface"], ["text-secondary", "sidebar-surface"], ["accent", "sidebar-surface"], ["text-primary", "surface"], ["text-secondary", "surface"], ["danger", "surface"], ["danger", "sidebar-surface"], ["disabled-text", "sidebar-surface"]]) {
         expect(ratio(tokens[foreground], tokens[background]), `${theme} ${foreground} sobre ${background} de la barra`).toBeGreaterThanOrEqual(4.5);
       }
     }
     expect(styles).toMatch(/\.skip-link \{[^}]*background: var\(--text-primary\); color: var\(--canvas\)/);
     expect(styles).not.toMatch(/#93473f/);
-    // ACC-15: the updater error uses the sidebar's light danger colour.
+    // ACC-15: the updater error uses the danger colour of the rail.
     expect(styles).toMatch(/\.update-panel__status--error \{ color: var\(--danger\)/);
-    expect(styles).toMatch(/\.app-sidebar \{[^}]*--danger: #f4a39b/);
     expect(styles).not.toMatch(/quality-temporal-line__label \{[^}]*fill: var\(--border-subtle\)/);
   });
 });

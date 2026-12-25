@@ -2,23 +2,23 @@
    Selectors are doubled on purpose: they must beat the shared card styles whatever the load order. */
 .prepare-proposal .prepare-proposal__list { gap: 0; border-top: 1px solid var(--border-subtle); }
 .prepare-proposal .prepare-proposal__item { gap: 0; padding: 0; border: 0; border-bottom: 1px solid var(--border-subtle); border-radius: 0; background: transparent; }
-.prepare-proposal .prepare-proposal__row label { display: flex; align-items: center; min-width: 0; min-height: 44px; font-size: 1rem; overflow-wrap: anywhere; }
-.prepare-proposal .prepare-proposal__hint { margin: 0 0 6px 34px; }
-.prepare-proposal__detail { margin: 0 0 8px 34px; }
+:root:root .workspace .prepare-proposal .prepare-proposal__row label { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 56px; padding-block: 8px; color: var(--text-primary); font-size: 1rem; font-weight: 500; overflow-wrap: anywhere; }
+.prepare-proposal__row label strong { font-weight: 700; font-variant-numeric: tabular-nums; }
+.prepare-proposal .prepare-proposal__hint { margin: 0 0 8px 82px; }
+.prepare-proposal__detail { margin: 0 0 12px 34px; }
 .prepare-proposal__detail > p { margin: 0 0 6px; color: var(--text-secondary); font-size: .9rem; }
 .prepare-proposal__item > .prepare-proposal__date-order { margin: 0 0 8px 34px; }
 .workspace .prepare-proposal .prepare-proposal__link {
   min-width: 44px; min-height: 44px; padding: 0 4px; border: 0; border-radius: 2px; background: transparent;
-  color: var(--accent); font: inherit; font-size: .9rem; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+  color: var(--accent); font: inherit; font-size: .9375rem; font-weight: 600; text-decoration: none; cursor: pointer;
 }
-.workspace .prepare-proposal .prepare-proposal__link:hover { color: var(--text-primary); }
+.workspace .prepare-proposal .prepare-proposal__link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .workspace .prepare-proposal .prepare-proposal__link[aria-disabled="true"] { color: var(--disabled-text); cursor: not-allowed; }
 .prepare-proposal__link:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
 
 /* The result already offers «Continuar a Entregar» as its primary action. */
 .workspace--prepare:has(#prepare-result-title) .flow-footer { display: none; }
 
-.prepare-decide { max-width: 860px; margin-top: 20px; border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle); }
 .prepare-decide > summary { min-height: 44px; padding: 12px 4px; font-weight: 600; cursor: pointer; }
 .prepare-decide > summary:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
 .prepare-decide ul { margin: 0; padding: 0; list-style: none; }
@@ -29,8 +29,36 @@
 .prepare-frame__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .prepare-frame__head h3 { margin: 0; font-size: 1.25rem; }
 .prepare-frame__head h3:focus-visible, .prepare-layout__aside:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
-.prepare-frame__close { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.prepare-frame__close { position: absolute; z-index: 1; top: 20px; right: 22px; }
+.prepare-frame__close + .version-history .version-history__heading { padding-right: 110px; }
 [id^="prepare-tool-"] { scroll-margin-top: calc(var(--topbar-height, 88px) + 16px); }
 /* Without the history beside it there is no second column. */
 .prepare-layout.prepare-layout--single { grid-template-columns: minmax(0, 1fr); }
-.prepare-layout.prepare-layout--single .prepare-layout__aside { position: static; max-height: none; max-width: 860px; }
+.prepare-layout.prepare-layout--single .prepare-layout__aside { position: relative; top: 0; margin-top: 0; max-height: none; overflow: visible; }
+
+/* The proposal and, beside it, real rows as they will look. */
+.prepare-board { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+@container prepare-main (min-width: 54rem) {
+  .prepare-board:has(> .cleaned-preview) { grid-template-columns: minmax(23rem, 5fr) minmax(0, 7fr); align-items: start; }
+}
+.cleaned-preview { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; min-width: 0; overflow: hidden; }
+.cleaned-preview__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 16px; padding: 14px 18px; }
+.cleaned-preview__head h3 { margin: 0; font-size: 1.125rem; }
+.cleaned-preview__head p { display: flex; align-items: center; gap: 8px; margin: 0; font-size: .8125rem; }
+.cleaned-preview__key { width: 14px; height: 14px; border: 1px solid var(--warning); border-radius: 3px; background: var(--changed); }
+:root:root .workspace .cleaned-preview .table-region { max-height: 36rem; border-width: 1px 0 0; border-radius: 0; background: var(--surface); }
+:root:root .workspace .cleaned-preview .table-region:focus-visible { outline-offset: -3px; }
+.cleaned-preview[aria-busy="true"] .table-region { opacity: .6; transition: opacity 150ms ease-out; }
+.workspace .cleaned-preview :is(th, td) { min-width: 0; padding: 0 14px; font-size: .875rem; }
+:root:root .workspace .cleaned-preview thead th { padding-block: 9px; }
+.cleaned-preview tbody :is(th, td) { height: 40px; }
+.cleaned-preview tbody th { position: static; background: transparent; color: var(--text-secondary); font-weight: 500; }
+:root:root .workspace .cleaned-preview tbody tr:nth-child(even) { background: transparent; }
+.cleaned-preview__column { display: flex; align-items: center; gap: 6px; }
+.cleaned-preview .cell--number .cleaned-preview__column { justify-content: flex-end; }
+.cleaned-preview__column .icon { color: var(--accent); }
+.cleaned-preview td.cleaned-preview__changed { background: var(--changed); font-weight: 600; }
+@media (forced-colors: active) {
+  .cleaned-preview__key, .cleaned-preview td.cleaned-preview__changed { outline: 1px solid Highlight; outline-offset: -2px; }
+}
+@media (prefers-reduced-motion: reduce) { .cleaned-preview[aria-busy="true"] .table-region { transition: none; } }

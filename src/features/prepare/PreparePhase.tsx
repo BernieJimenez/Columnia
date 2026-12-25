@@ -1152,7 +1152,7 @@ function ToolShell({
     return (
       // The wrapper carries `hidden`: a class with its own `display` would undo it.
       <div hidden={!active}>
-        <div id={`prepare-tool-${id}`} className={classes}>
+        <div id={`prepare-tool-${id}`} className={`${classes} prepare-frame`}>
           <div className="prepare-frame__head">
             <h3 id={`prepare-tool-${id}-title`} tabIndex={-1}>{title}</h3>
             <button type="button" className="secondary-action" aria-label={`Cerrar «${title}»`} onClick={onClose}>Cerrar</button>

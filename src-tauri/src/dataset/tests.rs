@@ -26044,3 +26044,74 @@ fn report_preview_reads_a_csv_of_text_columns_and_of_typed_columns() {
     assert_eq!(typed["design"]["date"], "fecha");
     assert_eq!(typed["visuals"][1]["content"]["value"], 239_600.0);
 }
+
+#[test]
+fn correction_sample_pairs_real_rows_before_and_after_the_plan() {
+    let frame = df!(
+        "ciudad" => [Some("Cali"), Some("Cali"), Some(" Bogotá"), Some("N/A"), Some("Pasto")],
+        "total" => ["1", "1", "2", "3", "4"],
+    )
+    .unwrap();
+    let cast = ["total".to_owned()];
+    let plan = safe_corrected_plan_frame(
+        &frame,
+        true,
+        false,
+        true,
+        true,
+        false,
+        None,
+        Some(&cast),
+        None,
+    )
+    .expect("plan");
+    assert_eq!(plan.removed_row_count, 1);
+
+    let sample = correction_sample(&frame, &plan, 3).expect("muestra");
+    // The two changed rows go in, then the first untouched one, in file order;
+    // the removed duplicate (row 2) does not shift the pairing.
+    assert_eq!(
+        sample
+            .rows
+            .iter()
+            .map(|row| row.row_number)
+            .collect::<Vec<_>>(),
+        [1, 3, 4]
+    );
+    assert_eq!(sample.rows[1].before[0].as_deref(), Some(" Bogotá"));
+    assert_eq!(sample.rows[1].after[0].as_deref(), Some("Bogotá"));
+    assert_eq!(sample.rows[2].before[0].as_deref(), Some("N/A"));
+    assert_eq!(sample.rows[2].after[0], None);
+    assert_eq!(sample.columns[1].name, "total");
+    assert_ne!(sample.columns[1].before_type, sample.columns[1].after_type);
+
+    let all = correction_sample(&frame, &plan, 50).expect("muestra entera");
+    assert_eq!(all.rows.len(), 4, "nunca más filas de las que quedan");
+}
+
+#[test]
+fn correction_sample_prefers_rows_a_type_change_rewrites() {
+    let frame = df!("fecha" => ["", "", "", "25/12/2026"]).unwrap();
+    let frame = clean_text_columns(&frame, None, TextCleaningMode::Sentinels)
+        .unwrap()
+        .0;
+    let dates = [DateColumnPlan {
+        column: "fecha".to_owned(),
+        order: "dmy".to_owned(),
+    }];
+    let plan = safe_corrected_plan_frame(
+        &frame,
+        false,
+        false,
+        false,
+        false,
+        false,
+        None,
+        None,
+        Some(&dates),
+    )
+    .expect("plan");
+    let sample = correction_sample(&frame, &plan, 1).expect("muestra");
+    assert_eq!(sample.rows[0].row_number, 4);
+    assert_eq!(sample.rows[0].after[0].as_deref(), Some("2026-12-25"));
+}

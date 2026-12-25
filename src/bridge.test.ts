@@ -472,10 +472,19 @@ describe("desktop bridge", () => {
       normalizeSentinels: false,
       normalizeColumnNames: false,
       removeDuplicates: true,
+      imputeMissing: true,
       imputeColumns: ["categoria"],
       castColumns: null,
       dateColumns: null,
     });
+  });
+
+  it("sin «Rellenar» marcado la simulación no inventa valores", async () => {
+    vi.mocked(invoke).mockResolvedValue({ removedRowCount: 0, imputedCellCount: 0, imputations: [] });
+
+    await previewSafeCorrections({ trimText: true, normalizeSentinels: true, normalizeColumnNames: false, removeDuplicates: true });
+
+    expect(invoke).toHaveBeenCalledWith("preview_safe_corrections", expect.objectContaining({ imputeMissing: false }));
   });
 
   it("invoca la eliminación de duplicados parecidos sin enviar valores", async () => {

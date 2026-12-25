@@ -177,6 +177,7 @@ describe("buildPrepareProposal", () => {
         { column: "categoria", value: "A", cellCount: 4 },
         { column: "monto", value: "30", cellCount: 1 },
       ],
+      sample: { columns: [], rows: [] },
     };
 
     expect(proposalItemTitle(impute, selection, preview)).toBe("Rellenar 5 nulos en 2 columnas");
@@ -184,7 +185,7 @@ describe("buildPrepareProposal", () => {
       { column: "categoria", before: null, after: "A · 4 celdas" },
       { column: "monto", before: null, after: "30 · 1 celda" },
     ]);
-    expect(proposalItemTitle(impute, selection, { removedRowCount: 0, imputedCellCount: 0, imputations: [] })).toBe(
+    expect(proposalItemTitle(impute, selection, { removedRowCount: 0, imputedCellCount: 0, imputations: [], sample: { columns: [], rows: [] } })).toBe(
       "Rellenar nulos: no queda ninguno tras los demás cambios",
     );
   });

@@ -47,7 +47,7 @@ describe("Revisar a 320 px", () => {
 
 describe("Entregar en una sola columna (2026-11-14)", () => {
   it("los pasos van en una columna de lectura, sin rejilla de dos columnas ni barra fija", () => {
-    expect(shell).toMatch(/\.delivery-flow \{[^}]*max-width: 760px/);
+    expect(shell).toMatch(/\.delivery-flow \{[^}]*max-width: 60rem/);
     expect(shell).not.toMatch(/delivery-layout/);
     expect(shell).not.toMatch(/\.delivery-commit \{[^}]*position: sticky/);
     expect(shell).not.toMatch(/--delivery-commit-height/);
@@ -68,8 +68,8 @@ describe("columna de trabajo de Preparar con el historial al lado", () => {
     // Always a row: in a column the 26rem basis would become a height.
     expect(styles).not.toMatch(/\.cleaning-signals__column \{[^}]*flex-direction: column/);
   });
-  it("el primario de la propuesta mientras se aplica conserva su color, no el contorno discontinuo", () => {
-    expect(workflow).toMatch(/\.workspace \.prepare-proposal__primary\[aria-disabled="true"\]\[aria-busy="true"\] \{[^}]*background: var\(--accent\);[^}]*color: var\(--on-accent\)/);
+  it("el primario de la propuesta mientras se aplica conserva su color, no el aspecto apagado", () => {
+    expect(workflow).toMatch(/\.workspace \.prepare-proposal__primary\[aria-disabled="true"\]\[aria-busy="true"\] \{[^}]*background: var\(--action-fill\);[^}]*color: var\(--on-action\)/);
     // The text of a row is .875rem in --text-secondary, never .78rem.
     expect(styles).toMatch(/\.cleaning-signals__column-text p \{[^}]*color: var\(--text-secondary\); font-size: \.875rem/);
     expect(styles).not.toMatch(/cleaning-signals[^{]*\{[^}]*font-size: \.78rem/);

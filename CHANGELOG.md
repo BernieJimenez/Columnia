@@ -12,6 +12,10 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Añadido
 
+- Limpiar enseña «Así quedarán tus datos» junto a los cambios propuestos: hasta
+  12 filas reales con las celdas que cambian marcadas, calculadas con la misma
+  cadena que aplica los cambios. Se actualiza al marcar o quitar un cambio. En
+  archivos muy grandes no aparece.
 - Entregar crea informes de Power BI ya montados. Con el destino «Power BI»,
   «Diseñar el informe» abre a pantalla completa cuatro variantes con los datos
   preparados: resumen, evolución en el tiempo, comparación de categorías y
@@ -377,6 +381,14 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
   con identificadores entre comillas y literales re-escapados. Un literal debe
   ser un único valor entre comillas, un número o un booleano; cualquier otra
   cosa se rechaza con un mensaje claro.
+
+### Cambiado
+
+- La interfaz tiene un acabado nuevo, inspirado en macOS, en todas las pantallas
+  y temas: barra lateral flotante y clara, botones en cápsula, menú «Más»
+  translúcido con iconos, trabajo en tarjetas, un color por tipo de cambio,
+  desplegables con flecha propia y tablas más limpias. Las funciones y los
+  textos no cambian.
 
 ### Corregido
 

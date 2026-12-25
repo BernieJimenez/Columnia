@@ -73,6 +73,7 @@ import type { PrepareTool } from "./features/prepare/prepareModel";
 import { ThemeSwitcher } from "./components/ThemeSwitcher";
 import type { DatasetMetricInput } from "./features/diagnostics/diagnosticsModel";
 import { DirectLoadNotice } from "./features/load/DirectLoadNotice";
+import { Icon } from "./components/Icon";
 import { MoreMenu, type MoreMenuGroup } from "./components/MoreMenu";
 import {
   openingPhase,
@@ -237,20 +238,20 @@ const MORE_GROUPS: readonly MoreMenuGroup<MoreItem>[] = [
   {
     title: "Ver",
     items: [
-      { id: "review", label: "Datos y análisis" },
-      { id: "explore", label: "Gráficos" },
-      { id: "sql", label: "Consulta SQL" },
+      { id: "review", label: "Datos y análisis", icon: "table" },
+      { id: "explore", label: "Gráficos", icon: "chart" },
+      { id: "sql", label: "Consulta SQL", icon: "code" },
     ],
   },
   {
     title: "Cambiar",
     items: [
-      { id: "columns", label: "Corregir columna por columna" },
-      { id: "text", label: "Limpiar texto y filas" },
-      { id: "transform", label: "Transformar columnas" },
-      { id: "combine", label: "Combinar con otro archivo" },
-      { id: "history", label: "Historial" },
-      { id: "measure", label: "Medir el efecto de los cambios" },
+      { id: "columns", label: "Corregir columna por columna", icon: "columns" },
+      { id: "text", label: "Limpiar texto y filas", icon: "text" },
+      { id: "transform", label: "Transformar columnas", icon: "transform" },
+      { id: "combine", label: "Combinar con otro archivo", icon: "combine" },
+      { id: "history", label: "Historial", icon: "history" },
+      { id: "measure", label: "Medir el efecto de los cambios", icon: "gauge" },
     ],
   },
 ];
@@ -1492,7 +1493,7 @@ export function App() {
                   title={!available ? "Carga un dataset para habilitar esta etapa" : undefined}
                 >
                   <span className="flow-nav__marker" aria-hidden="true">
-                    {phaseComplete ? "✓" : phaseIndex + 1}
+                    {phaseComplete ? <Icon name="check" size={16} /> : phaseIndex + 1}
                   </span>
                   <span className="flow-nav__copy">
                     <strong>{phase.label}</strong>
@@ -1521,7 +1522,7 @@ export function App() {
               if (willOpen) setSidebarLegalOpen(false);
             }}
           >
-            Preferencias y recursos
+            <Icon name="sliders" size={18} /><span>Preferencias y recursos</span>
           </summary>
           <div className="sidebar__utilities-content">
             {/* The theme is what people change most; the resource monitor is technical detail. */}
@@ -1567,7 +1568,7 @@ export function App() {
               if (willOpen) setSidebarUtilitiesOpen(false);
             }}
           >
-            Licencia y privacidad
+            <Icon name="lock" size={18} /><span>Licencia y privacidad</span>
           </summary>
           <div
             className="sidebar__legal-content"
@@ -1593,10 +1594,7 @@ export function App() {
         {/* The dataset being worked on, its save state and the engine: context for every phase. */}
         <header className="app-topbar" ref={topbarRef}>
           <div className="dataset-bar">
-            <svg className="dataset-bar__icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M6 3h8l4 4v14H6z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-              <path d="M14 3v4h4M9 12h6M9 16h6" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-            </svg>
+            <span className="icon-tile dataset-bar__icon" aria-hidden="true"><Icon name="file" size={22} /></span>
             <div className="dataset-bar__copy">
               <p className="visually-hidden">Dataset activo:</p>
               <p className="dataset-bar__name" title={activeDataset?.dataset.fileName}>
@@ -1911,7 +1909,7 @@ export function App() {
                   disabled={navigationBusy || profileStatus.kind === "loading"}
                   aria-describedby={navigationBusy || profileStatus.kind === "loading" ? "busy-reason" : undefined}
                 >
-                  {primaryNextLabel}
+                  {primaryNextLabel}<Icon name="arrow" size={18} />
                 </button>
               ) : (
                 <button
@@ -1921,7 +1919,7 @@ export function App() {
                   disabled={navigationBusy}
                   aria-describedby={navigationBusy ? "busy-reason" : undefined}
                 >
-                  Volver a {phaseLabels[activeStep]}
+                  <Icon name="back" size={18} />Volver a {phaseLabels[activeStep]}
                 </button>
               )}
             </div>

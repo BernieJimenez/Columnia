@@ -531,7 +531,7 @@ export function LocalQueryPanel({
           DuckDB ejecuta la consulta sobre una copia temporal del dataset en tu equipo y mantiene el mismo límite seguro de 200 filas.
         </p>
         <div className="local-query__actions">
-          <button type="button" onClick={() => void runQuery()} disabled={state.kind === "loading" || !query.trim()}>
+          <button type="button" className="primary-action" onClick={() => void runQuery()} disabled={state.kind === "loading" || !query.trim()}>
             {state.kind === "loading" ? "Consultando…" : "Ejecutar consulta"}
           </button>
           {state.kind === "loading" && (

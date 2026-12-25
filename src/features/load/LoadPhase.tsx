@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { renderCellValue } from "../../components/CellText";
+import { Icon, type IconName } from "../../components/Icon";
 import { ModalDialog } from "../../components/ModalDialog";
 import { OperationProgressView } from "../../components/OperationProgressView";
 import { DatasetMetrics } from "../delivery/DatasetMetrics";
@@ -42,6 +43,8 @@ export type LoadRuntimeState =
   | { kind: "unavailable"; error?: string };
 
 type LoadSource = "file" | "database" | "project";
+
+const SOURCE_ICONS: Record<LoadSource, IconName> = { file: "file", database: "database", project: "folder" };
 
 function formatFileSize(bytes: number): string {
   return formatBytes(bytes);
@@ -305,7 +308,7 @@ export function LoadPhase({
             checked={source === option.id}
             onChange={() => { setChosenSource(option.id); setLeftBehindErrorKey(loadErrorKey); }}
           />
-          {option.label}
+          <Icon name={SOURCE_ICONS[option.id]} size={18} />{option.label}
           {/* Told apart from the connection's «Base de datos» field. */}
           {option.id === "database" && <span className="visually-hidden"> (origen)</span>}
         </label>
@@ -370,7 +373,7 @@ export function LoadPhase({
             disabled={continueDisabled}
             aria-describedby={continueDisabled ? "busy-reason" : undefined}
           >
-            Continuar a Limpiar
+            Continuar a Limpiar<Icon name="arrow" size={18} />
           </button>
         )}
       </header>
@@ -454,6 +457,7 @@ export function LoadPhase({
       {source === "file" && !current && (
         <section className="load-brief" aria-labelledby="load-brief-title">
           <div className="load-brief__lead">
+            <span className="icon-tile icon-tile--large" aria-hidden="true"><Icon name="upload" size={34} /></span>
             <div>
               <h3 id="load-brief-title">{runtime.kind === "connected" ? "Elige un archivo o arrástralo a esta ventana" : "Elige un archivo"}</h3>
               <p>Columnia trabaja sobre una copia: el original no se modifica.</p>

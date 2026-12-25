@@ -120,13 +120,14 @@ export function dropOutlierValues(): Promise<TextCleaningResult> {
   return invoke<TextCleaningResult>("drop_outlier_values");
 }
 
-/** Simulates the proposal with imputation on a copy; publishes nothing (RV17). */
+/** Simulates exactly what these options would apply, on a copy; publishes nothing (RV17). */
 export function previewSafeCorrections(options: SafeCorrectionOptions): Promise<SafeCorrectionsPreview> {
   return invoke<SafeCorrectionsPreview>("preview_safe_corrections", {
     trimText: options.trimText,
     normalizeSentinels: options.normalizeSentinels,
     normalizeColumnNames: options.normalizeColumnNames,
     removeDuplicates: options.removeDuplicates,
+    imputeMissing: options.imputeMissing ?? false,
     imputeColumns: options.imputeColumns ?? null,
     castColumns: options.castColumns ?? null,
     dateColumns: options.dateColumns ?? null,
