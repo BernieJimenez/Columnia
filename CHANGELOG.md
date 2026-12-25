@@ -384,6 +384,13 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Cambiado
 
+- «Diagnóstico» se lee de un vistazo: qué parte de las celdas tiene dato de verdad
+  (los «N/A» cuentan como huecos), qué problemas hay, una sola tabla por columna
+  y solo los gráficos que añaden algo. Desaparecen los que repetían las cifras de
+  la tabla, y los títulos son más cortos («Filas por ciudad»).
+- Textos más breves en «Corregir columna por columna», la consulta SQL y las
+  confirmaciones; el resultado de aplicar y la versión actual del historial
+  destacan más.
 - Los informes de Power BI tienen gráficos más trabajados y nombres más cortos.
   Cada título dice lo que se ve («Total por ciudad») y, debajo, cómo se calcula
   («Suma, de mayor a menor»). La página lleva cabecera, fondo y tarjetas; el
@@ -398,6 +405,13 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Corregido
 
+- Entregar ya no propone la regla «sin nulos» en una columna con marcadores como
+  «N/A»: la regla se cumplía aunque faltaran datos.
+- Los histogramas de columnas con pocos números enteros (1 a 9) dibujan una barra
+  por número y ya no muestran huecos que no existen.
+- En el informe de Power BI, la cifra de la barra más larga ya no queda dentro de
+  la barra, donde no se leía.
+- En la consulta SQL, la nota de DuckDB solo aparece al elegir ese motor.
 - Las reglas de calidad que propone Entregar se recalculan cada vez que cambian
   los datos. Antes se quedaban las de antes de limpiar: si la limpieza
   convertía «sin dato» en vacíos, la regla «sin vacíos» fallaba y bloqueaba la

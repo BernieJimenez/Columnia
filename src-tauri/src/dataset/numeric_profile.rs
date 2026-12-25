@@ -70,60 +70,110 @@ fn stable_histogram_boundary(value: f64) -> f64 {
     format!("{value:.15e}").parse().unwrap_or(value)
 }
 
-fn numeric_histogram(values: &Float64Chunked, minimum: f64, maximum: f64) -> Vec<HistogramBucket> {
-    if minimum == maximum {
-        let count = values
-            .iter()
-            .flatten()
-            .filter(|value| value.is_finite())
-            .count();
-        return vec![HistogramBucket {
-            lower: minimum,
-            upper: maximum,
-            count,
-        }];
+/// Counts a histogram in one pass. A column of few whole numbers (1 to 9) gets
+/// one bar per number: twelve equal ranges would leave empty bars between them.
+struct HistogramCounts {
+    minimum: f64,
+    maximum: f64,
+    scale: f64,
+    normalized_minimum: f64,
+    normalized_span: f64,
+    ranges: Vec<usize>,
+    /// One count per whole number, while every value seen is whole.
+    whole: Option<Vec<usize>>,
+}
+
+impl HistogramCounts {
+    fn new(minimum: f64, maximum: f64) -> Self {
+        // Normalize before calculating positions so ranges such as -1e308..1e308 do not
+        // overflow when the difference between the endpoints is computed.
+        let scale = if minimum == maximum {
+            1.0
+        } else {
+            minimum.abs().max(maximum.abs())
+        };
+        let span = maximum - minimum;
+        let is_whole = minimum.fract() == 0.0
+            && maximum.fract() == 0.0
+            && span < NUMERIC_HISTOGRAM_BUCKETS as f64;
+        Self {
+            minimum,
+            maximum,
+            scale,
+            normalized_minimum: minimum / scale,
+            normalized_span: maximum / scale - minimum / scale,
+            ranges: vec![0; NUMERIC_HISTOGRAM_BUCKETS],
+            whole: is_whole.then(|| vec![0; span as usize + 1]),
+        }
     }
 
-    // Normalize before calculating positions so ranges such as -1e308..1e308 do not
-    // overflow when the difference between the endpoints is computed.
-    let scale = minimum.abs().max(maximum.abs());
-    let normalized_minimum = minimum / scale;
-    let normalized_maximum = maximum / scale;
-    let normalized_span = normalized_maximum - normalized_minimum;
-    let mut counts = vec![0usize; NUMERIC_HISTOGRAM_BUCKETS];
-
-    for value in values.iter().flatten().filter(|value| value.is_finite()) {
-        let position = ((value / scale - normalized_minimum) / normalized_span).clamp(0.0, 1.0);
-        let index = ((position * NUMERIC_HISTOGRAM_BUCKETS as f64).floor() as usize)
-            .min(NUMERIC_HISTOGRAM_BUCKETS - 1);
-        counts[index] += 1;
+    fn add(&mut self, value: f64) {
+        let index = if self.minimum == self.maximum {
+            0
+        } else {
+            let position = ((value / self.scale - self.normalized_minimum) / self.normalized_span)
+                .clamp(0.0, 1.0);
+            ((position * NUMERIC_HISTOGRAM_BUCKETS as f64).floor() as usize)
+                .min(NUMERIC_HISTOGRAM_BUCKETS - 1)
+        };
+        self.ranges[index] = self.ranges[index].saturating_add(1);
+        if value.fract() != 0.0 {
+            self.whole = None;
+        } else if let Some(count) = self
+            .whole
+            .as_mut()
+            .and_then(|counts| counts.get_mut((value - self.minimum) as usize))
+        {
+            *count = count.saturating_add(1);
+        }
     }
 
-    counts
-        .into_iter()
-        .enumerate()
-        .map(|(index, count)| {
-            let lower_fraction = index as f64 / NUMERIC_HISTOGRAM_BUCKETS as f64;
-            let upper_fraction = (index + 1) as f64 / NUMERIC_HISTOGRAM_BUCKETS as f64;
-            HistogramBucket {
-                lower: if index == 0 {
-                    minimum
-                } else {
-                    stable_histogram_boundary(
-                        minimum * (1.0 - lower_fraction) + maximum * lower_fraction,
-                    )
-                },
-                upper: if index + 1 == NUMERIC_HISTOGRAM_BUCKETS {
-                    maximum
-                } else {
-                    stable_histogram_boundary(
-                        minimum * (1.0 - upper_fraction) + maximum * upper_fraction,
-                    )
-                },
-                count,
+    fn finish(self) -> Vec<HistogramBucket> {
+        let (minimum, maximum) = (self.minimum, self.maximum);
+        if minimum == maximum {
+            return vec![HistogramBucket {
+                lower: minimum,
+                upper: maximum,
+                count: self.ranges[0],
+            }];
+        }
+        if let Some(counts) = self.whole {
+            return counts
+                .into_iter()
+                .enumerate()
+                .map(|(index, count)| HistogramBucket {
+                    lower: minimum + index as f64,
+                    upper: minimum + index as f64,
+                    count,
+                })
+                .collect();
+        }
+        let boundary = |index: usize| {
+            let fraction = index as f64 / NUMERIC_HISTOGRAM_BUCKETS as f64;
+            match index {
+                0 => minimum,
+                NUMERIC_HISTOGRAM_BUCKETS => maximum,
+                _ => stable_histogram_boundary(minimum * (1.0 - fraction) + maximum * fraction),
             }
-        })
-        .collect()
+        };
+        self.ranges
+            .into_iter()
+            .enumerate()
+            .map(|(index, count)| HistogramBucket {
+                lower: boundary(index),
+                upper: boundary(index + 1),
+                count,
+            })
+            .collect()
+    }
+}
+
+fn numeric_histogram(values: &Float64Chunked, minimum: f64, maximum: f64) -> Vec<HistogramBucket> {
+    let mut histogram = HistogramCounts::new(minimum, maximum);
+    for value in values.iter().flatten().filter(|value| value.is_finite()) {
+        histogram.add(value);
+    }
+    histogram.finish()
 }
 
 const SOURCE_PROFILE_NUMERIC_RUN_VALUES: usize = 262_144;
@@ -329,19 +379,7 @@ fn source_numeric_histogram_and_outliers(
     first_quartile: Option<f64>,
     third_quartile: Option<f64>,
 ) -> Result<(Vec<HistogramBucket>, usize), String> {
-    let mut counts = vec![0_usize; NUMERIC_HISTOGRAM_BUCKETS];
-    let (scale, normalized_minimum, normalized_span) = if minimum == maximum {
-        (1.0, 0.0, 0.0)
-    } else {
-        let scale = minimum.abs().max(maximum.abs());
-        let normalized_minimum = minimum / scale;
-        let normalized_maximum = maximum / scale;
-        (
-            scale,
-            normalized_minimum,
-            normalized_maximum - normalized_minimum,
-        )
-    };
+    let mut histogram = HistogramCounts::new(minimum, maximum);
     let outlier_bounds = if value_count < 4 {
         None
     } else {
@@ -358,52 +396,12 @@ fn source_numeric_histogram_and_outliers(
     let mut outlier_count = 0;
     let mut sorted = SortedNumericRuns::new(runs)?;
     while let Some(value) = sorted.next()? {
-        let bucket = if minimum == maximum {
-            0
-        } else {
-            let position = ((value / scale - normalized_minimum) / normalized_span).clamp(0.0, 1.0);
-            ((position * NUMERIC_HISTOGRAM_BUCKETS as f64).floor() as usize)
-                .min(NUMERIC_HISTOGRAM_BUCKETS - 1)
-        };
-        counts[bucket] = counts[bucket].saturating_add(1);
+        histogram.add(value);
         if let Some((lower, upper)) = outlier_bounds {
             outlier_count += usize::from(value < lower || value > upper);
         }
     }
-    let histogram = if minimum == maximum {
-        vec![HistogramBucket {
-            lower: minimum,
-            upper: maximum,
-            count: counts[0],
-        }]
-    } else {
-        counts
-            .into_iter()
-            .enumerate()
-            .map(|(index, count)| {
-                let lower_fraction = index as f64 / NUMERIC_HISTOGRAM_BUCKETS as f64;
-                let upper_fraction = (index + 1) as f64 / NUMERIC_HISTOGRAM_BUCKETS as f64;
-                HistogramBucket {
-                    lower: if index == 0 {
-                        minimum
-                    } else {
-                        stable_histogram_boundary(
-                            minimum * (1.0 - lower_fraction) + maximum * lower_fraction,
-                        )
-                    },
-                    upper: if index + 1 == NUMERIC_HISTOGRAM_BUCKETS {
-                        maximum
-                    } else {
-                        stable_histogram_boundary(
-                            minimum * (1.0 - upper_fraction) + maximum * upper_fraction,
-                        )
-                    },
-                    count,
-                }
-            })
-            .collect()
-    };
-    Ok((histogram, outlier_count))
+    Ok((histogram.finish(), outlier_count))
 }
 
 pub(super) fn source_numeric_statistics(

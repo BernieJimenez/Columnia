@@ -1,3 +1,47 @@
 /* «Datos y análisis»: one column of titled sections, no disclosures. */
 .review-analysis { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; margin-top: 16px; }
 .review-analysis > * { min-width: 0; }
+
+/* The state of the data: one figure, its bar and what is wrong. */
+.workspace .data-health { display: grid; gap: 14px; }
+.workspace .data-health p { margin: 0; }
+.workspace .data-health__figure { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.data-health__figure strong { font-family: var(--font-display); font-size: 2.5rem; font-variant-numeric: tabular-nums; font-weight: 650; line-height: 1; }
+.data-health__bar { display: flex; gap: 2px; height: 12px; overflow: hidden; border-radius: 999px; background: var(--surface-subtle); }
+.data-health__bar span { min-width: 0; background: var(--accent); }
+.data-health__bar .data-health__markers { background: var(--warning); }
+.data-health__bar .data-health__nulls { background: color-mix(in srgb, var(--text-secondary) 55%, transparent); }
+.data-health ul { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.workspace .data-health li { padding: 6px 14px; border-radius: 999px; background: var(--surface-subtle); font-size: .875rem; }
+
+/* «Columnas»: the filled share as a bar beside its figure. */
+.quality-fill { display: flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
+.quality-fill__track { flex: 0 0 72px; height: 8px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--text-secondary) 20%, transparent); }
+.quality-fill__track > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.quality-review::before { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--warning); content: ""; }
+.workspace .quality-profile-tables .profile-region { max-height: 32rem; }
+.workspace .quality-profile-tables :is(th, td) { min-width: 96px; padding: 10px 14px; }
+
+/* «Cómo se reparten»: each chart is a card, two in a row. */
+.app-shell .workspace .quality-visuals { padding: 0; border: 0; background: transparent; box-shadow: none; }
+.app-shell .workspace .quality-visuals > h4 { margin: 0 0 12px; font-size: 1.25rem; }
+.app-shell .workspace .quality-visuals .quality-chart-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 16px; margin: 0; }
+.app-shell .workspace .quality-visuals .quality-chart { padding: 18px 20px; border: 1px solid var(--border-subtle); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }
+.app-shell .workspace .quality-visuals .quality-chart h5 { font-size: 1.0625rem; }
+.app-shell .workspace .quality-visuals .quality-groups { grid-column: auto; }
+.app-shell .workspace .quality-histograms { grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 24px 32px; }
+.app-shell .workspace .quality-histogram { padding: 0; border: 0; }
+.app-shell .workspace .quality-histogram h6 { font-size: .9375rem; }
+.app-shell .workspace .quality-histogram__bars { display: flex; }
+.app-shell .workspace .quality-histogram__bar { flex: 1 1 0; }
+.app-shell .workspace .quality-histogram__bar span { border-radius: 4px 4px 0 0; background: var(--accent); }
+.app-shell .workspace .quality-chart__track { height: 10px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--text-secondary) 14%, transparent); }
+.app-shell .workspace .quality-chart__track span { border-radius: 999px; }
+.quality-sample { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; }
+.quality-sample select { min-height: 44px; padding: 7px 12px; border: 1px solid var(--control-border); }
+@media (forced-colors: active) {
+  .data-health__bar, .quality-fill__track { border: 1px solid CanvasText; forced-color-adjust: none; background: Canvas; }
+  .data-health__bar span, .quality-fill__track > span { background: Highlight; }
+  .data-health__bar :is(.data-health__markers, .data-health__nulls) { background: Canvas; }
+  .quality-review::before { background: CanvasText; forced-color-adjust: none; }
+}

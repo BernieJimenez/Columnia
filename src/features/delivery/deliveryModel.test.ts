@@ -367,6 +367,9 @@ describe("suggestQualityRules", () => {
   it("treats a detected identifier as unique only when every value is distinct", () => {
     expect(suggestQualityRules([column("cedula", 0, 100, "identifier")], 100))
       .toContainEqual({ column: "cedula", kind: "unique", maxInvalid: 0 });
+    // «N/A» is not a value: «not null» would pass over it.
+    expect(suggestQualityRules([{ ...column("estado", 0, 3), sentinelCount: 9 }, column("ciudad", 0, 4)], 100))
+      .toEqual([{ column: "ciudad", kind: "not_null", maxInvalid: 0 }]);
     expect(suggestQualityRules([column("id", 0, 99)], 100))
       .toEqual([{ column: "id", kind: "not_null", maxInvalid: 0 }]);
   });

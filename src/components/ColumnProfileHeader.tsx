@@ -44,7 +44,7 @@ export function histogramDescription(buckets: NonNullable<ColumnProfile["histogr
   const populated = buckets.reduce((best, bucket) => (bucket.count > best.count ? bucket : best), first);
   if (populated.count <= 0) return null;
   const edge = (value: number) => formatNumber(value, 2);
-  return `Distribución: de ${edge(first.lower)} a ${edge(last.upper)}, la mayoría entre ${edge(populated.lower)} y ${edge(populated.upper)}.`;
+  return `Distribución: de ${edge(first.lower)} a ${edge(last.upper)}, la mayoría ${populated.lower === populated.upper ? `en ${edge(populated.lower)}` : `entre ${edge(populated.lower)} y ${edge(populated.upper)}`}.`;
 }
 
 interface ColumnProfileHeaderProps {

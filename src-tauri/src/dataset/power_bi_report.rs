@@ -1569,6 +1569,10 @@ fn visual_document(
         properties["fontSize"] = literal("10D");
         json!([{ "properties": properties }])
     };
+    let outside = |mut labels: serde_json::Value| {
+        labels[0]["properties"]["labelPosition"] = text_literal("OutsideEnd");
+        labels
+    };
     let value_axis = |format: FigureFormat, start: Option<&str>| {
         let mut properties = figure_properties(format);
         properties["gridlineShow"] = on();
@@ -1621,7 +1625,8 @@ fn visual_document(
                 json!({
                     "categoryAxis": categorical(),
                     "valueAxis": hidden_axis(),
-                    "labels": figures(*format),
+                    // Inside a dark bar the figure could not be read.
+                    "labels": outside(figures(*format)),
                     // The figures are on the bars: no key for the colour scale.
                     "legend": [{ "properties": { "show": off() } }],
                     // Each bar from light to dark with its own value.
@@ -1674,7 +1679,7 @@ fn visual_document(
                 "dataPoint": [{ "properties": { "defaultColor": solid(SERIES[0]) } }],
             });
             if labelled {
-                objects["labels"] = figures(*format);
+                objects["labels"] = outside(figures(*format));
             }
             chart(
                 "clusteredColumnChart",

@@ -9574,7 +9574,8 @@ fn profiles_nulls_uniques_and_numeric_statistics() {
         .histogram
         .as_ref()
         .expect("la columna numérica debe incluir histograma");
-    assert_eq!(histogram.len(), NUMERIC_HISTOGRAM_BUCKETS);
+    // 25 to 30, whole numbers: one bar each.
+    assert_eq!(histogram.len(), 6);
     assert_eq!(
         histogram.iter().map(|bucket| bucket.count).sum::<usize>(),
         4
@@ -26189,4 +26190,36 @@ fn correction_sample_prefers_rows_a_type_change_rewrites() {
     let sample = correction_sample(&frame, &plan, 1).expect("muestra");
     assert_eq!(sample.rows[0].row_number, 4);
     assert_eq!(sample.rows[0].after[0].as_deref(), Some("2026-12-25"));
+}
+
+#[test]
+fn histogram_gives_one_bar_to_each_whole_number_when_they_are_few() {
+    let bars = |values: Vec<f64>| {
+        let frame = df!("cantidad" => values).unwrap();
+        profile_dataset(&frame).expect("perfil").columns[0]
+            .histogram
+            .clone()
+            .expect("histograma")
+    };
+    // 1 to 9 without a 4: nine bars and only the 4 is empty.
+    let whole = bars(
+        (0..90)
+            .map(|row| [1, 2, 3, 5, 6, 7, 8, 9][row % 8] as f64)
+            .collect(),
+    );
+    assert_eq!(whole.len(), 9);
+    assert_eq!((whole[0].lower, whole[0].upper), (1.0, 1.0));
+    assert_eq!(whole[8].upper, 9.0);
+    assert_eq!(
+        whole
+            .iter()
+            .filter(|bar| bar.count == 0)
+            .map(|bar| bar.lower)
+            .collect::<Vec<_>>(),
+        [4.0]
+    );
+    assert_eq!(whole.iter().map(|bar| bar.count).sum::<usize>(), 90);
+    // One decimal is enough to need ranges, and so are many whole numbers.
+    assert_eq!(bars(vec![1.0, 2.5, 9.0]).len(), NUMERIC_HISTOGRAM_BUCKETS);
+    assert_eq!(bars(vec![0.0, 12.0, 5.0]).len(), NUMERIC_HISTOGRAM_BUCKETS);
 }

@@ -78,9 +78,8 @@ describe("ReviewPhase design", () => {
     );
 
     expect(screen.getByRole("heading", { level: 2, name: "Datos y análisis" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Completitud global" })).toBeVisible();
-    expect(screen.getByRole("heading", { name: "Perfil por columna" })).toBeVisible();
-    expect(screen.getByRole("heading", { name: "Configuración del análisis" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Estado de los datos" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Columnas" })).toBeVisible();
     expect(screen.queryByText(/por corregir|cosas? que decides tú/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Ver cambios propuestos|Ver nulos/ })).not.toBeInTheDocument();
     expect(screen.getByText("Comparar con otro archivo", { selector: "summary span" }).closest("details")).not.toHaveAttribute("open");

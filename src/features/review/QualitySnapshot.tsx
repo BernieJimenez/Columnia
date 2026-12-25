@@ -1,37 +1,55 @@
+import type { DatasetProfile } from "../../bridge";
 import { formatPercent } from "../../format";
 import { plural } from "../../plural";
+import { isRowAuditColumn } from "../../rowAudit";
 
-interface QualitySnapshotProps {
-  rowCount: number;
-  columnCount: number;
-  nullCount: number;
-  /** «sin dato» markers the figure counts as values; the profile does not treat them as nulls. */
-  markerCount?: number;
-}
-
-function clampPercentage(value: number): number {
-  return Math.min(100, Math.max(0, Number.isFinite(value) ? value : 0));
+/** Problems worth a word, from the whole dataset; only the ones that are there. */
+function problems(profile: DatasetProfile): string[] {
+  const columns = profile.columns.filter((column) => !isRowAuditColumn(column.name));
+  const count = (read: (column: DatasetProfile["columns"][number]) => number | null | undefined, one: string, many: string) => {
+    const affected = columns.filter((column) => (read(column) ?? 0) > 0);
+    const total = affected.reduce((sum, column) => sum + (read(column) ?? 0), 0);
+    return total === 0 ? [] : [`${plural(total, one, many)} en ${plural(affected.length, "columna", "columnas")}`];
+  };
+  return [
+    ...count((column) => column.nullCount, "nulo", "nulos"),
+    ...count((column) => column.sentinelCount, "marcador «sin dato»", "marcadores «sin dato»"),
+    ...(profile.duplicateRowCount > 0 ? [plural(profile.duplicateRowCount, "fila duplicada", "filas duplicadas")] : []),
+    ...count((column) => column.invalidTypeCount, "valor de otro tipo", "valores de otro tipo"),
+    ...count((column) => column.untrimmedCount, "celda con espacios sobrantes", "celdas con espacios sobrantes"),
+    ...count((column) => column.encodingIssueCount, "celda con acentos mal leídos", "celdas con acentos mal leídos"),
+  ];
 }
 
 /**
- * The one figure the diagnosis list does not give: how complete the dataset is
- * overall. Plain text with the figure, not a progress bar (nothing is in
- * progress); nulls, duplicates and incompatible values are listed above.
+ * The state of the data in one look: how many cells hold a real value and what
+ * is wrong. A «sin dato» marker (N/A, «-») is a gap here, whatever its cell says.
  */
-export function QualitySnapshot({ rowCount, columnCount, nullCount, markerCount = 0 }: QualitySnapshotProps) {
-  const totalCells = Math.max(0, rowCount * columnCount);
-  const nullPercentage = totalCells === 0 ? 0 : clampPercentage((nullCount / totalCells) * 100);
-  const completeness = clampPercentage(100 - nullPercentage);
+export function QualitySnapshot({ profile }: { profile: DatasetProfile }) {
+  const columns = profile.columns.filter((column) => !isRowAuditColumn(column.name));
+  const cells = profile.rowCount * columns.length;
+  const nulls = columns.reduce((total, column) => total + column.nullCount, 0);
+  const markers = columns.reduce((total, column) => total + Math.max(0, column.sentinelCount ?? 0), 0);
+  const share = (count: number) => (cells === 0 ? 0 : (count / cells) * 100);
+  const filled = cells === 0 ? 100 : Math.min(100, Math.max(0, 100 - share(nulls + markers)));
+  const found = problems(profile);
 
   return (
-    <p className="quality-snapshot">
-      <span>
-        {formatPercent(completeness, 1)} de las celdas tienen valor
-        {totalCells > 0 ? ` (${plural(nullCount, "nulo", "nulos")} en ${plural(totalCells, "celda", "celdas")})` : ""}
-        {markerCount > 0
-          ? `; incluye ${plural(markerCount, "marcador «sin dato»", "marcadores «sin dato»")} que cuentan como valor`
-          : ""}
-      </span>
-    </p>
+    <div className="data-health">
+      <p className="data-health__figure">
+        <strong>{formatPercent(filled, 1)}</strong>
+        <span>de las celdas tienen dato{cells > 0 && ` (${plural(cells, "celda", "celdas")})`}</span>
+      </p>
+      <div className="data-health__bar" aria-hidden="true">
+        <span style={{ width: `${filled}%` }} />
+        <span className="data-health__markers" style={{ width: `${share(markers)}%` }} />
+        <span className="data-health__nulls" style={{ width: `${share(nulls)}%` }} />
+      </div>
+      {found.length > 0 ? (
+        <ul aria-label="Qué falta o hay que revisar">{found.map((problem) => <li key={problem}>{problem}</li>)}</ul>
+      ) : (
+        <p>Sin huecos, duplicados ni valores fuera de su tipo.</p>
+      )}
+    </div>
   );
 }

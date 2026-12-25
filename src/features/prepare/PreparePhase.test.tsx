@@ -749,7 +749,7 @@ describe("PreparePhase", () => {
       expect(row(name)).not.toHaveTextContent(/Rellenar|Desconocido/);
     }
     // «Desconocido» touches two columns at once: it lives in «En varias columnas».
-    expect(row("comentario")).toHaveTextContent("Recomendado: «Completar 40 nulos en 2 columnas como «Desconocido»…», en «En varias columnas»");
+    expect(row("comentario")).toHaveTextContent("Se corrige más abajo, en «En varias columnas», junto con notas.");
     const shared = screen.getByRole("heading", { name: "En varias columnas" }).closest("section")!;
     fireEvent.click(within(shared).getByRole("button", { name: "Completar 40 nulos en 2 columnas como «Desconocido»…" }));
     const dialog = screen.getByRole("alertdialog", { name: "Completar nulos como «Desconocido»" });

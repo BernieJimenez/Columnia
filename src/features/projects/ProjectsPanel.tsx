@@ -405,7 +405,6 @@ export function ProjectsPanel({
           describedBy="delete-project-description"
           onDismiss={onDeleteCancel}
         >
-          <p className="eyebrow">Confirmación requerida</p>
           <h3 id="delete-project-title">Eliminar “{deletion.project.name}”</h3>
           <p id="delete-project-description">Se borrarán el dataset, el perfil y el historial persistentes. El dataset abierto en memoria no se descartará.</p>
           <div className="sheet-dialog__actions">

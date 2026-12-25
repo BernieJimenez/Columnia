@@ -675,8 +675,13 @@ html[data-columnia-zoom="2"] .app-shell .workspace h2 { font-size: 1.5rem; }
 .workspace :is(.text-cleaning-options, .keep-columns, .comparison-key-options, .join-options) label:has(input:checked):not(.option-toggle) { border-color: var(--accent); background: var(--accent-soft); }
 .workspace .text-cleaning-options .option-toggle { border: 0; }
 
+.app-shell .workspace section[aria-labelledby="prepare-result-title"] { max-width: 60rem; }
+.app-shell .workspace .prepare-proposal__changes li { align-items: center; gap: 10px; }
+.app-shell .workspace .prepare-proposal__changes li::before { display: grid; flex: 0 0 24px; place-items: center; height: 24px; border-radius: 50%; background: var(--accent-soft); }
+
 /* The SQL panel is already a surface of its own. */
 .sql-console .local-query { margin: 0; padding: 0; border: 0; background: transparent; }
+.sql-console .local-query__columns { margin: 0; }
 .sql-console #local-query-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .sql-console :is(textarea, select, input) { border-radius: var(--radius-control); }
 

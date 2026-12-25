@@ -1,14 +1,15 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { busyDescribedBy } from "../../busyReasons";
 import { useLatest } from "../../useLatest";
 
 import { renderCellValue } from "../../components/CellText";
-import { ColumnProfileHeader } from "../../components/ColumnProfileHeader";
+import { ColumnProfileHeader, columnProfileSignals } from "../../components/ColumnProfileHeader";
 import { OperationProgressView } from "../../components/OperationProgressView";
 import { ReviewTabList, type ReviewTab } from "../../components/ReviewTabList";
 import { cancelOperation, queryDataset } from "../../bridge";
 import type {
+  ColumnProfile,
   DatasetQueryEngine,
   DatasetPreview,
   DatasetProfile,
@@ -40,6 +41,7 @@ import {
   MarkerNote,
   QualityVisuals,
   formatStatistic,
+  rangeValue,
   readsAsCode,
   profileColumnTypeLabel,
   suggestedTypeLabel,
@@ -178,37 +180,25 @@ function QualitySection({
   onAnalysisSampleRowsChange: (sampleRows: AnalysisSampleRows) => void;
   datasetRevision: number;
 }) {
-  // One level: sections with a heading, no disclosures.
-  // The SQL query lives in the top bar («Consulta SQL»), not here.
-  const tools = (
-    <section className="review-more__section quality-settings" aria-labelledby="quality-settings-title">
-      <h4 id="quality-settings-title">Configuración del análisis</h4>
-      <div className="quality-sample-control">
-        <label>
-          Filas de muestra para correlaciones
-          <select
-            aria-label="Filas de muestra para correlaciones"
-            value={analysisSampleRows}
-            onChange={(event) => {
-              const nextSampleRows = Number(event.target.value);
-              if (isAnalysisSampleRows(nextSampleRows)) onAnalysisSampleRowsChange(nextSampleRows);
-            }}
-          >
-            {ANALYSIS_SAMPLE_ROW_OPTIONS.map((sampleRows) => (
-              <option key={sampleRows} value={sampleRows}>
-                {sampleRows.toLocaleString("es-ES")} filas
-              </option>
-            ))}
-          </select>
-        </label>
-        <p>
-          {analysisSampleRows >= dataset.rowCount
-            ? `Con esta muestra las correlaciones usan todas las filas (${dataset.rowCount.toLocaleString("es-ES")}). `
-            : ""}
-          Al cambiarla, el análisis se repite con esta muestra; solo limita las correlaciones y el resto del perfil conserva su cobertura.
-        </p>
-      </div>
-    </section>
+  // The sample only matters to the relations between numbers, and only when it leaves rows out.
+  const sampling = dataset.rowCount > ANALYSIS_SAMPLE_ROW_OPTIONS[0] && (
+    <label className="quality-sample">
+      Filas que se leen para calcularla
+      <select
+        aria-label="Filas de muestra para correlaciones"
+        value={analysisSampleRows}
+        onChange={(event) => {
+          const nextSampleRows = Number(event.target.value);
+          if (isAnalysisSampleRows(nextSampleRows)) onAnalysisSampleRowsChange(nextSampleRows);
+        }}
+      >
+        {ANALYSIS_SAMPLE_ROW_OPTIONS.map((sampleRows) => (
+          <option key={sampleRows} value={sampleRows}>
+            {sampleRows >= dataset.rowCount ? `Todas (${dataset.rowCount.toLocaleString("es-ES")})` : plural(sampleRows, "fila", "filas")}
+          </option>
+        ))}
+      </select>
+    </label>
   );
   return (
     <section className="phase-section" aria-labelledby="quality-title">
@@ -238,9 +228,8 @@ function QualitySection({
       {status.kind === "error" && <ProfileErrorNotice message={status.message} onRetry={onRetryProfile} />}
       <div className="review-analysis">
         {status.kind === "ready" && (
-          <QualityProfile profile={status.profile} datasetRevision={datasetRevision} />
+          <QualityProfile profile={status.profile} datasetRevision={datasetRevision} sampling={sampling} />
         )}
-        {tools}
       </div>
     </section>
   );
@@ -472,8 +461,7 @@ export function LocalQueryPanel({
           <div>
             <TitleHeading id="local-query-title">Consulta SQL</TitleHeading>
             <p>
-              Solo se acepta SELECT sobre <code>dataset</code>, columnas existentes, filtros simples,
-              GROUP BY y COUNT/SUM/AVG/MIN/MAX; LIMIT/OFFSET queda acotado a 200 filas.
+              Solo SELECT sobre <code>dataset</code>, hasta 200 filas.
               {comparisonAvailable
                 ? " El archivo de la comparación también se puede cruzar con el dataset: en la consulta se llama compared y admite JOIN, LEFT JOIN y FULL JOIN."
                 : " Carga una comparación para poder cruzar con ese archivo (en la consulta se llamará compared)."}
@@ -527,9 +515,9 @@ export function LocalQueryPanel({
             <option value="duckdb">Alternativo (DuckDB)</option>
           </select>
         </label>
-        <p className="local-query__engine-note">
-          DuckDB ejecuta la consulta sobre una copia temporal del dataset en tu equipo y mantiene el mismo límite seguro de 200 filas.
-        </p>
+        {selectedQueryEngine === "duckdb" && (
+          <p className="local-query__engine-note">DuckDB consulta una copia temporal en tu equipo, con el mismo límite de 200 filas.</p>
+        )}
         <div className="local-query__actions">
           <button type="button" className="primary-action" onClick={() => void runQuery()} disabled={state.kind === "loading" || !query.trim()}>
             {state.kind === "loading" ? "Consultando…" : "Ejecutar consulta"}
@@ -751,34 +739,26 @@ export function DatasetPreviewPanel({
 function QualityProfile({
   profile,
   datasetRevision,
+  sampling,
 }: {
   profile: DatasetProfile;
   datasetRevision: number;
+  /** How many rows the relations between numbers read; false when they read them all. */
+  sampling: ReactNode;
 }) {
   const userColumns = profile.columns.filter((column) => !isRowAuditColumn(column.name));
   const textColumns = userColumns.filter((column) => column.emptyCount !== null);
   const numericColumns = userColumns.filter((column) => column.outlierCount !== null);
-  const columnsWithNulls = profile.columns.filter((column) => column.nullCount > 0 && !isRowAuditColumn(column.name));
-  const totalNullCount = columnsWithNulls.reduce((total, column) => total + column.nullCount, 0);
-  const markerCount = userColumns.reduce((total, column) => total + Math.max(0, column.sentinelCount ?? 0), 0);
   const provenance = profileProvenanceText(profile);
   return (
     <>
       {provenance && <p className="quality-overview__provenance">{provenance}</p>}
         <section className="review-more__section" aria-labelledby="quality-completeness-global-title">
-          <h4 id="quality-completeness-global-title">Completitud global</h4>
-          <QualitySnapshot
-            rowCount={profile.rowCount}
-            columnCount={userColumns.length}
-            nullCount={totalNullCount}
-            markerCount={markerCount}
-          />
+          <h4 id="quality-completeness-global-title">Estado de los datos</h4>
+          <QualitySnapshot profile={profile} />
         </section>
-        <div className="review-more__section">
-          <QualityVisuals profile={profile} datasetRevision={datasetRevision} />
-        </div>
         <section className="review-more__section quality-profile-tables" aria-labelledby="quality-profile-title">
-          <h4 id="quality-profile-title">Perfil por columna</h4>
+          <h4 id="quality-profile-title">Columnas</h4>
 
       <div
         className="profile-region"
@@ -790,46 +770,58 @@ function QualityProfile({
           <thead>
             <tr>
               <th scope="col">Columna</th>
-              <th scope="col">Completitud</th>
-              <th scope="col">Nulos</th>
-              <th scope="col">Únicos</th>
+              <th scope="col">Con dato</th>
+              <th scope="col" className="cell--number">Sin dato</th>
+              <th scope="col">A revisar</th>
+              <th scope="col" className="cell--number">Distintos</th>
               <th scope="col">Mínimo</th>
               <th scope="col">Máximo</th>
-              <th scope="col">Promedio</th>
+              <th scope="col" className="cell--number">Promedio</th>
             </tr>
           </thead>
           <tbody>
-            {userColumns.map((column) => (
-              <tr key={column.name}>
-                <th scope="row">
-                  <span>{column.name}</span>
-                  <small>{profileColumnTypeLabel(column)}</small>
-                </th>
-                <td>
-                  {formatPercent(column.completenessPercentage, 1)}
-                  <MarkerNote column={column} />
-                </td>
-                <td>{column.nullCount.toLocaleString("es-ES")}</td>
-                <td>{column.uniqueCount.toLocaleString("es-ES")}</td>
-                <td>{column.minimum ?? "—"}</td>
-                <td>{column.maximum ?? "—"}</td>
-                <td>
-                  {column.mean === null
-                    ? "—"
-                    : formatNumber(column.mean, 3, !readsAsCode(column.name, Number(column.minimum), Number(column.maximum)))}
-                </td>
-              </tr>
-            ))}
+            {userColumns.map((column) => {
+              const missing = missingValues(column);
+              const filled = profile.rowCount === 0 ? 100 : Math.max(0, 100 - (missing / profile.rowCount) * 100);
+              const review = columnReview(column);
+              return (
+                <tr key={column.name}>
+                  <th scope="row">
+                    <span>{column.name}</span>
+                    <small>{profileColumnTypeLabel(column)}</small>
+                  </th>
+                  <td>
+                    <span className="quality-fill">
+                      <span className="quality-fill__track" aria-hidden="true"><span style={{ width: `${filled}%` }} /></span>
+                      {formatPercent(filled, 1)}
+                    </span>
+                  </td>
+                  <td className="cell--number">
+                    {missing.toLocaleString("es-ES")}{" "}
+                    <MarkerNote column={column} />
+                  </td>
+                  <td>{review.length > 0 ? <span className="quality-review">{review.join(" · ")}</span> : "—"}</td>
+                  <td className="cell--number">{column.uniqueCount.toLocaleString("es-ES")}</td>
+                  <td>{rangeValue(column, column.minimum)}</td>
+                  <td>{rangeValue(column, column.maximum)}</td>
+                  <td className="cell--number">
+                    {column.mean === null
+                      ? "—"
+                      : formatNumber(column.mean, 3, !readsAsCode(column.name, Number(column.minimum), Number(column.maximum)))}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
       <p className="profile-note">
-        El conteo de valores únicos excluye los nulos.
-        {markerCount > 0 ? " Los marcadores «sin dato» no son nulos: cuentan como valores en Completitud." : ""}
+        «Sin dato» suma los nulos y los marcadores como «N/A». «Distintos» no cuenta los nulos.
       </p>
       {numericColumns.length > 0 && (
-        <>
-          <h5 className="text-profile-title">Detalle de columnas numéricas</h5>
+        <details className="quality-data-details">
+          <summary>Cifras de las columnas numéricas</summary>
+          <div>
           <div
             className="profile-region profile-region--detail"
             role="region"
@@ -869,11 +861,13 @@ function QualityProfile({
             Los valores atípicos (regla IQR de 1.5×) requieren al menos cuatro valores. La
             desviación estándar es muestral.
           </p>
-        </>
+          </div>
+        </details>
       )}
       {textColumns.length > 0 && (
-        <>
-          <h5 className="text-profile-title">Detalle de columnas de texto</h5>
+        <details className="quality-data-details">
+          <summary>Cifras de las columnas de texto</summary>
+          <div>
           <div
             className="profile-region profile-region--detail"
             role="region"
@@ -919,9 +913,25 @@ function QualityProfile({
             «Vacíos» incluye cadenas sin caracteres o compuestas solamente por espacios. Las
             sugerencias requieren al menos tres valores y una coincidencia del 90%.
           </p>
-        </>
+          </div>
+        </details>
       )}
         </section>
+        <QualityVisuals profile={profile} datasetRevision={datasetRevision} sampling={sampling} />
     </>
   );
+}
+
+/** Cells of a column without a real value: nulls and «sin dato» markers. */
+function missingValues(column: ColumnProfile): number {
+  return column.nullCount + Math.max(0, column.sentinelCount ?? 0);
+}
+
+/** What else a column needs: its gaps already have their own figures. */
+function columnReview(column: ColumnProfile): string[] {
+  const outliers = column.outlierCount ?? 0;
+  return [
+    ...columnProfileSignals({ ...column, sentinelCount: null }),
+    ...(outliers > 0 ? [plural(outliers, "valor atípico", "valores atípicos")] : []),
+  ];
 }

@@ -15,23 +15,15 @@ import { formatDecimal, formatPercent, withoutNegativeZero } from "../../format"
 import { plural } from "../../plural";
 import { errorMessage } from "../../bridge/errors";
 
-/**
- * A column whose «sin dato» markers (N/A, «-», «s/d»…) count as values in its
- * completeness: said next to the figure, so «100 % con valor» does not mislead.
- * The profile only knows text markers; `wording` says how the chart counts them.
- */
-export function MarkerNote({ column, wording = "includes" }: { column: ColumnProfile; wording?: "includes" | "excludes" }) {
+/** How many of a column's gaps are «sin dato» markers (N/A, «-», «s/d»…), which its cells hold as text. */
+export function MarkerNote({ column }: { column: ColumnProfile }) {
   const count = column.sentinelCount ?? 0;
   if (count <= 0) return null;
-  const markers = plural(count, "marcador «sin dato»", "marcadores «sin dato»");
-  return (
-    <small className="quality-marker-note">
-      {wording === "includes" ? `incluye ${markers}` : `sin contar ${markers}, que no son nulos`}
-    </small>
-  );
+  return <small className="quality-marker-note">{plural(count, "marcador", "marcadores")}</small>;
 }
 
-export function QualityVisuals({ profile, datasetRevision }: { profile: DatasetProfile; datasetRevision: number }) {
+/** What a table cannot show: how values spread, change over time and move together. */
+export function QualityVisuals({ profile, datasetRevision, sampling }: { profile: DatasetProfile; datasetRevision: number; sampling: ReactNode }) {
   const [activeTemporalAggregation, setActiveTemporalAggregation] = useState<TemporalAggregationOwner | null>(null);
   const activeTemporalAggregationRef = useRef<TemporalAggregationOwner | null>(null);
   function acquireTemporalAggregation(column: string): TemporalAggregationOwner | null {
@@ -47,213 +39,14 @@ export function QualityVisuals({ profile, datasetRevision }: { profile: DatasetP
     setActiveTemporalAggregation(null);
   }
   const numericColumns = profile.columns.filter((column) => column.outlierCount !== null);
-  const formatColumns = profile.columns.filter((column) => column.typeMatchPercentage !== null);
-  const nullPatternColumns = profile.columns
-    .filter((column) => column.nullCount > 0)
-    .sort((left, right) => {
-      const byNullCount = right.nullCount - left.nullCount;
-      return byNullCount || left.name.localeCompare(right.name, "es", { sensitivity: "base" });
-    });
-  const distributionColumns = numericColumns.filter((column) =>
-    [column.minimum, column.maximum, column.firstQuartile, column.median, column.thirdQuartile]
-      .every((value) => value !== null && Number.isFinite(Number(value))),
-  );
   const histogramColumns = numericColumns.filter((column) => (column.histogram?.length ?? 0) > 0);
-  const maxOutlierCount = Math.max(
-    1,
-    ...numericColumns.map((column) => Math.max(0, column.outlierCount ?? 0)),
-  );
-
-  if (profile.columns.length === 0) return null;
-
-  // Only the columns with gaps are worth a bar: the rest collapse into one line.
-  const incompleteColumns = profile.columns.filter((column) => clampPercentage(column.completenessPercentage) < 100);
-  const completeColumnCount = profile.columns.length - incompleteColumns.length;
+  const correlations = profile.numericCorrelations && profile.numericCorrelations.columns.length > 1 ? profile.numericCorrelations : null;
+  if (histogramColumns.length === 0 && !profile.temporalSeries?.length && !profile.categoricalGroupSummaries?.length && !correlations) return null;
 
   return (
     <section className="quality-visuals" aria-labelledby="quality-visuals-title">
-      <div className="quality-visuals__heading">
-        <div>
-          <h4 id="quality-visuals-title">Señales del perfil</h4>
-        </div>
-        <p>
-          Las barras ayudan a detectar patrones; las tablas de abajo conservan los valores exactos
-          y el equivalente para lector de pantalla.
-        </p>
-      </div>
-      {numericColumns.length > 0 && (
-        <p className="quality-visuals__caveat">
-          Los rangos, las cajas y los atípicos cuentan todos los números como datos reales: el perfil
-          numérico no reconoce marcadores como -999 o 9999. Si tu archivo los usa, aparecerán como
-          valores extremos.
-        </p>
-      )}
+      <h4 id="quality-visuals-title">Cómo se reparten</h4>
       <div className="quality-chart-grid">
-        <div className="quality-chart" role="group" aria-labelledby="quality-completeness-title">
-          <h5 id="quality-completeness-title">Completitud por columna</h5>
-          <p className="quality-chart__note">
-            Porcentaje de filas con un valor no nulo.
-            {incompleteColumns.length === 0
-              ? ` ${completeColumnsText(completeColumnCount, true)}`
-              : completeColumnCount > 0 ? ` Se omiten ${completeColumnsText(completeColumnCount, false)}.` : ""}
-          </p>
-          <div className="quality-chart__bars" role="list" aria-label="Completitud por columna">
-            {incompleteColumns.map((column) => {
-              const percentage = clampPercentage(column.completenessPercentage);
-
-              return (
-                <div className="quality-chart__item" role="listitem" key={column.name}>
-                  <div className="quality-chart__label">
-                    <span title={column.name}>{column.name}</span>
-                    <strong>{formatPercent(percentage, 1)}</strong>
-                  </div>
-                  <div className="quality-chart__track" aria-hidden="true">
-                    <span style={{ width: `${percentage}%` }} />
-                  </div>
-                  <MarkerNote column={column} />
-                </div>
-              );
-            })}
-          </div>
-        </div>
-        {numericColumns.length > 0 && (
-          <div className="quality-chart" role="group" aria-labelledby="quality-outliers-title">
-            <h5 id="quality-outliers-title">Valores atípicos (regla IQR)</h5>
-            <p className="quality-chart__note">Filas fuera de 1.5 veces el rango intercuartílico (IQR).</p>
-            <div className="quality-chart__bars" role="list" aria-label="Valores atípicos por columna">
-              {numericColumns.map((column) => {
-                const count = Math.max(0, column.outlierCount ?? 0);
-                const percentage = (count / maxOutlierCount) * 100;
-
-                return (
-                  <div className="quality-chart__item" role="listitem" key={column.name}>
-                    <div className="quality-chart__label">
-                      <span title={column.name}>{column.name}</span>
-                      <strong>{count.toLocaleString("es-ES")}</strong>
-                    </div>
-                    <div className="quality-chart__track" aria-hidden="true">
-                      <span style={{ width: `${percentage}%` }} />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-        {nullPatternColumns.length > 0 && (
-          <div className="quality-chart quality-chart--wide" role="group" aria-labelledby="quality-null-patterns-title">
-            <h5 id="quality-null-patterns-title">Patrones de nulos</h5>
-            <p className="quality-chart__note">
-              Prioriza columnas con más valores ausentes antes de transformar o exportar.
-            </p>
-            <div className="quality-chart__bars" role="list" aria-label="Patrones de nulos por columna">
-              {nullPatternColumns.map((column) => {
-                const percentage = clampPercentage(100 - column.completenessPercentage);
-
-                return (
-                  <div className="quality-chart__item" role="listitem" key={column.name}>
-                    <div className="quality-chart__label">
-                      <span title={column.name}>{column.name}</span>
-                      <strong>{column.nullCount.toLocaleString("es-ES")} nulos · {formatPercent(percentage, 1)}</strong>
-                    </div>
-                    <div className="quality-chart__track" aria-hidden="true">
-                      <span className="quality-chart__track-fill--warning" style={{ width: `${percentage}%` }} />
-                    </div>
-                    <MarkerNote column={column} wording="excludes" />
-                  </div>
-                );
-              })}
-            </div>
-            <QualityDataDetails className="quality-chart__table">
-              <table aria-label="Tabla de patrones de nulos">
-                <caption className="visually-hidden">Tabla de patrones de nulos por columna</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Columna</th>
-                    <th scope="col">Nulos</th>
-                    <th scope="col">Porcentaje nulo</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {nullPatternColumns.map((column) => (
-                    <tr key={column.name}>
-                      <th scope="row">{column.name}</th>
-                      <td>{column.nullCount.toLocaleString("es-ES")}</td>
-                      <td>{formatPercent(clampPercentage(100 - column.completenessPercentage), 1)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </QualityDataDetails>
-          </div>
-        )}
-        {formatColumns.length > 0 && (
-          <div className="quality-chart" role="group" aria-labelledby="quality-format-title">
-            <h5 id="quality-format-title">Validación de formato</h5>
-            <p className="quality-chart__note">
-              Comprueba qué proporción coincide con el tipo sugerido antes de convertir columnas.
-            </p>
-            <div className="quality-chart__bars" role="list" aria-label="Validación de formato por columna">
-              {formatColumns.map((column) => {
-                const percentage = clampPercentage(column.typeMatchPercentage ?? 0);
-                const invalidCount = Math.max(0, column.invalidTypeCount ?? 0);
-
-                return (
-                  <div className="quality-chart__item" role="listitem" key={column.name}>
-                    <div className="quality-chart__label">
-                      <span title={column.name}>{column.name}</span>
-                      <strong>{formatPercent(percentage, 1)} · {invalidCount.toLocaleString("es-ES")} inválidos</strong>
-                    </div>
-                    <div className="quality-chart__track" aria-hidden="true">
-                      <span style={{ width: `${percentage}%` }} />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <QualityDataDetails className="quality-chart__table">
-              <table aria-label="Tabla de validación de formato">
-                <caption className="visually-hidden">Tabla de validación de formato por columna</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Columna</th>
-                    <th scope="col">Tipo sugerido</th>
-                    <th scope="col">Coincidencia</th>
-                    <th scope="col">Inválidos</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {formatColumns.map((column) => (
-                    <tr key={column.name}>
-                      <th scope="row">{column.name}</th>
-                      <td>
-                        <span aria-hidden="true">{suggestedTypeLabel(column.suggestedType)}</span>
-                        <span className="visually-hidden">
-                          Tipo sugerido: {suggestedTypeLabel(column.suggestedType)}
-                        </span>
-                      </td>
-                      <td>
-                        <span aria-hidden="true">
-                          {formatPercent(clampPercentage(column.typeMatchPercentage ?? 0), 1)}
-                        </span>
-                        <span className="visually-hidden">
-                          Coincidencia: {formatPercent(clampPercentage(column.typeMatchPercentage ?? 0), 1)}
-                        </span>
-                      </td>
-                      <td>{Math.max(0, column.invalidTypeCount ?? 0).toLocaleString("es-ES")}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </QualityDataDetails>
-          </div>
-        )}
-        {profile.columns.some(isTemporalColumn) && (
-          <TemporalCoverageChart
-            columns={profile.columns.filter(isTemporalColumn)}
-            rowCount={profile.rowCount}
-          />
-        )}
         {profile.temporalSeries?.map((summary, summaryIndex) => (
           <TemporalTrendChart
             key={summary.column}
@@ -266,47 +59,11 @@ export function QualityVisuals({ profile, datasetRevision }: { profile: DatasetP
             onReleaseAggregation={releaseTemporalAggregation}
           />
         ))}
-        {distributionColumns.length > 0 && (
-          <div className="quality-chart" role="group" aria-labelledby="quality-distribution-title">
-            <h5 id="quality-distribution-title">Distribución numérica</h5>
-            <p className="quality-chart__note">Rango mínimo–máximo y caja entre Q1 y Q3; la marca central es la mediana.</p>
-            <div className="quality-chart__bars" role="list" aria-label="Distribución numérica por columna">
-              {distributionColumns.map((column) => {
-                const minimum = Number(column.minimum);
-                const maximum = Number(column.maximum);
-                const firstQuartile = Number(column.firstQuartile);
-                const median = Number(column.median);
-                const thirdQuartile = Number(column.thirdQuartile);
-                const span = Math.max(maximum - minimum, Number.EPSILON);
-                const grouping = !readsAsCode(column.name, minimum, maximum);
-                const left = ((firstQuartile - minimum) / span) * 100;
-                const width = ((thirdQuartile - firstQuartile) / span) * 100;
-                const medianPosition = ((median - firstQuartile) / Math.max(thirdQuartile - firstQuartile, Number.EPSILON)) * 100;
-
-                return (
-                  <div className="quality-chart__item" role="listitem" key={column.name}>
-                    <div className="quality-chart__label quality-chart__label--stats">
-                      <span title={column.name}>{column.name}</span>
-                      <strong>Q1 {formatStatistic(firstQuartile, grouping)} · Mediana {formatStatistic(median, grouping)} · Q3 {formatStatistic(thirdQuartile, grouping)}</strong>
-                    </div>
-                    <div className="quality-boxplot" aria-hidden="true">
-                      <span className="quality-boxplot__whisker" />
-                      <span className="quality-boxplot__box" style={{ left: `${clampPercentage(left)}%`, width: `${clampPercentage(width)}%` }}>
-                        <span className="quality-boxplot__median" style={{ left: `${clampPercentage(medianPosition)}%` }} />
-                      </span>
-                    </div>
-                    <small className="quality-chart__range">Mín. {formatStatistic(minimum, grouping)} · Máx. {formatStatistic(maximum, grouping)}</small>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
         {histogramColumns.length > 0 && (
-          <div className="quality-chart" role="group" aria-labelledby="quality-histogram-title">
-            <h5 id="quality-histogram-title">Histograma numérico</h5>
+          <div className="quality-chart quality-chart--wide" role="group" aria-labelledby="quality-histogram-title">
+            <h5 id="quality-histogram-title">Números</h5>
             <p className="quality-chart__note">
-              Frecuencia de valores por intervalo. El último intervalo incluye su límite máximo.
+              Filas por valor o intervalo. Un código como -999 usado como «sin dato» aparece aquí como un número más.
             </p>
             <div className="quality-histograms">
               {histogramColumns.map((column, columnIndex) => {
@@ -318,6 +75,7 @@ export function QualityVisuals({ profile, datasetRevision }: { profile: DatasetP
                 return (
                   <div className="quality-histogram" role="group" aria-labelledby={titleId} key={column.name}>
                     <h6 id={titleId}>{column.name}</h6>
+                    <p className="quality-chart__note">Mediana {formatStatistic(column.median, grouping)} · la mitad, entre {formatStatistic(column.firstQuartile, grouping)} y {formatStatistic(column.thirdQuartile, grouping)}</p>
                     <div className="quality-histogram__bars" aria-hidden="true">
                       {buckets.map((bucket, bucketIndex) => {
                         const percentage = (bucket.count / maximumCount) * 100;
@@ -373,9 +131,7 @@ export function QualityVisuals({ profile, datasetRevision }: { profile: DatasetP
             summaryIndex={summaryIndex}
           />
         ))}
-        {profile.numericCorrelations && profile.numericCorrelations.columns.length > 1 && (
-          <NumericCorrelationChart matrix={profile.numericCorrelations} />
-        )}
+        {correlations && <NumericCorrelationChart matrix={correlations} sampling={sampling} />}
       </div>
     </section>
   );
@@ -396,77 +152,6 @@ function QualityDataDetails({
       {/* ACC-09: the table scrolls, so the keyboard must be able to reach it. */}
       <div className={className} tabIndex={0} role="region" aria-label={label}>{children}</div>
     </details>
-  );
-}
-
-function TemporalCoverageChart({
-  columns,
-  rowCount,
-}: {
-  columns: ColumnProfile[];
-  rowCount: number;
-}) {
-  return (
-    <div className="quality-chart quality-chart--wide quality-temporal" role="group" aria-labelledby="quality-temporal-title">
-      <h5 id="quality-temporal-title">Cobertura temporal</h5>
-      <p className="quality-chart__note">
-        Rango mínimo–máximo y filas con valor para columnas de fecha o fecha-hora. Se calcula con
-        el perfil, sin leer ni mostrar celdas.
-      </p>
-      <div className="quality-temporal__table">
-        <table aria-label="Tabla de cobertura temporal">
-          <caption className="visually-hidden">Rango y cobertura de columnas temporales</caption>
-          <thead>
-            <tr>
-              <th scope="col">Columna</th>
-              <th scope="col">Tipo</th>
-              <th scope="col">Rango detectado</th>
-              <th scope="col">Filas con valor</th>
-              <th scope="col">Cobertura</th>
-            </tr>
-          </thead>
-          <tbody>
-            {columns.map((column) => {
-              const availableRows = Math.max(0, rowCount - column.nullCount);
-              const coverage = clampPercentage(column.completenessPercentage);
-
-              return (
-                <tr key={column.name}>
-                  <th scope="row">
-                    {column.name}
-                    <MarkerNote column={column} />
-                  </th>
-                  <td>{temporalTypeLabel(column)}</td>
-                  <td className="quality-temporal__range">
-                    {column.minimum === null && column.maximum === null ? (
-                      <span className="quality-temporal__range-value">No disponible</span>
-                    ) : (
-                      <>
-                        <span className="quality-temporal__range-value">
-                          {formatTemporalValue(column.minimum)}
-                          <span aria-hidden="true"> → </span>
-                          <span className="visually-hidden"> hasta </span>
-                          {formatTemporalValue(column.maximum)}
-                        </span>
-                        {(column.minimum === null || column.maximum === null) && (
-                          <span className="visually-hidden">Rango parcial</span>
-                        )}
-                      </>
-                    )}
-                  </td>
-                  <td>{availableRows.toLocaleString("es-ES")} de {Math.max(0, rowCount).toLocaleString("es-ES")}</td>
-                  <td>{formatPercent(coverage, 1)}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      <p className="profile-note">
-        La cobertura representa valores no nulos; un rango ausente significa que el perfil no pudo
-        calcular uno de sus límites.
-      </p>
-    </div>
   );
 }
 
@@ -607,18 +292,14 @@ function TemporalTrendChart({
       <h5 id={titleId}>Tendencia temporal · {summary.column}</h5>
       <p className="quality-chart__note">
         {metric === "numeric"
-          ? `${aggregationLabel(aggregation)} de ${valueColumn || "una columna numérica"} por ${granularityLabel}; el cálculo recorre el dataset completo y solo devuelve agregados. `
-          : `${metric === "rows" ? "Conteo de filas" : "Porcentaje de valores interpretables"} por ${granularityLabel}; solo se muestran agregados del perfil, nunca valores de celdas. `}
+          ? `${aggregationLabel(aggregation)} de ${valueColumn || "una columna numérica"} por ${granularityLabel}. `
+          : `${metric === "rows" ? "Conteo de filas" : "Porcentaje de valores interpretables"} por ${granularityLabel}. `}
         Se incluyen {summary.parsedRowCount.toLocaleString("es-ES")}{" "}
         de {(summary.parsedRowCount + summary.unparsedRowCount).toLocaleString("es-ES")} filas interpretables.
       </p>
       {summary.periods.length > 0 ? (
         <>
           <div className="quality-temporal-trend__toolbar">
-            <div>
-              <span className="quality-temporal-trend__metric-caption">Mostrando</span>
-              <strong>{temporalMetricLabel(metric)}</strong>
-            </div>
             <label htmlFor={metricId}>
               Medir por
               <select
@@ -785,7 +466,7 @@ function TemporalTrendChart({
         {metric === "numeric" && seriesMatchesSelection
           ? "Nulos y valores no numéricos se excluyen del cálculo; cada periodo muestra cuántos valores válidos se usaron. Los periodos vacíos aparecen sin valor, no como cero. "
           : ""}
-        {plural(summary.unparsedRowCount, "fila", "filas")} sin periodo interpretable.
+        {summary.unparsedRowCount > 0 && `${plural(summary.unparsedRowCount, "fila", "filas")} sin periodo interpretable.`}
         {summary.truncated ? " Los periodos más antiguos se agruparon para mantener la lectura rápida." : ""}
       </p>
     </div>
@@ -1171,12 +852,7 @@ function CategoricalGroupChart({
 
   return (
     <div className="quality-chart quality-chart--wide quality-groups" role="group" aria-labelledby={titleId}>
-      <h5 id={titleId}>Distribución por categoría</h5>
-      <p className="quality-chart__note">
-        Principales categorías de <strong>{summary.column}</strong>. Se muestran como máximo ocho
-        grupos; los valores restantes se reúnen en “Resto” para mantener la lectura rápida y
-        reducir la exposición de valores poco frecuentes.
-      </p>
+      <h5 id={titleId}>Filas por {summary.column}</h5>
       <div className="quality-chart__bars" role="list" aria-label={`Distribución de grupos para ${summary.column}`}>
         {summary.groups.map((group) => {
           const percentage = clampPercentage(group.percentage);
@@ -1222,8 +898,8 @@ function CategoricalGroupChart({
         </table>
       </QualityDataDetails>
       <p className="profile-note">
-        {summary.distinctCount.toLocaleString("es-ES")} valores distintos detectados
-        {summary.truncated ? "; el resto está agrupado para evitar ruido y preservar privacidad." : "."}
+        {plural(summary.distinctCount, "valor distinto", "valores distintos")}
+        {summary.truncated ? "; los menos frecuentes van juntos en «Resto»." : "."}
       </p>
     </div>
   );
@@ -1239,10 +915,10 @@ function correlationSampleText(matrix: NumericCorrelationMatrix): string {
   return `La lectura usa una muestra de ${matrix.sampledRowCount.toLocaleString("es-ES")} de ${plural(matrix.rowCount, "fila", "filas")} repartida por todo el archivo`;
 }
 
-function NumericCorrelationChart({ matrix }: { matrix: NumericCorrelationMatrix }) {
+function NumericCorrelationChart({ matrix, sampling }: { matrix: NumericCorrelationMatrix; sampling: ReactNode }) {
   return (
     <div className="quality-chart quality-chart--wide quality-correlation" role="group" aria-labelledby="quality-correlation-title">
-      <h5 id="quality-correlation-title">Correlaciones numéricas</h5>
+      <h5 id="quality-correlation-title">Relación entre números</h5>
       <p className="quality-chart__note">
         Pearson entre pares disponibles. {correlationSampleText(matrix)}
         {matrix.truncated ? " y muestra las primeras 12 columnas numéricas" : ""}.
@@ -1283,9 +959,10 @@ function NumericCorrelationChart({ matrix }: { matrix: NumericCorrelationMatrix 
         </table>
       </div>
       <p className="profile-note">
-        Un valor cercano a 1 o -1 indica una relación lineal fuerte; “—” significa que no hubo
-        suficientes valores o variación para calcularla.
+        Cerca de 1 suben juntos; cerca de -1, uno sube cuando el otro baja; “—”, no hay
+        suficientes valores o variación para saberlo.
       </p>
+      {sampling}
     </div>
   );
 }
@@ -1315,31 +992,7 @@ function correlationClass(coefficient: number | null, isDiagonal: boolean): stri
   return "quality-correlation__cell quality-correlation__cell--weak";
 }
 
-function isTemporalColumn(column: ColumnProfile): boolean {
-  const dataType = column.dataType.trim().toLowerCase();
-  return dataType === "date"
-    || dataType.includes("datetime")
-    || dataType.includes("timestamp")
-    || column.suggestedType === "date";
-}
-
-function temporalTypeLabel(column: ColumnProfile): string {
-  const dataType = column.dataType.trim().toLowerCase();
-  if (dataType === "date") return "Fecha";
-  if (dataType.includes("datetime") || dataType.includes("timestamp")) return "Fecha y hora";
-  return "Fecha detectada";
-}
-
 /** «3 columnas completas», or «Las 3 columnas están completas.» when none has gaps. */
-function completeColumnsText(count: number, all: boolean): string {
-  if (all) return count === 1 ? "La columna está completa." : `Las ${count.toLocaleString("es-ES")} columnas están completas.`;
-  return `${count.toLocaleString("es-ES")} ${count === 1 ? "columna completa" : "columnas completas"}`;
-}
-
-function formatTemporalValue(value: string | null): string {
-  if (!value) return "No disponible";
-  return value.replace("T", " ").replace(/\+00:00$/, " UTC");
-}
 
 function temporalMetricLabel(metric: TemporalMetric): string {
   if (metric === "rows") return "Filas";
@@ -1435,9 +1088,9 @@ export function profileColumnTypeLabel(column: ColumnProfile): string {
     storedType = "Decimal";
   }
 
-  const storedLabel = `Almacenado como ${storedType}`;
+  const storedLabel = `${storedType}`;
   return column.suggestedType
-    ? `${storedLabel} · sugerido: ${suggestedTypeLabel(column.suggestedType)}`
+    ? `${storedLabel} · parece ${suggestedTypeLabel(column.suggestedType)}`
     : storedLabel;
 }
 
@@ -1464,5 +1117,23 @@ export function readsAsCode(name: string, minimum: number, maximum: number): boo
 }
 
 function histogramIntervalLabel(lower: number, upper: number, includesMaximum: boolean, useGrouping = true): string {
+  // A bar for a single whole number.
+  if (lower === upper) return formatStatistic(lower, useGrouping);
   return `${formatStatistic(lower, useGrouping)} – ${formatStatistic(upper, useGrouping)}${includesMaximum ? " (incluye máximo)" : ""}`;
+}
+
+function isTemporalColumn(column: ColumnProfile): boolean {
+  const dataType = column.dataType.trim().toLowerCase();
+  return dataType === "date"
+    || dataType.includes("datetime")
+    || dataType.includes("timestamp")
+    || column.suggestedType === "date";
+}
+
+/** The first or last value of a column, with a moment written to be read. */
+export function rangeValue(column: ColumnProfile, value: string | null): string {
+  if (value === null) return "—";
+  if (!isTemporalColumn(column)) return value;
+  if (!value) return "No disponible";
+  return value.replace("T", " ").replace(/\+00:00$/, " UTC");
 }

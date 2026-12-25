@@ -153,7 +153,7 @@ function openHistory() {
 async function openQualityAndAnalyze() {
   await switchPhase("Datos y análisis");
   fireEvent.click(screen.getByRole("tab", { name: "Diagnóstico" }));
-  await screen.findByText("Completitud global");
+  await screen.findByText("Estado de los datos");
 }
 
 async function switchPhase(label: "Cargar" | "Limpiar" | "Datos y análisis" | "Entregar") {
@@ -1326,7 +1326,7 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Limpiar" })).toHaveAttribute("aria-current", "step");
     expect(await findProposal()).toBeInTheDocument();
     await openQualityAndAnalyze();
-    expect(screen.getByText(/de las celdas tienen valor/)).toBeInTheDocument();
+    expect(screen.getByText(/de las celdas tienen dato/)).toBeInTheDocument();
 
     await switchPhase("Entregar");
     expect(screen.getByRole("radio", { name: /^Validar calidad/ })).toBeChecked();
@@ -1548,9 +1548,9 @@ describe("App", () => {
     });
     const openSpy = vi.spyOn(bridge, "openProject").mockResolvedValue({
       project,
-      dataset,
+      dataset: { ...dataset, rowCount: 200_000 },
       workspace: { qualityRules: [{ column: "email", kind: "not_null", maxInvalid: 0 }], recipeDraft: null, reviewTab: "preview", previewOffset: 50, activePhase: "prepare", queryEngine: "duckdb", analysisSampleRows: 50_000, performanceProfile: "maximum", exportFormat: "bundle", privacyMode: "hash", comparisonKeyColumns: ["email", "missing", "email"], joinType: "full" },
-      profile: { rowCount: 1, duplicateRowCount: 0, nearDuplicateRowCount: 0, duplicatePercentage: 0, columns: [] },
+      profile: { rowCount: 1, duplicateRowCount: 0, nearDuplicateRowCount: 0, duplicatePercentage: 0, columns: [], numericCorrelations: { columns: ["a", "b"], pairs: [], sampledRowCount: 0, truncated: false } },
     });
     const pageSpy = vi.spyOn(bridge, "getDatasetPage").mockResolvedValue({
       offset: 50,
@@ -1594,7 +1594,7 @@ describe("App", () => {
     expect(screen.getByRole("combobox", { name: "Modo de rendimiento" })).toHaveValue("maximum");
     fireEvent.click(screen.getByRole("tab", { name: "Vista previa" }));
     expect(await screen.findByRole("cell", { name: "lucia@example.com" })).toBeInTheDocument();
-    expect(screen.getByText(/Filas 51–51 de 75/)).toBeInTheDocument();
+    expect(screen.getByText(/Filas 51–51 de 200\D?000/)).toBeInTheDocument();
     expect(pageSpy).toHaveBeenCalledWith(50, 50);
 
     await switchPhase("Entregar");
@@ -1637,7 +1637,7 @@ describe("App", () => {
 
     expect(await findProposal()).toBeInTheDocument();
     await openQualityAndAnalyze();
-    expect(screen.getByText(/de las celdas tienen valor/)).toBeInTheDocument();
+    expect(screen.getByText(/de las celdas tienen dato/)).toBeInTheDocument();
     expect(profileSpy).toHaveBeenCalledOnce();
   });
 

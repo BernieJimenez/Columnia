@@ -2022,7 +2022,6 @@ export function App() {
           describedBy="discard-work-description"
           onDismiss={() => setDiscardRequest(null)}
         >
-          <p className="eyebrow">Confirmación requerida</p>
           <h2 id="discard-work-title">Cambios sin guardar</h2>
           <p id="discard-work-description">
             Los cambios de este dataset no están guardados en un proyecto. Si continúas, se perderán.

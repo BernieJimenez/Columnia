@@ -543,10 +543,10 @@ describe("ReviewPhase", () => {
 
     const analysis = document.querySelector(".review-analysis") as HTMLElement;
     expect(screen.queryByText("Más análisis y herramientas")).not.toBeInTheDocument();
-    // Only the «Ver datos exactos» alternates remain as disclosures.
+    // Only the exact figures, helpers of one table, remain as disclosures.
     const nested = [...analysis.querySelectorAll("details")].filter((details) => !details.classList.contains("quality-data-details"));
     expect(nested).toEqual([]);
-    for (const name of ["Completitud global", "Señales del perfil", "Perfil por columna", "Configuración del análisis"]) {
+    for (const name of ["Estado de los datos", "Columnas", "Cómo se reparten"]) {
       expect(within(analysis).getByRole("heading", { level: 4, name })).toBeVisible();
     }
     expect(screen.queryByText("Ver análisis detallado")).not.toBeInTheDocument();
@@ -555,30 +555,6 @@ describe("ReviewPhase", () => {
     expect(within(analysis).queryByText("Filas analizadas")).not.toBeInTheDocument();
     // The exact-data tables stay as helpers of one table, closed.
     for (const details of analysis.querySelectorAll("details.quality-data-details")) expect(details).not.toHaveAttribute("open");
-  });
-
-  it("«Completitud por columna» solo dibuja las columnas incompletas y resume las demás en una línea", () => {
-    render(temporalTrendElement(profile, 17));
-    const group = screen.getByRole("group", { name: "Completitud por columna" });
-    const items = within(screen.getByRole("list", { name: "Completitud por columna" })).getAllByRole("listitem");
-    const incomplete = profile.columns.filter((column) => column.completenessPercentage < 100).length;
-    expect(items).toHaveLength(incomplete);
-    expect(group).toHaveTextContent(new RegExp(`Se omiten ${profile.columns.length - incomplete} columnas? completas?`));
-    // The analysis section is not a box inside another one.
-    expect(screen.getByRole("heading", { name: "Señales del perfil" }).closest("section")).toHaveClass("quality-visuals");
-  });
-
-  it("«Cobertura temporal» dice «No disponible» una vez cuando no hay rango", () => {
-    const withoutRange: DatasetProfile = {
-      ...profile,
-      columns: profile.columns.map((column, index) =>
-        index === 0 ? { ...column, dataType: "Date", minimum: null, maximum: null } : column),
-    };
-    render(temporalTrendElement(withoutRange, 18));
-    const table = screen.getByRole("table", { name: "Tabla de cobertura temporal" });
-    expect(within(table).getAllByText("No disponible")).toHaveLength(1);
-    expect(table).not.toHaveTextContent(/Rango parcial/);
-    expect(table).not.toHaveTextContent("→");
   });
 
   it("marca las columnas con marcadores «sin dato» donde la completitud podría engañar", () => {
@@ -600,37 +576,40 @@ describe("ReviewPhase", () => {
         comparison={baseComparison}
       />,
     );
-    const completeness = screen.getByRole("list", { name: "Completitud por columna" });
-    expect(completeness).toHaveTextContent("incluye 7 marcadores «sin dato»");
-    expect(within(completeness).getAllByText(/marcadores? «sin dato»/)).toHaveLength(1);
-    expect(screen.getByRole("list", { name: "Patrones de nulos por columna" })).toHaveTextContent("sin contar 7 marcadores «sin dato»");
-    expect(screen.getByText(/Completitud global/).closest("section")).toHaveTextContent("incluye 7 marcadores «sin dato»");
+    // 6 nulls and 7 markers of 120 rows: 13 gaps, and the table says how many are markers.
+    const row = within(screen.getByRole("region", { name: "Perfil de calidad por columna" })).getByRole("rowheader", { name: /nombre/ }).closest("tr")!;
+    expect(within(row).getAllByRole("cell").slice(0, 2).map((cell) => cell.textContent)).toEqual([expect.stringMatching(localeText("89.2%")), "13 7 marcadores"]);
+    expect(screen.getByRole("list", { name: "Qué falta o hay que revisar" })).toHaveTextContent("7 marcadores «sin dato» en 1 columna");
     // The numeric profile does not know numeric markers (-999): one general note, not per column.
-    expect(screen.getByText(/no reconoce marcadores como -999/)).toBeInTheDocument();
+    expect(screen.getByText(/Un código como -999/)).toBeInTheDocument();
   });
 
-  it("con una muestra mayor que el dataset dice que las correlaciones usan todas las filas", () => {
-    render(
+  it("solo ofrece elegir la muestra si el dataset tiene más filas que la menor", () => {
+    const show = (rowCount: number) => render(
       <ReviewPhase
-        datasetStatus={createReadyDatasetStatus(dataset)}
+        datasetStatus={createReadyDatasetStatus({ ...dataset, rowCount })}
         profileStatus={{ kind: "ready", profile }}
         reviewTab="diagnosis"
         onTabChange={() => undefined}
         onPageChange={() => undefined}
         onCancelProfile={() => undefined}
-        analysisSampleRows={100_000}
+        analysisSampleRows={50_000}
         comparison={baseComparison}
       />,
     );
-    expect(screen.getByText(/las correlaciones usan todas las filas \(/)).toBeInTheDocument();
+    show(120);
+    expect(screen.queryByRole("combobox", { name: "Filas de muestra para correlaciones" })).not.toBeInTheDocument();
+    cleanup();
+    show(40_000);
+    expect(screen.getByRole("combobox", { name: "Filas de muestra para correlaciones" })).toHaveDisplayValue(/^Todas \(40\D?000\)$/);
   });
 
   it("conserva tabpanel ARIA y perfil bajo demanda", () => {
     const onAnalysisSampleRowsChange = vi.fn();
     render(
       <ReviewPhase
-        datasetStatus={createReadyDatasetStatus(dataset)}
-        profileStatus={{ kind: "idle" }}
+        datasetStatus={createReadyDatasetStatus({ ...dataset, rowCount: 120_000 })}
+        profileStatus={{ kind: "ready", profile }}
         reviewTab="diagnosis"
         onTabChange={() => undefined}
         onPageChange={() => undefined}
@@ -1062,28 +1041,13 @@ describe("ReviewPhase", () => {
       />,
     );
 
-    expect(screen.getByRole("heading", { name: "Señales del perfil" })).toBeInTheDocument();
-    expect(screen.getByRole("list", { name: "Completitud por columna" })).toHaveTextContent(localeText("nombre95.0%"),
-    );
-    expect(screen.getByRole("list", { name: "Valores atípicos por columna" })).toHaveTextContent(
-      "id2",
-    );
-    expect(screen.getByRole("list", { name: "Patrones de nulos por columna" })).toHaveTextContent(
-      "nombre6 nulos",
-    );
-    expect(screen.getByRole("table", { name: "Tabla de patrones de nulos" })).toHaveTextContent(localeText("5.0%"),
-    );
-    expect(screen.getByRole("list", { name: "Validación de formato por columna" })).toHaveTextContent(localeText("nombre95.0%"),
-    );
-    expect(screen.getByRole("table", { name: "Tabla de validación de formato" })).toHaveTextContent(
-      "6",
-    );
-    expect(screen.getByText(/de las celdas tienen valor/)).toHaveTextContent("240 celdas");
-    expect(screen.getByRole("heading", { name: "Distribución numérica" })).toBeInTheDocument();
-    expect(screen.getByRole("list", { name: "Distribución numérica por columna" })).toHaveTextContent(
-      "Q1 30 · Mediana 60 · Q3 90",
-    );
-    expect(screen.getByRole("heading", { name: "Histograma numérico" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Cómo se reparten" })).toBeInTheDocument();
+    expect(screen.getByText(/de las celdas tienen dato/)).toHaveTextContent("240 celdas");
+    // One row per column carries its gaps, its range and what else to look at.
+    const columns = screen.getByRole("region", { name: "Perfil de calidad por columna" });
+    expect(columns).toHaveTextContent("6 con otro tipo");
+    expect(columns).toHaveTextContent("2 valores atípicos");
+    expect(screen.getByRole("group", { name: "Números" })).toHaveTextContent("Mediana 60 · la mitad, entre 30 y 90");
     // ACC-09: every scrollable «Ver datos exactos» table is reachable by keyboard.
     const dataRegions = screen.getAllByRole("region", { name: "Ver datos exactos" });
     expect(dataRegions.length).toBeGreaterThan(0);
@@ -1091,21 +1055,21 @@ describe("ReviewPhase", () => {
     expect(screen.getByRole("table", { name: "Tabla de frecuencias para id" })).toHaveTextContent(
       "20",
     );
-    expect(screen.getByRole("heading", { name: "Distribución por categoría" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Filas por estado" })).toBeInTheDocument();
     expect(screen.getByRole("list", { name: "Distribución de grupos para estado" })).toHaveTextContent(
       "Activo72 filas",
     );
     expect(screen.getByRole("table", { name: "Resumen de grupos para estado" })).toHaveTextContent(
       "Resto",
     );
-    expect(screen.getByRole("heading", { name: "Correlaciones numéricas" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Relación entre números" })).toBeInTheDocument();
     expect(screen.getByText(/Pearson entre pares disponibles/)).toHaveTextContent(
       "La lectura usa una muestra de 87 de 120 filas repartida por todo el archivo y muestra las primeras 12 columnas numéricas.",
     );
     expect(
       screen.getByRole("region", { name: "Matriz de correlaciones numéricas" }),
     ).toHaveTextContent(localeText("-0.42"));
-    expect(screen.getByText(/el resto está agrupado para evitar ruido y preservar privacidad/i))
+    expect(screen.getByText(/los menos frecuentes van juntos en «Resto»/))
       .toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Perfil de calidad por columna" })).toHaveTextContent(localeText("95.0%"),
     );
@@ -1146,20 +1110,15 @@ describe("ReviewPhase", () => {
       />,
     );
 
-    expect(screen.getByRole("heading", { name: "Cobertura temporal" })).toBeInTheDocument();
-    const table = screen.getByRole("table", { name: "Tabla de cobertura temporal" });
-    expect(table).toHaveTextContent("fecha");
-    expect(table).toHaveTextContent("Fecha detectada");
+    const table = screen.getByRole("region", { name: "Perfil de calidad por columna" });
     expect(table).toHaveTextContent("2024-01-15");
     expect(table).toHaveTextContent("2024-03-28");
-    expect(table).toHaveTextContent("108 de 120");
     expect(table).toHaveTextContent(localeText("90.0%"));
     expect(table).toHaveTextContent("actualizado_en");
-    expect(table).toHaveTextContent("Fecha y hora");
     expect(table).toHaveTextContent("2024-12-31 18:30:00 UTC");
     expect(screen.getByRole("heading", { name: "Tendencia temporal · fecha" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Perfil de calidad por columna" })).toHaveTextContent(
-      "Almacenado como Texto · sugerido: Fecha",
+      "Texto · parece Fecha",
     );
     const trendTable = screen.getByRole("table", { name: "Tendencia temporal para fecha" });
     expect(trendTable).toHaveTextContent("2024-02");
@@ -1657,8 +1616,8 @@ describe("ReviewPhase · consulta SQL local", () => {
     window.localStorage.removeItem("columnia.analysis-sample-rows");
     render(
       <ReviewPhase
-        datasetStatus={createReadyDatasetStatus(dataset)}
-        profileStatus={{ kind: "idle" }}
+        datasetStatus={createReadyDatasetStatus({ ...dataset, rowCount: 120_000 })}
+        profileStatus={{ kind: "ready", profile }}
         reviewTab="diagnosis"
         onTabChange={() => undefined}
         onPageChange={() => undefined}

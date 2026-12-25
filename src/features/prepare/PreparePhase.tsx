@@ -883,7 +883,6 @@ export function PreparePhase({
             Se eliminarán {personalColumns.length === 1 ? "1 columna personal" : `${personalColumns.length} columnas personales`} identificadas por categorías agregadas: {personalCategories}.
             No se mostrarán nombres de columnas, celdas ni valores del dataset. La columna de auditoría _cambios (qué
             corrección cambió cada fila) no se toca y se conservará al menos una columna utilizable.{undoNote}
-            Los identificadores se gestionan con la acción separada de esta sección.
           </p>
           <div className="sheet-dialog__actions">
             <button type="button" className="secondary-action" onClick={() => setPersonalConfirmation(false)}>
@@ -1327,8 +1326,7 @@ function CleaningSignals({
   return (
     <div className="prepare-card prepare-card--stacked cleaning-signals">
       <p className="cleaning-signals__lead">
-        Una fila por cada columna con algo que corregir, de lo más grave a lo menos, con una acción recomendada
-        cuando la hay. Las cifras son de todas las filas y salen de métricas agregadas: no se muestran celdas.{undoNote}
+        De lo más grave a lo menos. Las cifras son de todas las filas.{undoNote}
       </p>
       <p
         id={qualityActionTargetDomId("missingValues")}
@@ -1376,7 +1374,7 @@ function CleaningSignals({
                     {row.notes.map((note) => <p key={note} className="cleaning-signals__note">{note}</p>)}
                     {recommended && isShared(recommended) && (
                       <p className="cleaning-signals__note">
-                        Recomendado: «{actionLabel(recommended, scopes)}», en «En varias columnas», más abajo; toca también {others(recommended, name)}.
+                        Se corrige más abajo, en «En varias columnas», junto con {others(recommended, name)}.
                       </p>
                     )}
                   </div>

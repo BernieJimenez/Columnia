@@ -354,13 +354,14 @@ columnas vacías», «Rellenar hasta 812 nulos en 3 columnas»).
 
 **Datos y análisis** (`src/features/review/`, `review.css`), en «Más» → «Ver»,
 solo mira. Abre en «Vista previa» (la tabla paginada) y tiene otra pestaña,
-«Diagnóstico», con el perfil: completitud global, señales, perfil por columna y
-configuración del análisis. No repite la lista de correcciones: está en Limpiar.
-Las columnas con marcadores «sin dato» lo
-dicen donde la completitud podría engañar («incluye N marcadores «sin dato»»),
-y una nota avisa de que el perfil numérico no reconoce marcadores como -999. Las etiquetas de «Distribución numérica» envuelven: el nombre de la columna
-nunca se recorta y Q1/Mediana/Q3 bajan a su propia línea en estrecho.
-«Completitud por columna» solo dibuja las columnas incompletas. Con la
+«Diagnóstico», en tres partes. «Estado de los datos» da una sola cifra, las
+celdas con dato (un marcador «N/A» cuenta como hueco), su barra y solo los
+problemas que hay. «Columnas» es la única tabla por columna: con dato, sin dato,
+a revisar, distintos, rango y promedio; las cifras estadísticas quedan plegadas.
+«Cómo se reparten» dibuja lo que una tabla no muestra: tendencia, histogramas,
+«Filas por <columna>» y relación entre números. Ningún gráfico repite una cifra
+de la tabla. Una columna de pocos números enteros tiene una barra por número. No
+repite la lista de correcciones: está en Limpiar. Con la
 comparación abierta, «Comparar con otro archivo» es secundaria; su resultado
 son cifras en línea y el paginador de conflictos solo aparece si no caben.
 Un error del perfil y un análisis cancelado llevan dentro «Reintentar

@@ -73,14 +73,16 @@ const IDENTIFIER_NAME = /(^|[_\s-])(id|codigo|código|code|key|clave)([_\s-]|$)/
 /**
  * Quality rules the current data already meets, proposed so a delivery can be
  * validated with one click and later deliveries keep the same guarantees.
- * Identifier columns first (not null and unique), then complete columns.
+ * Identifier columns first (not null and unique), then complete columns. A
+ * column with «sin dato» markers is not complete: the rule would pass over them.
  */
 export function suggestQualityRules(
   columns: readonly ColumnProfile[] | null,
   rowCount: number,
 ): QualityRule[] {
   if (!columns || rowCount === 0) return [];
-  const candidates = columns.filter((column) => column.name !== ROW_AUDIT_COLUMN && column.nullCount === 0);
+  const candidates = columns.filter((column) => column.name !== ROW_AUDIT_COLUMN
+    && column.nullCount === 0 && (column.sentinelCount ?? 0) === 0);
   const isIdentifier = (column: ColumnProfile) => column.uniqueCount === rowCount
     && (column.privacySignal === "identifier" || IDENTIFIER_NAME.test(column.name));
   const identifiers = candidates.filter(isIdentifier);
