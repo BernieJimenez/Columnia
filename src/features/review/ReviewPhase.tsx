@@ -932,6 +932,7 @@ function columnReview(column: ColumnProfile): string[] {
   const outliers = column.outlierCount ?? 0;
   return [
     ...columnProfileSignals({ ...column, sentinelCount: null }),
+    ...((column.ambiguousThousandsCount ?? 0) > 0 && !column.privacySignal ? ["¿miles o decimales?"] : []),
     ...(outliers > 0 ? [plural(outliers, "valor atípico", "valores atípicos")] : []),
   ];
 }

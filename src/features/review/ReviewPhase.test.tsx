@@ -584,6 +584,27 @@ describe("ReviewPhase", () => {
     expect(screen.getByText(/Un código como -999/)).toBeInTheDocument();
   });
 
+  it("avisa de «¿miles o decimales?» y no dibuja como categoría una columna que casi no se repite", () => {
+    const categoricalGroupSummaries = [
+      { column: "ciudad", groups: [{ value: "Cali", rowCount: 60, percentage: 50 }], distinctCount: 9, truncated: true },
+      { column: "facturado", groups: [{ value: "57.153", rowCount: 2, percentage: 1.7 }], distinctCount: 110, truncated: true },
+    ] as unknown as DatasetProfile["categoricalGroupSummaries"];
+    render(
+      <ReviewPhase
+        datasetStatus={createReadyDatasetStatus(dataset)}
+        profileStatus={{ kind: "ready", profile: { ...profile, columns: [{ ...profile.columns[0]!, ambiguousThousandsCount: 80 }], categoricalGroupSummaries } }}
+        reviewTab="diagnosis"
+        onTabChange={() => undefined}
+        onPageChange={() => undefined}
+        onCancelProfile={() => undefined}
+        comparison={baseComparison}
+      />,
+    );
+    expect(screen.getByRole("region", { name: "Perfil de calidad por columna" })).toHaveTextContent("¿miles o decimales?");
+    expect(screen.getByRole("heading", { name: "Filas por ciudad" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Filas por facturado" })).not.toBeInTheDocument();
+  });
+
   it("solo ofrece elegir la muestra si el dataset tiene más filas que la menor", () => {
     const show = (rowCount: number) => render(
       <ReviewPhase

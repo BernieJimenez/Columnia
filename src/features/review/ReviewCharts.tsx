@@ -40,8 +40,12 @@ export function QualityVisuals({ profile, datasetRevision, sampling }: { profile
   }
   const numericColumns = profile.columns.filter((column) => column.outlierCount !== null);
   const histogramColumns = numericColumns.filter((column) => (column.histogram?.length ?? 0) > 0);
+  // A column whose values hardly repeat is no category: its bars would all be «<0,1%» beside one «Resto».
+  const categories = (profile.categoricalGroupSummaries ?? []).filter((summary) => (
+    !summary.truncated || summary.distinctCount * 10 <= profile.rowCount
+  ));
   const correlations = profile.numericCorrelations && profile.numericCorrelations.columns.length > 1 ? profile.numericCorrelations : null;
-  if (histogramColumns.length === 0 && !profile.temporalSeries?.length && !profile.categoricalGroupSummaries?.length && !correlations) return null;
+  if (histogramColumns.length === 0 && !profile.temporalSeries?.length && categories.length === 0 && !correlations) return null;
 
   return (
     <section className="quality-visuals" aria-labelledby="quality-visuals-title">
@@ -124,7 +128,7 @@ export function QualityVisuals({ profile, datasetRevision, sampling }: { profile
             </div>
           </div>
         )}
-        {profile.categoricalGroupSummaries?.map((summary, summaryIndex) => (
+        {categories.map((summary, summaryIndex) => (
           <CategoricalGroupChart
             key={summary.column}
             summary={summary}
