@@ -52,6 +52,17 @@ describe("qualityActionPlan", () => {
     expect(qualityActionTargetDomId("missingValues")).toBe("prepare-quality-missingValues");
   });
 
+  it("pregunta si «1.234» son miles o decimales en vez de elegir por la persona", () => {
+    const [issue, ...rest] = buildUncorrectedIssues(profileOf([
+      column("importe", { ambiguousThousandsCount: 80 }),
+      column("telefono", { ambiguousThousandsCount: 100, privacySignal: "identifier" }),
+    ]));
+    expect(rest).toEqual([]);
+    expect(issue!.title).toBe("¿Miles o decimales? 80 celdas como «1.234» en «importe»");
+    expect(issue!.detail).toContain("«Decimal coma · miles punto» si son miles");
+    expect(issue!.action).toEqual({ kind: "load", label: "Volver a cargar y elegir" });
+  });
+
   it("no cuenta los nulos que la propuesta rellena: una sola cifra por hueco", () => {
     const profile = profileOf([column("a", { nullCount: 4 }), column("b", { nullCount: 3 }), column("c", { nullCount: 5 })]);
     const [issue] = buildUncorrectedIssues(profile, imputeOf(["a", 4, 0], ["c", 5, 0]));

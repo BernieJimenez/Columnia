@@ -2068,6 +2068,28 @@ pub(crate) struct FileNumericCandidateStats {
     pub(crate) leading_zero_count: usize,
     pub(crate) decimal_token_count: usize,
     pub(crate) precision_loss_count: usize,
+    pub(crate) dot_grouped_count: usize,
+    pub(crate) dot_decimal_count: usize,
+}
+
+/// Whole thousands grouped by dots, as `is_dot_grouped` reads them in memory.
+const DOT_GROUPED_PATTERN: &str = r"^[+-]?[1-9][0-9]{0,2}([.][0-9]{3})+$";
+
+/// Counts the cells of `identifier` whose points can be thousands («1.234»)
+/// and the numbers whose point can only be decimal («8.75»), as
+/// `PointReading` does in memory.
+pub(crate) fn dot_count_expressions(identifier: &str) -> [String; 2] {
+    let trimmed = format!("TRIM(CAST({identifier} AS VARCHAR))");
+    let grouped = format!(
+        "regexp_matches({trimmed}, {})",
+        duckdb_sql_string_literal(DOT_GROUPED_PATTERN)
+    );
+    [
+        format!("COUNT(*) FILTER (WHERE {grouped})"),
+        format!(
+            "COUNT(*) FILTER (WHERE strpos({trimmed}, '.') > 0 AND NOT ({grouped}) AND TRY_CAST({trimmed} AS DOUBLE) IS NOT NULL)"
+        ),
+    ]
 }
 
 pub(crate) fn count_file_numeric_candidate_stats<C>(
@@ -2092,6 +2114,7 @@ where
             .iter()
             .flat_map(|column| {
                 let identifier = quote_identifier(column);
+                let [dot_grouped, dot_decimal] = dot_count_expressions(&identifier);
                 let trimmed = format!("TRIM(CAST({identifier} AS VARCHAR))");
                 let integer = format!("TRY_CAST({trimmed} AS BIGINT)");
                 let floating = format!("TRY_CAST({trimmed} AS DOUBLE)");
@@ -2123,6 +2146,8 @@ where
                     format!(
                         "COUNT(*) FILTER (WHERE {identifier} IS NOT NULL AND {precision_loss})"
                     ),
+                    dot_grouped,
+                    dot_decimal,
                 ]
             })
             .collect::<Vec<_>>()
@@ -2133,13 +2158,13 @@ where
             .map_err(|error| format!("DuckDB no pudo preparar la inferencia numérica: {error}"))?;
         let counts = statement
             .query_row([], |row| {
-                (0..columns.len() * 6)
+                (0..columns.len() * 8)
                     .map(|index| row.get::<_, i64>(index))
                     .collect::<Result<Vec<_>, _>>()
             })
             .map_err(|error| format!("DuckDB no pudo calcular la inferencia numérica: {error}"))?;
         counts
-            .as_chunks::<6>()
+            .as_chunks::<8>()
             .0
             .iter()
             .map(|counts| {
@@ -2157,6 +2182,8 @@ where
                     leading_zero_count: values[3],
                     decimal_token_count: values[4],
                     precision_loss_count: values[5],
+                    dot_grouped_count: values[6],
+                    dot_decimal_count: values[7],
                 })
             })
             .collect()
@@ -2541,6 +2568,7 @@ pub(crate) struct FileTextTypeExpressions {
     pub(crate) integer: String,
     pub(crate) decimal: String,
     pub(crate) date: String,
+    pub(crate) dots: [String; 2],
 }
 
 pub(crate) struct FileTextTypeStats {
@@ -2549,6 +2577,8 @@ pub(crate) struct FileTextTypeStats {
     pub(crate) integer_count: usize,
     pub(crate) decimal_count: usize,
     pub(crate) date_count: usize,
+    pub(crate) dot_grouped_count: usize,
+    pub(crate) dot_decimal_count: usize,
 }
 
 pub(crate) fn count_file_text_type_stats<C>(
@@ -2589,6 +2619,8 @@ where
                     format!("COUNT(*) FILTER (WHERE {})", expression.integer),
                     format!("COUNT(*) FILTER (WHERE {})", expression.decimal),
                     format!("COUNT(*) FILTER (WHERE {} IS NOT NULL)", expression.date),
+                    expression.dots[0].clone(),
+                    expression.dots[1].clone(),
                 ]
             })
             .collect::<Vec<_>>()
@@ -2599,7 +2631,7 @@ where
         })?;
         let counts = statement
             .query_row([], |row| {
-                (0..expressions.len() * 5)
+                (0..expressions.len() * 7)
                     .map(|index| row.get::<_, i64>(index))
                     .collect::<Result<Vec<_>, _>>()
             })
@@ -2607,7 +2639,7 @@ where
                 format!("DuckDB no pudo calcular la inferencia de tipos de texto: {error}")
             })?;
         counts
-            .as_chunks::<5>()
+            .as_chunks::<7>()
             .0
             .iter()
             .map(|counts| {
@@ -2625,6 +2657,8 @@ where
                     integer_count: values[2],
                     decimal_count: values[3],
                     date_count: values[4],
+                    dot_grouped_count: values[5],
+                    dot_decimal_count: values[6],
                 })
             })
             .collect()

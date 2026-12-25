@@ -19,6 +19,10 @@ pub(super) struct TextStatistics {
     pub(super) untrimmed_count: usize,
     /// Values written with a decimal comma (PROD-04).
     pub(super) comma_decimal_count: usize,
+    /// Whether its points are decimals or thousands.
+    pub(super) points: PointReading,
+    /// Cells like «1.234» when nothing says how to read them.
+    pub(super) ambiguous_thousands_count: Option<usize>,
 }
 
 #[derive(Clone, Default)]
@@ -607,6 +611,7 @@ struct TextTally {
     date_tally: DateTally,
     untrimmed_count: usize,
     comma_decimal_count: usize,
+    points: PointReading,
     /// How many cells hold each word marker; lone ones are data (FUN-19).
     word_markers: HashMap<String, usize>,
     /// Non-dates allowed before date parsing stops (REN-01).
@@ -640,6 +645,7 @@ impl TextTally {
         self.date_tally.merge(&later.date_tally);
         self.untrimmed_count += later.untrimmed_count;
         self.comma_decimal_count += later.comma_decimal_count;
+        self.points.merge(later.points);
         for (marker, count) in later.word_markers {
             *self.word_markers.entry(marker).or_insert(0) += count;
         }
@@ -678,6 +684,9 @@ impl TextTally {
                     "true" | "yes" | "si" | "false" | "no"
                 ));
             let numeric = short.then(|| semantic_numeric_value(trimmed)).flatten();
+            if short {
+                self.points.observe(trimmed, count);
+            }
             self.integer_count += count * usize::from(numeric.and_then(exact_integer).is_some());
             self.decimal_count += count * usize::from(numeric.is_some());
             let dates_possible = self
@@ -723,11 +732,12 @@ impl TextTally {
         let average_length =
             (self.value_count > 0).then(|| self.total_length as f64 / self.value_count as f64);
         let non_empty_count = self.value_count.saturating_sub(self.empty_count);
+        let typed_count = non_empty_count.saturating_sub(self.marker_count);
         let (suggested_type, type_match_percentage, invalid_type_count) = suggest_text_type(
-            non_empty_count.saturating_sub(self.marker_count),
+            typed_count,
             self.boolean_count,
-            self.integer_count,
-            self.decimal_count,
+            self.points.settled(self.integer_count),
+            self.points.settled(self.decimal_count),
             self.date_count,
         );
         let date_inference = self.date_tally.finish();
@@ -750,6 +760,8 @@ impl TextTally {
             date_inference,
             untrimmed_count: self.untrimmed_count,
             comma_decimal_count: self.comma_decimal_count,
+            points: self.points,
+            ambiguous_thousands_count: self.points.ambiguous_count(self.decimal_count, typed_count),
         }
     }
 }
@@ -943,6 +955,9 @@ where
         comma_decimal_count: text_statistics
             .as_ref()
             .map(|statistics| statistics.comma_decimal_count),
+        ambiguous_thousands_count: text_statistics
+            .as_ref()
+            .and_then(|statistics| statistics.ambiguous_thousands_count),
         non_finite_count: non_finite_count(column)?,
     })
 }
@@ -988,6 +1003,7 @@ pub(super) struct SourceTextAccumulator {
     date_tally: DateTally,
     untrimmed_count: usize,
     comma_decimal_count: usize,
+    points: PointReading,
     /// How many cells hold each word marker; lone ones are data (FUN-19).
     word_markers: HashMap<String, usize>,
     /// REN-01: the last date text read and what it gave (date and month-first
@@ -1017,6 +1033,7 @@ impl SourceTextAccumulator {
             date_tally: DateTally::default(),
             untrimmed_count: 0,
             comma_decimal_count: 0,
+            points: PointReading::default(),
             word_markers: HashMap::new(),
             last_date: None,
         }
@@ -1099,6 +1116,7 @@ impl SourceTextAccumulator {
         self.date_tally.merge(&later.date_tally);
         self.untrimmed_count += later.untrimmed_count;
         self.comma_decimal_count += later.comma_decimal_count;
+        self.points.merge(later.points);
         for (marker, count) in later.word_markers {
             *self.word_markers.entry(marker).or_insert(0) += count;
         }
@@ -1159,6 +1177,9 @@ impl SourceTextAccumulator {
             "true" | "yes" | "si" | "false" | "no"
         )));
         let parsed_numeric = short.then(|| semantic_numeric_value(trimmed)).flatten();
+        if short {
+            self.points.observe(trimmed, 1);
+        }
         self.integer_count = self.integer_count.saturating_add(usize::from(
             parsed_numeric.and_then(exact_integer).is_some(),
         ));
@@ -1203,11 +1224,12 @@ impl SourceTextAccumulator {
         self.marker_count -= lone_markers;
         let categorical_candidates = std::mem::take(&mut self.categorical_candidates).into_counts();
         let non_empty_count = self.value_count.saturating_sub(self.empty_count);
+        let typed_count = non_empty_count.saturating_sub(self.marker_count);
         let (suggested_type, type_match_percentage, invalid_type_count) = suggest_text_type(
-            non_empty_count.saturating_sub(self.marker_count),
+            typed_count,
             self.boolean_count,
-            self.integer_count,
-            self.decimal_count,
+            self.points.settled(self.integer_count),
+            self.points.settled(self.decimal_count),
             self.date_count,
         );
         let date_inference = self.date_tally.finish();
@@ -1232,6 +1254,10 @@ impl SourceTextAccumulator {
                 date_inference,
                 untrimmed_count: self.untrimmed_count,
                 comma_decimal_count: self.comma_decimal_count,
+                points: self.points,
+                ambiguous_thousands_count: self
+                    .points
+                    .ambiguous_count(self.decimal_count, typed_count),
             },
             categorical_candidates,
         )
@@ -1386,6 +1412,7 @@ impl SourceColumnAccumulator {
                     // Same rule as the in-memory profile: every value is a
                     // number, «sin dato» markers aside.
                     self.numeric.value_count > 0
+                        && !text.points.is_ambiguous()
                         && (self.numeric.value_count
                             == text.value_count.saturating_sub(text.empty_count)
                             || (matches!(text.suggested_type, Some("integer" | "decimal"))
@@ -1517,6 +1544,9 @@ impl SourceColumnAccumulator {
                 comma_decimal_count: text
                     .as_ref()
                     .map(|statistics| statistics.comma_decimal_count),
+                ambiguous_thousands_count: text
+                    .as_ref()
+                    .and_then(|statistics| statistics.ambiguous_thousands_count),
                 non_finite_count: (self.numeric.non_finite_count > 0)
                     .then_some(self.numeric.non_finite_count),
             },

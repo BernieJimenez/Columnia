@@ -16,7 +16,7 @@ type UncorrectedAction =
   | { kind: "load"; label: string };
 
 interface UncorrectedIssue {
-  id: "nulls" | "skewedNumbers" | "incompatible" | "personal" | "commaDecimal" | "nonFinite";
+  id: "nulls" | "skewedNumbers" | "incompatible" | "personal" | "commaDecimal" | "thousands" | "nonFinite";
   /** What it is and how many cells, rows or columns, counted over every row. */
   title: string;
   /** Why it is not fixed alone, or what to do about it. */
@@ -137,6 +137,17 @@ export function buildUncorrectedIssues(
       title: `${plural(commaCells, "celda", "celdas")} con coma decimal leída${commaCells === 1 ? "" : "s"} como texto en ${columnNames(commaNames)}`,
       detail: `Por eso no se analizan como número (1,5 o 1.234,56). Vuelve a cargar el archivo y elige «${COMMA_DECIMAL_SETTING}» en Números.`,
       action: { kind: "load", label: "Volver a cargar con coma decimal" },
+    });
+  }
+
+  const grouped = columns.filter((column) => !column.privacySignal && (column.ambiguousThousandsCount ?? 0) > 0);
+  if (grouped.length > 0) {
+    const cells = grouped.reduce((total, column) => total + (column.ambiguousThousandsCount ?? 0), 0);
+    issues.push({
+      id: "thousands",
+      title: `¿Miles o decimales? ${plural(cells, "celda", "celdas")} como «1.234» en ${columnNames(grouped.map((column) => column.name))}`,
+      detail: `Se dejan como texto para no dividir ni multiplicar por mil. Vuelve a cargar el archivo y elige en Números «${COMMA_DECIMAL_SETTING}» si son miles, o «Decimal punto · miles coma» si son decimales.`,
+      action: { kind: "load", label: "Volver a cargar y elegir" },
     });
   }
 

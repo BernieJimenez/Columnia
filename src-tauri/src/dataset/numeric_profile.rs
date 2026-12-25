@@ -44,6 +44,75 @@ fn has_identifier_leading_zero(value: &str) -> bool {
     matches!((characters.next(), characters.next()), (Some('0'), Some(next)) if next.is_ascii_digit())
 }
 
+/// Whether `value` can be whole thousands grouped by dots: «1.234», «1.234.567».
+/// `duckdb_query::DOT_GROUPED_PATTERN` is the same rule for a file on disk.
+fn is_dot_grouped(value: &str) -> bool {
+    let unsigned = value.strip_prefix(['-', '+']).unwrap_or(value);
+    let mut groups = unsigned.split('.');
+    let first = groups.next().unwrap_or_default();
+    let mut groups = groups.peekable();
+    (1..=3).contains(&first.len())
+        && !first.starts_with('0')
+        && first.bytes().all(|byte| byte.is_ascii_digit())
+        && groups.peek().is_some()
+        && groups.all(|group| group.len() == 3 && group.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// What the points of a text column mean. «1.234» is one thousand and
+/// something in Spanish and a little over one in English: when every number
+/// with a point looks like that, nothing tells them apart, and reading them as
+/// decimals would divide the column by a thousand. One «8.75» settles it.
+#[derive(Clone, Copy, Default)]
+pub(super) struct PointReading {
+    grouped: usize,
+    /// Grouped more than once («1.234.567»), which no decimal reading accepts.
+    grouped_only: usize,
+    decimal: usize,
+}
+
+impl PointReading {
+    /// Adds `count` cells holding `value`, already trimmed.
+    pub(super) fn observe(&mut self, value: &str, count: usize) {
+        if !value.contains('.') {
+            return;
+        }
+        if is_dot_grouped(value) {
+            self.grouped += count;
+            if value.matches('.').count() > 1 {
+                self.grouped_only += count;
+            }
+        } else if value.parse::<f64>().is_ok() {
+            self.decimal += count;
+        }
+    }
+
+    pub(super) fn merge(&mut self, later: Self) {
+        self.grouped += later.grouped;
+        self.grouped_only += later.grouped_only;
+        self.decimal += later.decimal;
+    }
+
+    /// The numbers a type suggestion may count: none while ambiguous.
+    pub(super) fn settled(&self, numbers: usize) -> usize {
+        if self.is_ambiguous() {
+            0
+        } else {
+            numbers
+        }
+    }
+
+    pub(super) fn is_ambiguous(&self) -> bool {
+        self.grouped > 0 && self.decimal == 0
+    }
+
+    /// The cells to ask about, when the column is ambiguous and at least 90 %
+    /// of its `present` values are numbers; `numbers` of them read as decimals.
+    pub(super) fn ambiguous_count(&self, numbers: usize, present: usize) -> Option<usize> {
+        (self.is_ambiguous() && (numbers + self.grouped_only) * 10 >= present * 9)
+            .then_some(self.grouped)
+    }
+}
+
 pub(super) fn semantic_numeric_value(value: &str) -> Option<f64> {
     let value = value.trim();
     if value.is_empty() || has_identifier_leading_zero(value) {
@@ -450,6 +519,9 @@ pub(super) fn numeric_statistics(
             matches!(profile.suggested_type, Some("integer") | Some("decimal"))
                 && profile.invalid_type_count == Some(0)
         });
+        if text_profile.is_some_and(|profile| profile.points.is_ambiguous()) {
+            return Ok(None);
+        }
         let needs_validation = !validated_numeric_profile;
         if needs_validation {
             if text_profile.is_some_and(|profile| profile.suggested_type.is_some()) {

@@ -245,7 +245,7 @@ use export_io::{export_frame_atomic_with_privacy_and_quality, frame_for_export, 
 use numeric_profile::{
     numeric_correlation_matrix, numeric_statistics, numeric_value, numeric_value_with_non_finite,
     semantic_numeric_value, source_numeric_correlation_matrix, source_numeric_statistics,
-    validate_numeric_correlation_sample_rows, NumericRunWriter,
+    validate_numeric_correlation_sample_rows, NumericRunWriter, PointReading,
 };
 use operation_cancellation::{
     DatabasePreflightCancellation, DatasetComparisonCancellation, PrepareCancellation,
@@ -332,6 +332,22 @@ const SENTINEL_VALUES: &[&str] = &[
     "#n/a",
     "(blank)",
     "(vacio)",
+    "n.d.",
+    "s.d.",
+    "sin informacion",
+    "no aplica",
+    "no informado",
+    "no informada",
+    "no especificado",
+    "no especificada",
+    // Errors a spreadsheet leaves in a cell, in Spanish and in English.
+    "#n/d",
+    "#¡valor!",
+    "#value!",
+    "#¡div/0!",
+    "#div/0!",
+    "#¡ref!",
+    "#ref!",
 ];
 const MOJIBAKE_MARKERS: &[&str] = &[
     "â€™", "â€œ", "â€", "Ã©", "Ã¨", "Ã ", "Ã¢", "Ã®", "Ã´", "Ã³", "Ã±", "Ã¼", "Ã¡", "Ã\u{AD}",
@@ -1111,6 +1127,10 @@ pub struct ColumnProfile {
     /// which the profile does not read as numbers (PROD-04).
     #[serde(default)]
     comma_decimal_count: Option<usize>,
+    /// Text values like «1.234» of a column where nothing says whether the
+    /// point groups thousands or marks decimals; the column stays text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ambiguous_thousands_count: Option<usize>,
     /// FUN-43: NaN or infinite values of a decimal column, left out of the
     /// statistics and charts; `None` when there are none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4535,6 +4555,7 @@ fn source_backed_text_type_expressions(
                 normalized,
                 integer,
                 decimal,
+                dots: crate::duckdb_query::dot_count_expressions(&identifier),
                 date: source_backed_supported_date_expression(&identifier),
             }
         })
@@ -4560,11 +4581,13 @@ fn source_backed_text_suggested_types(
             .into_iter()
             .zip(stats)
             .filter_map(|(expression, stats)| {
+                // The same reading of «1.234» as the profile.
+                let settled = stats.dot_grouped_count == 0 || stats.dot_decimal_count > 0;
                 let (suggested_type, _, _) = suggest_text_type(
                     stats.non_empty_count,
                     stats.boolean_count,
-                    stats.integer_count,
-                    stats.decimal_count,
+                    if settled { stats.integer_count } else { 0 },
+                    if settled { stats.decimal_count } else { 0 },
                     stats.date_count,
                 );
                 suggested_type.map(|suggested_type| (expression.column, suggested_type))
@@ -5075,6 +5098,7 @@ fn source_backed_numeric_cast_with_cancellation(
         if stats.non_null_count == 0
             || privacy_signal(name) == Some("identifier")
             || stats.leading_zero_count > 0
+            || (stats.dot_grouped_count > 0 && stats.dot_decimal_count == 0)
         {
             continue;
         }
@@ -6275,6 +6299,7 @@ pub(super) struct NumericCastCheck {
     integer: bool,
     whole: bool,
     decimal: bool,
+    points: PointReading,
 }
 
 impl NumericCastCheck {
@@ -6285,6 +6310,7 @@ impl NumericCastCheck {
             integer: true,
             whole: true,
             decimal: true,
+            points: PointReading::default(),
         }
     }
 
@@ -6301,6 +6327,7 @@ impl NumericCastCheck {
         if self.integer && value.parse::<i64>().is_err() {
             self.integer = false;
         }
+        self.points.observe(value, 1);
         let number = value.parse::<f64>().ok();
         if self.whole && number.and_then(exact_integer).is_none() {
             self.whole = false;
@@ -6317,7 +6344,7 @@ impl NumericCastCheck {
     }
 
     pub(super) fn kind(&self) -> Option<NumericCastKind> {
-        if !self.present || self.blocked {
+        if !self.present || self.blocked || self.points.is_ambiguous() {
             None
         } else if self.integer {
             Some(NumericCastKind::Integer)
@@ -7261,6 +7288,13 @@ fn cast_inferred_numeric_columns(
                 .flatten()
                 .any(|value| leading_zero_code(value))
         {
+            continue;
+        }
+        let mut points = PointReading::default();
+        for value in values.iter().flatten() {
+            points.observe(value.trim(), 1);
+        }
+        if points.is_ambiguous() {
             continue;
         }
 

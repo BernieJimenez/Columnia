@@ -384,6 +384,9 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Cambiado
 
+- Limpiar reconoce más formas de decir «sin dato»: «sin información», «no aplica»,
+  «no informado», «no especificado», «n.d.», «s.d.» y los errores de Excel como
+  «#N/D», «#¡VALOR!» o «#¡DIV/0!».
 - «Diagnóstico» se lee de un vistazo: qué parte de las celdas tiene dato de verdad
   (los «N/A» cuentan como huecos), qué problemas hay, una sola tabla por columna
   y solo los gráficos que añaden algo. Desaparecen los que repetían las cifras de
@@ -405,6 +408,9 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Corregido
 
+- Una columna con cifras como «1.234» o «12.500» ya no se convierte sola en 1,234
+  y 12,5. Si ninguna cifra aclara si el punto separa miles o decimales, se queda
+  como texto y Columnia pregunta cómo leerla al volver a cargar.
 - Entregar ya no propone la regla «sin nulos» en una columna con marcadores como
   «N/A»: la regla se cumplía aunque faltaran datos.
 - Los histogramas de columnas con pocos números enteros (1 a 9) dibujan una barra

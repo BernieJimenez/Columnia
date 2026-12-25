@@ -342,6 +342,8 @@ export interface ColumnProfile {
   untrimmedCount: number | null;
   /** Text values written with a decimal comma, «1,5» or «1.234,56» (PROD-04). */
   commaDecimalCount?: number;
+  /** Cells like «1.234» of a column where nothing says if the point groups thousands or marks decimals; it stays text. */
+  ambiguousThousandsCount?: number;
   /** NaN or infinite values left out of the statistics and charts (FUN-43). */
   nonFiniteCount?: number;
 }

@@ -26223,3 +26223,133 @@ fn histogram_gives_one_bar_to_each_whole_number_when_they_are_few() {
     assert_eq!(bars(vec![1.0, 2.5, 9.0]).len(), NUMERIC_HISTOGRAM_BUCKETS);
     assert_eq!(bars(vec![0.0, 12.0, 5.0]).len(), NUMERIC_HISTOGRAM_BUCKETS);
 }
+
+/// «1.234» is a thousand and something in Spanish and a bit over one in
+/// English: a column where every point looks like that stays text, in memory
+/// and on disk, instead of being divided by a thousand.
+#[test]
+fn a_column_of_dot_thousands_is_not_read_as_decimals() {
+    let frame = df!(
+        "miles" => ["1.234", "12.500", "3.000", "500"],
+        "redondos" => ["1.000", "2.000", "3.000", "4.000"],
+        "millones" => ["1.234.567", "2.000", "-3.500", "7"],
+        "precio" => ["8.75", "120.500", "1.234", "45"],
+        "enteros" => ["10.0", "20.0", "30.0", "40.0"],
+        "peso" => ["0.250", "1.234", "2.500", "3.125"],
+    )
+    .unwrap();
+    let names = frame
+        .get_column_names()
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    let types = |frame: &DataFrame| {
+        frame
+            .columns()
+            .iter()
+            .map(|column| column.dtype().clone())
+            .collect::<Vec<_>>()
+    };
+    let expected_types = [
+        DataType::String,
+        DataType::String,
+        DataType::String,
+        DataType::Float64,
+        DataType::Int64,
+        DataType::Float64,
+    ];
+    let (cast, typed) = cast_fully_numeric_columns(&frame, &names).unwrap();
+    assert_eq!(types(&cast), expected_types);
+    assert_eq!(typed, 3);
+    let (inferred, ..) = cast_inferred_numeric_columns(&frame).unwrap();
+    assert_eq!(inferred.column("miles").unwrap().dtype(), &DataType::String);
+    assert_eq!(
+        inferred.column("redondos").unwrap().dtype(),
+        &DataType::String
+    );
+    assert_eq!(
+        inferred.column("precio").unwrap().dtype(),
+        &DataType::Float64
+    );
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("miles.parquet");
+    let mut written = frame.clone();
+    ParquetWriter::new(File::create(&path).unwrap())
+        .finish(&mut written)
+        .unwrap();
+    let on_disk = profile_source_backed_with_progress(
+        &path,
+        crate::duckdb_query::DuckDbFileFormat::Parquet,
+        fs::metadata(&path).unwrap().len(),
+        frame.height(),
+        |_, _| {},
+        || false,
+        MAX_NUMERIC_CORRELATION_SAMPLE_ROWS,
+    )
+    .unwrap();
+    for profile in [profile_dataset(&frame).unwrap(), on_disk] {
+        let read = |index: usize| {
+            let column = &profile.columns[index];
+            (
+                column.ambiguous_thousands_count,
+                column.suggested_type.as_deref(),
+                column.mean.is_some(),
+                column.histogram.is_some(),
+            )
+        };
+        assert_eq!(read(0), (Some(3), None, false, false));
+        assert_eq!(read(1), (Some(4), None, false, false));
+        assert_eq!(read(2), (Some(3), None, false, false));
+        assert_eq!(read(3), (None, Some("decimal"), true, true));
+        assert_eq!(read(5), (None, Some("decimal"), true, true));
+    }
+
+    let stats = crate::duckdb_query::count_file_numeric_candidate_stats(
+        &path,
+        crate::duckdb_query::DuckDbFileFormat::Parquet,
+        &names,
+        || false,
+    )
+    .unwrap();
+    assert_eq!(
+        stats
+            .iter()
+            .map(|stats| (stats.dot_grouped_count, stats.dot_decimal_count))
+            .collect::<Vec<_>>(),
+        [(3, 0), (4, 0), (3, 0), (2, 1), (0, 4), (3, 1)]
+    );
+}
+
+/// Every «sin dato» marker, as people write it, is a gap in memory and on disk;
+/// a text that only contains one is not.
+#[test]
+fn spanish_and_spreadsheet_markers_are_gaps_in_memory_and_on_disk() {
+    let markers = [
+        "Sin información",
+        "NO APLICA",
+        "No informado",
+        "no especificada",
+        "N.D.",
+        "s.d.",
+        "#N/D",
+        "#¡VALOR!",
+        "#¡DIV/0!",
+        "#¡REF!",
+        "#VALUE!",
+    ];
+    let kept = ["No aplica IVA", "sin información fiscal", "N.D. Pérez"];
+    for marker in markers {
+        assert!(is_missing_sentinel(marker), "{marker}");
+    }
+    for value in kept {
+        assert!(!is_missing_sentinel(value), "{value}");
+    }
+    let rows = markers.iter().chain(&kept).copied().collect::<Vec<_>>();
+    let (_source, _, mut dataset) =
+        source_backed_csv_dataset(&format!("nota\n{}\n", rows.join("\n")));
+    let cleaned = source_backed_text_cleaning(&mut dataset, None, TextCleaningMode::Sentinels)
+        .expect("la limpieza en disco debe procesarse")
+        .expect("la fuente debe ser compatible");
+    assert_eq!(cleaned.changed_cell_count, markers.len());
+}
