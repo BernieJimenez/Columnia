@@ -1,8 +1,8 @@
-import type { ReportDesign, ReportMetric, ReportPoint, ReportTemplate } from "../../bridge";
+import type { FigureFormat, ReportDesign, ReportMetric, ReportPoint, ReportTemplate } from "../../bridge";
 import { formatNumber } from "../explore/exploreModel";
 
 export const REPORT_TEMPLATES: ReadonlyArray<{ id: ReportTemplate; label: string; description: string }> = [
-  { id: "summary", label: "Resumen", description: "Cifras clave arriba y dos gráficos debajo." },
+  { id: "summary", label: "Resumen", description: "Cifras clave arriba y los gráficos debajo." },
   { id: "evolution", label: "Evolución en el tiempo", description: "Una línea grande por fecha y comparación entre periodos." },
   { id: "categories", label: "Comparar categorías", description: "Barras de mayor a menor, con filtros al lado." },
   { id: "detail", label: "Tabla de detalle", description: "Filtros arriba y todas las filas en una tabla." },
@@ -34,6 +34,30 @@ export function reportNumber(value: number | null): string {
   return value === null ? "(En blanco)" : formatNumber(value, 2);
 }
 
+/** A figure as the chart writes it, here and in Power BI: «591 mil». */
+export function chartFigure(value: number | null, { unit, decimals }: FigureFormat): string {
+  if (value === null) return "(En blanco)";
+  const text = (value / unit).toLocaleString("es-ES", { minimumFractionDigits: decimals, maximumFractionDigits: decimals, useGrouping: true });
+  return unit === 1 ? text : `${text} ${unit === 1_000 ? "mil" : "mill."}`;
+}
+
+/** Where a value falls between the smallest and the largest bar, for its colour. */
+export function intensity(value: number, lowest: number, highest: number): number {
+  return highest === lowest ? 1 : (value - lowest) / (highest - lowest);
+}
+
+/** Parts of a whole with their whole percentage. */
+export function shares(items: ReportPoint[]): { item: ReportPoint; from: number; size: number; percent: string }[] {
+  const total = items.reduce((sum, item) => sum + item.value, 0) || 1;
+  let from = 0;
+  return items.map((item) => {
+    const size = item.value / total;
+    const part = { item, from, size, percent: `${Math.round(size * 100)} %` };
+    from += size;
+    return part;
+  });
+}
+
 /** The chart in one sentence, for whoever cannot see the line. */
 export function lineSummary(items: ReportPoint[]): string {
   const first = items[0];
@@ -46,15 +70,31 @@ export function lineSummary(items: ReportPoint[]): string {
   return `Desde ${point(first)} hasta ${point(last)}. Máximo, ${point(highest)}. Mínimo, ${point(lowest)}.`;
 }
 
-/** Points of the line in a 100 by 100 box whose vertical axis includes zero. */
-export function linePoints(items: ReportPoint[]): { points: string; top: number; bottom: number } {
+/** Round values for an axis that includes zero, from the top down. */
+export function axisTicks(items: ReportPoint[]): number[] {
   const values = items.map((item) => item.value);
   const top = Math.max(0, ...values);
   const bottom = Math.min(0, ...values);
-  const span = top - bottom || 1;
-  const step = items.length > 1 ? 100 / (items.length - 1) : 0;
-  const points = items
-    .map((item, index) => `${(items.length > 1 ? index * step : 50).toFixed(2)},${((top - item.value) / span * 100).toFixed(2)}`)
-    .join(" ");
-  return { points, top, bottom };
+  const rough = (top - bottom) / 4 || 1;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const step = ([1, 2, 2.5, 5].find((size) => size * power >= rough) ?? 10) * power;
+  const first = Math.floor(bottom / step);
+  const last = Math.max(Math.ceil(top / step), first + 1);
+  return Array.from({ length: last - first + 1 }, (_, index) => (last - index) * step);
+}
+
+/** Points of the line in a 100 by 100 box between the first and last tick. */
+export function linePoints(items: ReportPoint[], ticks: number[]): { x: number; y: number }[] {
+  const top = ticks[0] ?? 1;
+  const span = top - (ticks.at(-1) ?? 0) || 1;
+  return items.map((item, index) => ({
+    x: items.length > 1 ? index / (items.length - 1) * 100 : 50,
+    y: (top - item.value) / span * 100,
+  }));
+}
+
+/** Up to `most` positions spread along the axis, always with both ends. */
+export function spreadIndexes(length: number, most: number): number[] {
+  if (length <= most) return Array.from({ length }, (_, index) => index);
+  return Array.from({ length: most }, (_, index) => Math.round(index * (length - 1) / (most - 1)));
 }

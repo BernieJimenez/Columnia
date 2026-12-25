@@ -24,44 +24,92 @@
 .report-designer__stage[aria-busy="true"] .report-page { opacity: .6; }
 .report-designer__waiting { color: var(--text-secondary); }
 
-/* The page scales like Power BI's «Ajustar a la página»: its text follows its width. */
-.report-page { container-type: inline-size; max-width: calc((100dvh - 240px) * 16 / 9); margin: 0 auto; }
-.report-page__canvas { position: relative; border: 1px solid var(--border-subtle); background: var(--surface-raised); font-size: max(.6875rem, 1.25cqi); line-height: 1.35; }
-.report-visual { --left: 0; --top: 0; --width: 100%; --height: 100%; position: absolute; top: var(--top); left: var(--left); display: flex; flex-direction: column; gap: .5em; width: var(--width); height: var(--height); margin: 0; overflow: hidden; }
-.report-visual figcaption { flex: 0 0 auto; overflow: hidden; color: var(--text-primary); font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
-.report-visual__more { flex: 0 0 auto; margin: 0; color: var(--text-secondary); font-size: .9em; }
-.report-card { display: grid; flex: 1 1 auto; place-items: center; margin: 0; overflow: hidden; font-family: var(--font-display); font-size: 2.6em; font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; }
+/* The page is the one Power BI shows: always light, with the colours that
+   `power_bi_report.rs` writes, and its text follows its width («Ajustar a la página»). */
+.report-page {
+  --report-ink: #17272a; --report-soft: #52646a; --report-grid: #e1e8e6; --report-edge: #dbe5e1; --report-desk: #eef3f1;
+  --report-low: #7fc0b3; --report-high: #0b6b5d;
+  --series-1: #008672; --series-2: #d97b16; --series-3: #3b74c9; --series-4: #c0508f; --series-5: #6f9a1f; --series-6: #6a4fb5;
+  container-type: inline-size; max-width: calc((100dvh - 240px) * 16 / 9); margin: 0 auto;
+}
+/* `:root` repeated outranks the theme rules: these colours belong to the page. */
+:root:root:root:root:root .report-page :is(p, li, strong, td, th) { color: inherit; }
+:root:root:root:root:root .report-page small { color: var(--report-soft); }
+:root:root:root:root:root .report-page .report-visual--header small { color: inherit; }
+:root:root:root:root:root .report-page .report-card { color: var(--report-high); }
+.report-page__canvas { position: relative; overflow: hidden; border: 1px solid var(--border-subtle); border-radius: var(--radius-control); background: var(--report-desk); color: var(--report-ink); font-size: max(.6875rem, 1.04cqi); line-height: 1.3; }
+.report-visual { --left: 0; --top: 0; --width: 100%; --height: 100%; position: absolute; top: var(--top); left: var(--left); display: flex; flex-direction: column; gap: .5em; box-sizing: border-box; width: var(--width); height: var(--height); margin: 0; padding: .8cqi 1.1cqi; overflow: hidden; border: 1px solid var(--report-edge); border-radius: .95cqi; background: #fff; }
+.report-visual figcaption { display: grid; flex: 0 0 auto; }
+.report-visual figcaption :is(strong, small) { overflow: hidden; font-size: 1em; text-overflow: ellipsis; white-space: nowrap; }
+.report-page .report-visual figcaption strong { font-size: 1.25em; font-weight: 650; }
+.report-visual--header { justify-content: center; padding-inline: 1.9cqi; border: 0; border-radius: 0; background: var(--report-high); color: #fff; }
+.report-visual--header figcaption { display: flex; align-items: baseline; gap: 1.4em; }
+.report-page .report-visual--header figcaption strong { flex: 0 0 auto; font-size: 1.8em; }
+.report-page .report-visual--header figcaption small { font-size: 1.2em; }
+.report-visual__more { flex: 0 0 auto; margin: 0; color: var(--report-soft); }
+.report-visual--card { gap: 0; }
+.report-visual--card figcaption { line-height: 1.15; }
+.report-card { display: grid; flex: 1 1 auto; place-items: center; min-height: 0; margin: 0; font-family: var(--font-display); font-size: 2.5em; font-variant-numeric: tabular-nums; font-weight: 650; line-height: 1; white-space: nowrap; }
+
 .report-bars { display: flex; flex: 1 1 auto; flex-direction: column; justify-content: space-evenly; min-height: 0; margin: 0; padding: 0; list-style: none; }
-.report-bars li { display: grid; grid-template-columns: 24% minmax(0, 1fr) auto; align-items: center; gap: .7em; }
+.report-bars li { display: grid; grid-template-columns: minmax(4.5em, 22%) minmax(0, 1fr); align-items: center; gap: .7em; line-height: 1.15; }
 .report-bars__label { overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
-.report-bars__track { --size: 0; height: 1.3em; }
-.report-bars__track > span { display: block; width: var(--size); height: 100%; min-width: 1px; background: var(--accent); }
-.report-bars__value { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
-.report-line { display: grid; flex: 1 1 auto; grid-template: minmax(0, 1fr) auto / auto minmax(0, 1fr); gap: .4em .7em; min-height: 0; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
-.report-line__axis { display: flex; flex-direction: column; justify-content: space-between; text-align: right; }
-.report-line svg { width: 100%; height: 100%; min-height: 0; border-bottom: 1px solid var(--control-border); overflow: visible; }
-.report-line polyline { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; }
-.report-line__periods { display: flex; grid-column: 2; justify-content: space-between; }
-.report-slicer { display: grid; align-content: start; gap: .5em; margin: 0; padding: 0; overflow: hidden; list-style: none; }
+.report-bars__track { display: flex; align-items: center; gap: .5em; min-width: 0; }
+.report-bars__track > span[aria-hidden] { --size: 0; --level: 100%; flex: 0 1 auto; width: calc(var(--size) - var(--size) * .24); height: 1.1em; min-width: 2px; border-radius: 0 4px 4px 0; background: color-mix(in srgb, var(--report-high) var(--level), var(--report-low)); }
+.report-bars__value { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+
+.report-plot { display: grid; flex: 1 1 auto; grid-template-columns: auto minmax(0, 1fr); gap: .7em; min-height: 0; padding-top: .6em; }
+.report-plot__scale { display: flex; flex-direction: column; justify-content: space-between; margin-block: -.65em; color: var(--report-soft); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.report-plot__area { position: relative; min-width: 0; }
+.report-plot__area > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+.report-plot__grid { display: flex; flex-direction: column; justify-content: space-between; }
+.report-plot__grid i { height: 1px; background: var(--report-grid); }
+.report-plot__grid i[data-zero] { background: #9fb0ab; }
+.report-plot svg { overflow: visible; }
+.report-plot polygon { fill: var(--series-1); opacity: .4; }
+.report-plot polyline { fill: none; stroke: var(--series-1); stroke-width: 2.5; stroke-linejoin: round; }
+.report-plot rect { fill: transparent; }
+.report-plot rect:hover { fill: color-mix(in srgb, var(--series-1) 14%, transparent); }
+.report-plot__periods { display: flex; flex: 0 0 auto; justify-content: space-between; margin: 0 0 0 3.8em; color: var(--report-soft); }
+
+.report-columns { display: flex; flex: 1 1 auto; gap: 2%; min-height: 0; margin: 0; padding: 0; list-style: none; }
+.report-columns li { display: flex; flex: 1 1 0; flex-direction: column; gap: .3em; min-width: 0; text-align: center; }
+.report-columns__track { display: flex; flex: 1 1 0; flex-direction: column; align-items: center; justify-content: end; gap: .2em; min-height: 0; }
+.report-columns__track > span[aria-hidden] { --size: 0; --caption: 0em; flex: 0 0 auto; height: calc((100% - var(--caption)) * var(--size)); width: 82%; max-width: 6em; min-height: 2px; border-radius: 4px 4px 0 0; background: var(--series-1); }
+.report-columns__track > .report-columns__value + span[aria-hidden] { --caption: 1.6em; }
+.report-columns__value { flex: 0 0 auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.report-columns__label { overflow: hidden; color: var(--report-soft); text-overflow: ellipsis; white-space: nowrap; }
+
+.report-share { display: flex; flex: 1 1 auto; flex-direction: column; gap: 1em; min-height: 0; }
+.report-share svg { flex: 1 1 0; min-height: 0; }
+.report-share circle { fill: none; stroke-width: 6; stroke: var(--series-1); }
+.report-share li::before { flex: 0 0 .8em; height: .8em; border-radius: 50%; background: var(--series-1); content: ""; }
+.report-share circle:nth-child(2) { stroke: var(--series-2); } .report-share li:nth-child(2)::before { background: var(--series-2); }
+.report-share circle:nth-child(3) { stroke: var(--series-3); } .report-share li:nth-child(3)::before { background: var(--series-3); }
+.report-share circle:nth-child(4) { stroke: var(--series-4); } .report-share li:nth-child(4)::before { background: var(--series-4); }
+.report-share circle:nth-child(5) { stroke: var(--series-5); } .report-share li:nth-child(5)::before { background: var(--series-5); }
+.report-share circle:nth-child(6) { stroke: var(--series-6); } .report-share li:nth-child(6)::before { background: var(--series-6); }
+.report-share ul { display: grid; flex: 0 0 auto; gap: .35em; margin: 0; padding: 0; list-style: none; }
+.report-share li { display: flex; align-items: center; gap: .6em; }
+.report-share li span { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.report-share li strong { font-variant-numeric: tabular-nums; }
+
+.report-slicer { display: grid; align-content: start; gap: .6em; margin: 0; padding: 0; overflow: hidden; list-style: none; }
 .report-slicer li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.report-slicer li::before { display: inline-block; width: .9em; height: .9em; margin-right: .6em; border: 1px solid var(--control-border); vertical-align: -.1em; content: ""; }
-.report-dropdown { display: flex; justify-content: space-between; margin: 0; padding: .4em .7em; border: 1px solid var(--control-border); }
+.report-slicer li::before { display: inline-block; width: .9em; height: .9em; margin-right: .6em; border: 1px solid #7d8b8e; border-radius: 2px; vertical-align: -.1em; content: ""; }
+.report-dropdown { display: flex; justify-content: space-between; margin: 0; padding: .3em .7em; border: 1px solid #7d8b8e; }
 .report-dropdown::after { content: "▾" / ""; }
 .report-table { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .report-table table { width: 100%; font-size: 1em; border-collapse: collapse; }
-.report-table :is(th, td) { max-width: 18em; font-size: 1em; padding: .35em .6em; overflow: hidden; border-bottom: 1px solid var(--border-subtle); text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.report-table :is(th, td) { max-width: 18em; padding: .4em .7em; overflow: hidden; border: 0; border-bottom: 1px solid var(--report-grid); font-size: 1em; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+:root:root:root:root:root .report-page .report-table th { background: var(--report-desk); font-weight: 650; }
+:root:root:root:root:root .report-page .report-table tbody tr { background: #fff; }
+:root:root:root:root:root .report-page .report-table tbody tr:nth-child(even) { background: #f7faf9; }
+.report-table .report-table__number { font-variant-numeric: tabular-nums; text-align: right; }
 
-/* Periods stand as columns, in date order; a narrow window keeps them as rows. */
-@media (min-width: 861px) {
-  .report-visual--columns .report-bars { flex-direction: row; gap: .5em; }
-  .report-visual--columns .report-bars li { display: flex; flex: 1 1 0; flex-direction: column-reverse; gap: .2em; min-width: 0; text-align: center; }
-  .report-visual--columns .report-bars__label { width: 100%; text-align: center; }
-  .report-visual--columns .report-bars__track { display: flex; flex: 1 1 0; align-items: end; width: 100%; min-height: 0; }
-  .report-visual--columns .report-bars__track > span { width: 100%; height: var(--size); min-height: 1px; }
-  .report-visual--columns .report-bars__value { display: none; }
-  .report-visual--columns .report-bars:not(:has(li:nth-child(9))) .report-bars__value { display: block; order: 1; }
-  .report-visual--columns .report-bars:has(li:nth-child(9)) li:nth-child(4n+1) .report-bars__label { overflow: visible; }
-  .report-visual--columns .report-bars:has(li:nth-child(9)) li:not(:nth-child(4n+1)) .report-bars__label { visibility: hidden; }
+@media (forced-colors: active) {
+  .report-page :is(circle, rect, polygon, polyline), .report-page [style], .report-share li::before { forced-color-adjust: none; }
+  .report-visual { border-color: CanvasText; }
 }
 
 /* A narrow window: one column that scrolls, with the visuals one under another. */
@@ -71,11 +119,14 @@
   .report-designer__controls { padding: 16px; overflow: visible; }
   .report-designer__stage { padding: 0 16px 16px; overflow: visible; }
   .report-page { max-width: none; }
-  .report-page__canvas { display: grid; gap: 24px; padding: 16px; aspect-ratio: auto !important; font-size: .875rem; }
-  .report-visual { position: static; width: auto; height: auto; }
-  .report-visual figcaption { white-space: normal; overflow-wrap: anywhere; }
-  .report-card { place-items: start; }
+  .report-page__canvas { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 12px; aspect-ratio: auto !important; font-size: .875rem; }
+  .report-visual { position: static; width: auto; height: auto; padding: 14px; border-radius: 12px; }
+  .report-visual figcaption :is(strong, small) { white-space: normal; overflow-wrap: anywhere; }
+  .report-visual--header figcaption { flex-wrap: wrap; gap: 0 14px; }
+  .report-card { place-items: start; padding-top: 8px; }
   .report-bars { gap: 8px; }
-  .report-line { height: 200px; }
+  .report-plot, .report-columns { height: 200px; flex: 0 0 200px; }
+  .report-columns__value { display: none; }
+  .report-share svg { flex: 0 0 180px; }
   .report-designer__footer { flex-wrap: wrap; padding: 16px; }
 }

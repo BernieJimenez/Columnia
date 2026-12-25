@@ -47,7 +47,7 @@ test("diseña un informe de Power BI, accesible y sin recortes en cada variante"
         const panel = root.querySelector(".sheet-dialog__panel")!;
         const problems = panel.scrollWidth > panel.clientWidth ? ["el diálogo se desplaza en horizontal"] : [];
         for (const figure of root.querySelectorAll<HTMLElement>(".report-visual")) {
-          if (figure.scrollHeight > figure.clientHeight + 1) problems.push(`«${figure.querySelector("figcaption")?.textContent}» se recorta`);
+          if (figure.scrollHeight > figure.clientHeight + 1) problems.push(`«${figure.querySelector("figcaption strong")?.textContent}» se recorta`);
         }
         return problems;
       });

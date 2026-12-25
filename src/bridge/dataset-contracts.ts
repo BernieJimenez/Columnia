@@ -711,16 +711,28 @@ export interface ReportPoint {
   value: number;
 }
 
+/** How a chart writes its figures: in units, thousands or millions. */
+export interface FigureFormat {
+  unit: number;
+  decimals: number;
+}
+
 type ReportVisualContent =
-  | { kind: "card"; value: number | null }
-  | { kind: "bars" | "columns"; items: ReportPoint[]; moreCount: number }
-  | { kind: "line"; items: ReportPoint[] }
+  | { kind: "header" }
+  | { kind: "card"; value: number | null; format: FigureFormat }
+  /** `lowest` is the smallest value of every bar, also of those left out. */
+  | { kind: "bars"; items: ReportPoint[]; moreCount: number; lowest: number; format: FigureFormat }
+  | { kind: "share"; items: ReportPoint[] }
+  | { kind: "columns" | "line"; items: ReportPoint[]; format: FigureFormat }
   | { kind: "slicer"; values: (string | null)[]; moreCount: number }
-  | { kind: "table"; columns: string[]; rows: (string | null)[][] };
+  | { kind: "table"; columns: string[]; numeric: boolean[]; rows: (string | null)[][] };
 
 export interface ReportVisual {
   id: string;
+  /** Short name of what is shown: «Total por ciudad». */
   title: string;
+  /** How it is calculated: «Suma, de mayor a menor». */
+  subtitle: string | null;
   x: number;
   y: number;
   width: number;

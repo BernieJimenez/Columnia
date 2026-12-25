@@ -50,6 +50,12 @@ Producto
   único diálogo a pantalla completa (`variant="fullscreen"`): controles a la
   izquierda y la página del informe a escala a la derecha; por debajo de 860 px,
   una sola columna con los gráficos uno debajo de otro.
+  La página es siempre clara, como en Power BI, y sus colores están en
+  `power_bi_report.rs` y `report-designer.css`: si cambia uno, cambia el otro.
+  Un título dice qué se ve («Total por ciudad»), sin «Suma de», y el subtítulo
+  dice cómo se calcula. El tiempo es un área desde cero; las categorías, barras
+  con su valor, de claro a oscuro; un anillo solo si un total tiene de 3 a 6
+  partes, nunca con un promedio.
 - La barra superior es la única que nombra el dataset activo; las etapas no
   repiten el archivo en su cabecera, salvo Cargar, donde es lo que se elige.
 - Los estados de la barra superior (motor, guardado) son texto con un punto de

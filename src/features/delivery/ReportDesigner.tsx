@@ -1,16 +1,30 @@
-import { useEffect, useEffectEvent, useState, type CSSProperties } from "react";
+import { useEffect, useEffectEvent, useState, type CSSProperties, type ReactNode } from "react";
 
 import {
   getReportPreview,
+  type FigureFormat,
   type ReportDesign,
   type ReportMetric,
+  type ReportPoint,
   type ReportPreview,
   type ReportRequest,
   type ReportVisual,
 } from "../../bridge";
 import { errorMessage } from "../../bridge/errors";
 import { ModalDialog } from "../../components/ModalDialog";
-import { linePoints, lineSummary, metricLabel, pointLabel, reportNumber, REPORT_TEMPLATES } from "./reportModel";
+import {
+  axisTicks,
+  chartFigure,
+  intensity,
+  linePoints,
+  lineSummary,
+  metricLabel,
+  pointLabel,
+  reportNumber,
+  shares,
+  spreadIndexes,
+  REPORT_TEMPLATES,
+} from "./reportModel";
 import "./report-designer.css";
 
 interface ReportDesignerProps {
@@ -23,6 +37,8 @@ interface ReportDesignerProps {
 const MAX_CATEGORIES = 2;
 /** Above this height a filter shows its values; below, it is a drop-down list. */
 const SLICER_LIST_HEIGHT = 120;
+/** Few columns carry their own figure; more than these need the scale instead. */
+const LABELLED_COLUMNS = 8;
 
 function initialRequest(design: ReportDesign | null): ReportRequest {
   if (!design) return { template: "summary" };
@@ -215,7 +231,10 @@ function Visual({ visual, pageWidth, pageHeight }: { visual: ReportVisual; pageW
   } as CSSProperties;
   return (
     <figure className={`report-visual report-visual--${visual.content.kind}`} style={style}>
-      <figcaption>{visual.title}</figcaption>
+      <figcaption>
+        <strong>{visual.title}</strong>
+        {visual.subtitle && <small>{visual.subtitle}</small>}
+      </figcaption>
       <VisualContent visual={visual} />
     </figure>
   );
@@ -224,23 +243,30 @@ function Visual({ visual, pageWidth, pageHeight }: { visual: ReportVisual; pageW
 function VisualContent({ visual }: { visual: ReportVisual }) {
   const { content } = visual;
   switch (content.kind) {
+    case "header":
+      return null;
     case "card":
-      return <p className="report-card">{reportNumber(content.value)}</p>;
-    case "bars":
-    case "columns": {
-      const period = content.kind === "columns";
-      const largest = Math.max(...content.items.map((item) => Math.abs(item.value)), 0) || 1;
-      if (content.items.length === 0) return <p className="report-visual__more">Sin datos</p>;
+      return <p className="report-card">{chartFigure(content.value, content.format)}</p>;
+    case "bars": {
+      const values = content.items.map((item) => item.value);
+      const largest = Math.max(...values.map(Math.abs), 0) || 1;
+      if (values.length === 0) return <p className="report-visual__more">Sin datos</p>;
       return (
         <>
           <ul className="report-bars">
             {content.items.map((item) => (
               <li key={item.label ?? "\0"}>
-                <span className="report-bars__label">{pointLabel(item.label, period)}</span>
-                <span className="report-bars__track" aria-hidden="true">
-                  <span style={{ "--size": `${(Math.abs(item.value) / largest) * 100}%` } as CSSProperties} />
+                <span className="report-bars__label" title={pointLabel(item.label, false)}>{pointLabel(item.label, false)}</span>
+                <span className="report-bars__track">
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      "--size": `${(Math.abs(item.value) / largest) * 100}%`,
+                      "--level": `${intensity(item.value, content.lowest, values[0] ?? 0) * 100}%`,
+                    } as CSSProperties}
+                  />
+                  <span className="report-bars__value">{chartFigure(item.value, content.format)}</span>
                 </span>
-                <span className="report-bars__value">{reportNumber(item.value)}</span>
               </li>
             ))}
           </ul>
@@ -248,21 +274,12 @@ function VisualContent({ visual }: { visual: ReportVisual }) {
         </>
       );
     }
-    case "line": {
-      const { points, top, bottom } = linePoints(content.items);
-      return (
-        <div className="report-line" role="img" aria-label={lineSummary(content.items)}>
-          <span className="report-line__axis"><span>{reportNumber(top)}</span><span>{reportNumber(bottom)}</span></span>
-          <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-            <polyline points={points} vectorEffect="non-scaling-stroke" />
-          </svg>
-          <span className="report-line__periods">
-            <span>{pointLabel(content.items[0]?.label ?? null, true)}</span>
-            {content.items.length > 1 && <span>{pointLabel(content.items.at(-1)?.label ?? null, true)}</span>}
-          </span>
-        </div>
-      );
-    }
+    case "share":
+      return <ShareRing items={content.items} />;
+    case "columns":
+      return <PeriodColumns items={content.items} format={content.format} />;
+    case "line":
+      return <PeriodArea items={content.items} format={content.format} />;
     case "slicer":
       if (visual.height < SLICER_LIST_HEIGHT) return <p className="report-dropdown">Todas</p>;
       return (
@@ -277,14 +294,114 @@ function VisualContent({ visual }: { visual: ReportVisual }) {
       return (
         <div className="report-table" role="region" aria-label="Primeras filas de la tabla" tabIndex={0}>
           <table>
-            <thead><tr>{content.columns.map((column) => <th key={column} scope="col">{column}</th>)}</tr></thead>
+            <thead><tr>{content.columns.map((column, index) => <th key={column} scope="col" className={content.numeric[index] ? "report-table__number" : undefined}>{column}</th>)}</tr></thead>
             <tbody>
               {content.rows.map((row, index) => (
-                <tr key={index}>{row.map((cell, column) => <td key={content.columns[column]}>{cell}</td>)}</tr>
+                <tr key={index}>{row.map((cell, column) => <td key={content.columns[column]} className={content.numeric[column] ? "report-table__number" : undefined}>{cell}</td>)}</tr>
               ))}
             </tbody>
           </table>
         </div>
       );
   }
+}
+
+/** The frame of a chart over time: its scale, its grid and the periods below. */
+function PeriodFrame({ items, format, ticks, children }: { items: ReportPoint[]; format: FigureFormat; ticks: number[]; children: ReactNode }) {
+  return (
+    <div className="report-plot" role="img" aria-label={lineSummary(items)}>
+      <span className="report-plot__scale">{ticks.map((tick) => <span key={tick}>{chartFigure(tick, format)}</span>)}</span>
+      <div className="report-plot__area">
+        <span className="report-plot__grid">{ticks.map((tick) => <i key={tick} data-zero={tick === 0 || undefined} />)}</span>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function PeriodArea({ items, format }: { items: ReportPoint[]; format: FigureFormat }) {
+  const ticks = axisTicks(items);
+  const points = linePoints(items, ticks);
+  const line = points.map(({ x, y }) => `${x.toFixed(2)},${y.toFixed(2)}`).join(" ");
+  const zero = linePoints([{ label: null, value: 0 }], ticks)[0]?.y ?? 100;
+  const width = 100 / Math.max(items.length - 1, 1);
+  return (
+    <>
+      <PeriodFrame items={items} format={format} ticks={ticks}>
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+          {points.length > 1 && <polygon points={`${points[0]?.x},${zero} ${line} ${points.at(-1)?.x},${zero}`} />}
+          <polyline points={line} vectorEffect="non-scaling-stroke" />
+          {/* The figure of each period under the pointer, wider than the line. */}
+          {points.map(({ x }, index) => {
+            const item = items[index];
+            return item && (
+              <rect key={item.label} x={x - width / 2} width={width} height="100">
+                <title>{`${pointLabel(item.label, true)}: ${reportNumber(item.value)}`}</title>
+              </rect>
+            );
+          })}
+        </svg>
+      </PeriodFrame>
+      <PeriodLabels items={items} />
+    </>
+  );
+}
+
+function PeriodLabels({ items }: { items: ReportPoint[] }) {
+  return (
+    <p className="report-plot__periods" aria-hidden="true">
+      {spreadIndexes(items.length, 5).map((index) => <span key={index}>{pointLabel(items[index]?.label ?? null, true)}</span>)}
+    </p>
+  );
+}
+
+function PeriodColumns({ items, format }: { items: ReportPoint[]; format: FigureFormat }) {
+  const labelled = items.length <= LABELLED_COLUMNS;
+  const ticks = axisTicks(items);
+  const span = (ticks[0] ?? 1) - (ticks.at(-1) ?? 0) || 1;
+  const largest = Math.max(...items.map((item) => Math.abs(item.value)), 0) || 1;
+  const columns = (
+    <ul className="report-columns">
+      {items.map((item) => (
+        <li key={item.label ?? "\0"} title={`${pointLabel(item.label, true)}: ${reportNumber(item.value)}`}>
+          <span className="report-columns__track">
+            {labelled && <span className="report-columns__value">{chartFigure(item.value, format)}</span>}
+            <span aria-hidden="true" style={{ "--size": Math.abs(item.value) / (labelled ? largest : span) } as CSSProperties} />
+          </span>
+          {labelled && <span className="report-columns__label">{pointLabel(item.label, true)}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+  if (labelled) return columns;
+  return (
+    <>
+      <PeriodFrame items={items} format={format} ticks={ticks}>{columns}</PeriodFrame>
+      <PeriodLabels items={items} />
+    </>
+  );
+}
+
+function ShareRing({ items }: { items: ReportPoint[] }) {
+  const parts = shares(items);
+  return (
+    <div className="report-share">
+      <svg viewBox="0 0 42 42" aria-hidden="true">
+        {parts.map(({ item, from, size, percent }) => (
+          // A hair of the card shows between two parts.
+          <circle key={item.label ?? "\0"} cx="21" cy="21" r="15.915" pathLength="100" strokeDasharray={`${Math.max(size * 100 - 0.8, 0.4)} 100`} strokeDashoffset={-from * 100} transform="rotate(-90 21 21)">
+            <title>{`${pointLabel(item.label, false)}: ${reportNumber(item.value)} (${percent})`}</title>
+          </circle>
+        ))}
+      </svg>
+      <ul>
+        {parts.map(({ item, percent }) => (
+          <li key={item.label ?? "\0"}>
+            <span title={pointLabel(item.label, false)}>{pointLabel(item.label, false)}</span>
+            <strong>{percent}</strong>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }

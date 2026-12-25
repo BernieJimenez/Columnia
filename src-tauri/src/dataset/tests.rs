@@ -25731,20 +25731,86 @@ fn report_preview_proposes_a_summary_without_personal_columns() {
         .contains(&"correo".into()));
     assert_eq!(design["tableColumns"][0], "id");
     let visuals = value["visuals"].as_array().unwrap();
-    assert_eq!(visuals[0]["title"], "Filas");
-    assert_eq!(visuals[0]["content"]["value"], 8.0);
-    assert_eq!(visuals[1]["content"]["value"], 3600.0);
-    assert_eq!(visuals[2]["content"]["value"], 450.0);
-    // Averages by state, largest first: TX 700, CA 400, FL 333.3.
-    assert_eq!(visuals[3]["title"], "Promedio de precio por estado");
+    assert_eq!(visuals[0]["title"], "Resumen");
     assert_eq!(
-        visuals[3]["content"]["items"][0],
-        serde_json::json!({ "label": "TX", "value": 700.0 })
+        visuals[0]["subtitle"],
+        "Precio promedio por mes, estado y tipo"
     );
-    assert_eq!(visuals[4]["title"], "Promedio de precio por mes");
+    assert_eq!(visuals[1]["title"], "Filas");
+    assert_eq!(visuals[1]["content"]["value"], 8.0);
+    assert_eq!(visuals[2]["title"], "Precio");
+    assert_eq!(visuals[2]["subtitle"], "Suma");
+    assert_eq!(visuals[2]["content"]["value"], 3600.0);
+    assert_eq!(visuals[3]["title"], "Precio promedio");
+    assert_eq!(visuals[3]["content"]["value"], 450.0);
+    assert_eq!(visuals[4]["title"], "Precio promedio por mes");
+    assert_eq!(visuals[4]["subtitle"], "Promedio de cada mes");
     assert_eq!(
         visuals[4]["content"]["items"][0],
         serde_json::json!({ "label": "2025-01", "value": 150.0 })
+    );
+    // Averages by state, largest first: TX 700, CA 400, FL 333.3.
+    assert_eq!(visuals[5]["title"], "Precio promedio por estado");
+    assert_eq!(visuals[5]["subtitle"], "Promedio, de mayor a menor");
+    assert_eq!(
+        visuals[5]["content"]["items"][0],
+        serde_json::json!({ "label": "TX", "value": 700.0 })
+    );
+    // An average is not a whole to split in parts.
+    assert_eq!(visuals[6]["content"]["kind"], "bars");
+}
+
+#[test]
+fn report_names_are_short_and_a_ring_only_shows_few_parts_of_a_whole() {
+    let frame = df!(
+        "Canal_venta" => (0..60).map(|row| ["Web", "Tienda", "Teléfono"][row % 3]).collect::<Vec<_>>(),
+        "IVA_total" => (0..60).map(|row| 1_000 + (row % 20) as i64 * 7).collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let visuals = |metric: serde_json::Value| {
+        report_preview_value(
+            &frame,
+            serde_json::json!({
+                "template": "summary", "metric": metric, "categories": ["Canal_venta"],
+            }),
+        )["visuals"]
+            .clone()
+    };
+    let sum = visuals(serde_json::json!({ "kind": "sum", "column": "IVA_total" }));
+    assert_eq!(sum[2]["title"], "IVA total");
+    // Alone on the page the chart is wide: bars, not a ring.
+    assert_eq!(sum[4]["title"], "IVA total por canal venta");
+    assert_eq!(sum[4]["content"]["kind"], "bars");
+    assert_eq!(
+        sum[2]["content"]["format"],
+        serde_json::json!({ "unit": 1, "decimals": 0 })
+    );
+
+    let day = |row: usize| NaiveDate::from_ymd_opt(2025, 1, 1 + row as u32 % 28).unwrap();
+    let dated = frame
+        .hstack(&[Series::new("fecha".into(), (0..60).map(day).collect::<Vec<_>>()).into_column()])
+        .unwrap();
+    let kind = |metric: serde_json::Value| {
+        report_preview_value(
+            &dated,
+            serde_json::json!({
+                "template": "summary", "metric": metric, "date": "fecha", "categories": ["Canal_venta"],
+            }),
+        )["visuals"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["content"]["kind"]
+            .clone()
+    };
+    assert_eq!(kind(serde_json::json!({ "kind": "rows" })), "share");
+    assert_eq!(
+        kind(serde_json::json!({ "kind": "sum", "column": "IVA_total" })),
+        "share"
+    );
+    assert_eq!(
+        kind(serde_json::json!({ "kind": "average", "column": "IVA_total" })),
+        "bars"
     );
 }
 
@@ -25802,7 +25868,7 @@ fn report_groups_like_power_bi_ignoring_case_and_leaving_out_groups_without_numb
             "categories": ["ciudad"],
         }),
     );
-    let items = value["visuals"][1]["content"]["items"].as_array().unwrap();
+    let items = value["visuals"][2]["content"]["items"].as_array().unwrap();
     assert_eq!(items.len(), 3, "{items:?}");
     assert_eq!(
         items[0],
@@ -25910,12 +25976,13 @@ fn report_project_escapes_names_and_never_replaces_a_folder() {
             value["visual"]["objects"]["valueAxis"][0]["properties"]["start"]["expr"]["Literal"]
                 ["Value"]
                 .as_str(),
-            (value["visual"]["visualType"] == "lineChart").then_some("0D"),
+            (value["visual"]["visualType"] == "areaChart").then_some("0D"),
         );
+        // The band of the page is text: it reads no field.
         for role in value["visual"]["query"]["queryState"]
             .as_object()
-            .unwrap()
-            .values()
+            .into_iter()
+            .flat_map(|roles| roles.values())
         {
             for projection in role["projections"].as_array().unwrap() {
                 let name = projection["nativeQueryRef"]
@@ -25931,7 +25998,14 @@ fn report_project_escapes_names_and_never_replaces_a_folder() {
         }
         visuals += 1;
     }
-    assert_eq!(visuals, 5);
+    assert_eq!(visuals, 6);
+    // The report names its theme and carries it.
+    let report = fs::read_to_string(folder.join("Informe.Report/definition/report.json")).unwrap();
+    assert!(report.contains("\"RegisteredResources\""), "{report}");
+    let theme = folder.join("Informe.Report/StaticResources/RegisteredResources/Columnia.json");
+    let theme: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(theme).unwrap()).unwrap();
+    assert_eq!(theme["dataColors"].as_array().unwrap().len(), 6);
 }
 
 #[test]
@@ -25980,7 +26054,8 @@ fn report_projects_to_open_in_power_bi() {
             report_request(serde_json::json!({
                 "template": template,
                 "metric": { "kind": "sum", "column": "total d'\"venta\"]" },
-                "categories": ["Ciudad", "ciudad"],
+                // Few cities second, so the summary draws them as a ring.
+                "categories": ["ciudad", "Ciudad"],
             })),
         )
         .unwrap();
@@ -26021,7 +26096,7 @@ fn report_preview_reads_a_csv_of_text_columns_and_of_typed_columns() {
     let value = serde_json::to_value(preview).unwrap();
     // The scan leaves every column as text; Limpiar gives them their type.
     assert_eq!(value["design"]["metric"]["kind"], "rows");
-    assert_eq!(value["visuals"][0]["content"]["value"], 400.0);
+    assert_eq!(value["visuals"][1]["content"]["value"], 400.0);
     assert_eq!(value["options"]["textDates"], serde_json::json!(["fecha"]));
     assert_eq!(
         value["options"]["textNumbers"],
@@ -26042,7 +26117,7 @@ fn report_preview_reads_a_csv_of_text_columns_and_of_typed_columns() {
         serde_json::json!({ "kind": "sum", "column": "total" })
     );
     assert_eq!(typed["design"]["date"], "fecha");
-    assert_eq!(typed["visuals"][1]["content"]["value"], 239_600.0);
+    assert_eq!(typed["visuals"][2]["content"]["value"], 239_600.0);
 }
 
 #[test]

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as bridge from "../../bridge";
 import type { ReportDesign, ReportPreview, ReportRequest, ReportVisual } from "../../bridge";
 import { ReportDesigner } from "./ReportDesigner";
-import { designLabel, linePoints, lineSummary, pointLabel, reportNumber } from "./reportModel";
+import { axisTicks, chartFigure, designLabel, intensity, linePoints, lineSummary, pointLabel, reportNumber, spreadIndexes } from "./reportModel";
 
 afterEach(() => {
   cleanup();
@@ -19,16 +19,20 @@ const design: ReportDesign = {
   tableColumns: ["ciudad", "total"],
 };
 
-const box = { x: 0, y: 0, width: 400, height: 300 };
+const box = { x: 0, y: 0, width: 400, height: 300, subtitle: null };
+const exact = { unit: 1, decimals: 0 };
 const visuals: ReportVisual[] = [
-  { ...box, id: "v1", title: "Filas", content: { kind: "card", value: 12000 } },
-  { ...box, id: "v2", title: "Suma de total por ciudad", content: { kind: "bars", items: [{ label: "Cali", value: 30 }, { label: null, value: -15 }], moreCount: 4 } },
-  { ...box, id: "v3", title: "Suma de total por trimestre", content: { kind: "columns", items: [{ label: "2025 T1", value: 7.5 }], moreCount: 0 } },
-  { ...box, id: "v4", title: "Suma de total por mes", content: { kind: "line", items: [{ label: "2025-01", value: 10 }, { label: "2025-02", value: 40 }, { label: "2025-03", value: 20 }] } },
-  { ...box, id: "v5", title: "ciudad", content: { kind: "slicer", values: [null, "Cali"], moreCount: 1 } },
-  { ...box, id: "v6", title: "zona", height: 88, content: { kind: "slicer", values: ["A"], moreCount: 0 } },
-  { ...box, id: "v7", title: "Detalle", content: { kind: "table", columns: ["ciudad", "total"], rows: [["Cali", "30"], [null, "2"]] } },
-  { ...box, id: "v8", title: "Vacío", content: { kind: "bars", items: [], moreCount: 0 } },
+  { ...box, id: "v0", title: "Resumen", subtitle: "Total por mes y ciudad", content: { kind: "header" } },
+  { ...box, id: "v1", title: "Filas", subtitle: "Número de filas", content: { kind: "card", value: 12000, format: exact } },
+  { ...box, id: "v2", title: "Total por ciudad", subtitle: "Suma, de mayor a menor", content: { kind: "bars", items: [{ label: "Cali", value: 30 }, { label: null, value: -15 }], moreCount: 4, lowest: -60, format: exact } },
+  { ...box, id: "v3", title: "Total por trimestre", content: { kind: "columns", items: [{ label: "2025 T1", value: 7.5 }], format: { unit: 1, decimals: 2 } } },
+  { ...box, id: "v4", title: "Total por mes", content: { kind: "line", items: [{ label: "2025-01", value: 10 }, { label: "2025-02", value: 40 }, { label: "2025-03", value: 20 }], format: exact } },
+  { ...box, id: "v5", title: "Ciudad", content: { kind: "slicer", values: [null, "Cali"], moreCount: 1 } },
+  { ...box, id: "v6", title: "Zona", height: 88, content: { kind: "slicer", values: ["A"], moreCount: 0 } },
+  { ...box, id: "v7", title: "Detalle", content: { kind: "table", columns: ["ciudad", "total"], numeric: [false, true], rows: [["Cali", "30"], [null, "2"]] } },
+  { ...box, id: "v8", title: "Vacío", content: { kind: "bars", items: [], moreCount: 0, lowest: 0, format: exact } },
+  { ...box, id: "v9", title: "Total por canal", content: { kind: "share", items: [{ label: "Tienda", value: 60 }, { label: "Web", value: 30 }, { label: null, value: 10 }] } },
+  { ...box, id: "v10", title: "Total por año", content: { kind: "columns", items: Array.from({ length: 12 }, (_, index) => ({ label: `${2010 + index}`, value: 20_000 + index })), format: { unit: 1_000, decimals: 0 } } },
 ];
 
 const options = { measures: ["total", "edad"], dates: ["fecha", "alta"], categories: ["ciudad", "zona", "canal"], textDates: [], textNumbers: [] };
@@ -52,8 +56,8 @@ function answer(request: ReportRequest): ReportPreview {
 }
 
 // jsdom does not name a figure by its caption, as browsers do.
-const figure = (title: string) => screen.getByText(title, { selector: "figcaption" }).closest("figure")!;
-const findFigure = async (title: string) => (await screen.findByText(title, { selector: "figcaption" })).closest("figure")!;
+const figure = (title: string) => screen.getByText(title, { selector: "figcaption strong" }).closest("figure")!;
+const findFigure = async (title: string) => (await screen.findByText(title, { selector: "figcaption strong" })).closest("figure")!;
 
 function open(current: ReportDesign | null = null) {
   const onUse = vi.fn();
@@ -73,14 +77,21 @@ describe("ReportDesigner", () => {
 
     expect(await findFigure("Filas")).toHaveTextContent(reportNumber(12000));
     expect(preview).toHaveBeenCalledWith({ template: "summary" });
-    const bars = figure("Suma de total por ciudad");
+    const bars = figure("Total por ciudad");
     expect(within(bars).getAllByRole("listitem")[1]).toHaveTextContent("(En blanco)-15");
     expect(bars).toHaveTextContent("Y 4 más en Power BI");
     expect(screen.getByRole("img", { name: /^Desde ene 2025: 10 hasta mar 2025: 20\. Máximo, feb 2025: 40/ })).toBeInTheDocument();
-    expect(figure("ciudad")).toHaveTextContent("Y 1 más en Power BI");
-    expect(figure("zona")).toHaveTextContent("Todas");
+    expect(figure("Ciudad")).toHaveTextContent("Y 1 más en Power BI");
+    expect(figure("Zona")).toHaveTextContent("Todas");
     expect(figure("Vacío")).toHaveTextContent("Sin datos");
     expect(within(figure("Detalle")).getAllByRole("row")).toHaveLength(3);
+    expect(within(figure("Detalle")).getByRole("columnheader", { name: "total" })).toHaveClass("report-table__number");
+    // The short name says what is shown; the line below, how it is calculated.
+    expect(bars).toHaveTextContent("Total por ciudadSuma, de mayor a menor");
+    expect(within(figure("Total por canal")).getAllByRole("listitem").map((part) => part.textContent)).toEqual(["Tienda60 %", "Web30 %", "(En blanco)10 %"]);
+    // Few columns carry their figure; many are read against a scale.
+    expect(figure("Total por trimestre")).toHaveTextContent("7,50");
+    expect(figure("Total por año")).toHaveTextContent("20 mil");
 
     fireEvent.click(use);
     expect(onUse).toHaveBeenCalledWith(design);
@@ -153,10 +164,29 @@ describe("reportModel", () => {
     expect(reportNumber(null)).toBe("(En blanco)");
   });
 
-  it("la línea incluye el cero, también con un solo punto, negativos o sin datos", () => {
-    expect(linePoints([{ label: "a", value: 10 }, { label: "b", value: 5 }])).toEqual({ points: "0.00,0.00 100.00,50.00", top: 10, bottom: 0 });
-    expect(linePoints([{ label: "a", value: -4 }])).toEqual({ points: "50.00,100.00", top: 0, bottom: -4 });
-    expect(linePoints([])).toEqual({ points: "", top: 0, bottom: 0 });
+  it("escribe las cifras como Power BI: enteras, en miles o en millones", () => {
+    expect(chartFigure(1234.5, { unit: 1, decimals: 2 })).toBe("1.234,50");
+    expect(chartFigure(591_200, { unit: 1_000, decimals: 0 })).toBe("591 mil");
+    expect(chartFigure(-12_400_000, { unit: 1_000_000, decimals: 0 })).toBe("-12 mill.");
+    expect(chartFigure(null, { unit: 1, decimals: 0 })).toBe("(En blanco)");
+    expect(intensity(30, 10, 50)).toBe(0.5);
+    expect(intensity(7, 7, 7)).toBe(1);
+  });
+
+  it("la escala usa valores redondos, incluye el cero y abarca todos los datos", () => {
+    const of = (...values: number[]) => axisTicks(values.map((value) => ({ label: null, value })));
+    expect(of(282_019, 120_000)).toEqual([300_000, 200_000, 100_000, 0]);
+    expect(of(-4)).toEqual([0, -1, -2, -3, -4]);
+    expect(of(9, -3)).toEqual([10, 5, 0, -5]);
+    expect(of()).toEqual([1, 0]);
+    expect(of(0)).toEqual([1, 0]);
+  });
+
+  it("coloca los puntos entre los extremos de la escala y resume la línea", () => {
+    expect(linePoints([{ label: "a", value: 10 }, { label: "b", value: 5 }], [10, 5, 0])).toEqual([{ x: 0, y: 0 }, { x: 100, y: 50 }]);
+    expect(linePoints([{ label: "a", value: -4 }], [0, -2, -4])).toEqual([{ x: 50, y: 100 }]);
+    expect(spreadIndexes(3, 5)).toEqual([0, 1, 2]);
+    expect(spreadIndexes(24, 5)).toEqual([0, 6, 12, 17, 23]);
     expect(lineSummary([])).toBe("Sin datos con fecha.");
     expect(lineSummary([{ label: "2025", value: 3 }])).toBe("2025: 3.");
   });
