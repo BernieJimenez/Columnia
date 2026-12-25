@@ -352,6 +352,42 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Limpiar" })).toHaveAttribute("aria-description", "Completada");
   });
 
+  it("propone en Entregar las reglas de los datos limpios, no las de antes de limpiar", async () => {
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+    vi.spyOn(bridge, "getAppInfo").mockResolvedValue({ name: "Columnia", version: "0.26.0", platform: "windows" });
+    const original: DatasetPreview = {
+      fileName: "ventas.csv", fileSizeBytes: 128, rowCount: 2, columnCount: 2,
+      columns: [{ name: "ciudad", dataType: "String" }, { name: "estado", dataType: "String" }],
+      rows: [[" Cali ", "activo"], ["Lima", "N/A"]],
+    };
+    const profile = (emptyStates: number) => ({
+      rowCount: 2, duplicateRowCount: 0, nearDuplicateRowCount: 0, duplicatePercentage: 0,
+      columns: [
+        { name: "ciudad", dataType: "String", nullCount: 0, completenessPercentage: 100, uniqueCount: 2, privacySignal: null, untrimmedCount: 1 - emptyStates },
+        { name: "estado", dataType: "String", nullCount: emptyStates, completenessPercentage: 100 - 50 * emptyStates, uniqueCount: 1, privacySignal: null, sentinelCount: 1 - emptyStates },
+      ],
+    }) as unknown as DatasetProfile;
+    mockDatasetLoad(original);
+    vi.spyOn(bridge, "getDatasetProfile").mockResolvedValueOnce(profile(0)).mockResolvedValue(profile(1));
+    vi.spyOn(bridge, "applySafeCorrections").mockResolvedValue({
+      dataset: { ...original, rows: [["Cali", "activo"], ["Lima", null]] },
+      affectedRowCount: 2, changedCellCount: 2, removedRowCount: 0, renamedColumnCount: 0,
+      renames: [], typedColumnCount: 0, datedColumnCount: 0, imputedCellCount: 0,
+    });
+    const validate = vi.spyOn(bridge, "validateQualityRules").mockRejectedValue(new Error("fin de la prueba"));
+
+    renderAppWithHeaderConfirmation();
+    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await findProposal();
+    await switchPhase("Limpiar");
+    fireEvent.click(screen.getByRole("button", { name: /^Aplicar \d+ cambios?$/ }));
+    await screen.findAllByText(/^1 nulo en 1 columna/);
+    await switchPhase("Entregar");
+    fireEvent.click(await screen.findByRole("button", { name: "Validar y exportar CSV" }));
+    await waitFor(() => expect(validate).toHaveBeenCalled());
+    expect(validate.mock.calls[0]?.[0]).toEqual([{ column: "ciudad", kind: "not_null", maxInvalid: 0 }]);
+  });
+
   it("pide confirmar antes de sustituir un dataset con cambios sin guardar (FUN-09)", async () => {
     Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
     vi.spyOn(bridge, "getAppInfo").mockResolvedValue({

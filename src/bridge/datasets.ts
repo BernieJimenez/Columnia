@@ -31,6 +31,8 @@ import type {
   ExploreFilter,
   ExploreLayout,
   ExplorePanel,
+  ReportPreview,
+  ReportRequest,
 } from "./contracts";
 import { progressChannel, type ProgressHandler } from "./progress";
 
@@ -228,6 +230,11 @@ export function cancelOperation(operation: CancellableOperation): Promise<void> 
 /** Explorar (EX01): the automatic panel of the active dataset, computed over every row. */
 export function getExplorePanel(filters: ExploreFilter[], layout: ExploreLayout = {}): Promise<ExplorePanel> {
   return invoke<ExplorePanel>("get_explore_panel", { filters, layout });
+}
+
+/** «Diseñar el informe»: one Power BI page drawn with every row of the active dataset. */
+export function getReportPreview(request: ReportRequest): Promise<ReportPreview> {
+  return invoke<ReportPreview>("get_report_preview", { request });
 }
 
 /** Asks Windows to confirm the connection, then lists readable tables and views. */

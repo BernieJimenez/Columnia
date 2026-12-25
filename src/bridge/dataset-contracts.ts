@@ -659,3 +659,78 @@ interface ExplorePoint {
   period: string;
   count: number;
 }
+
+/** «Diseñar el informe»: the pages Columnia can draw for Power BI. */
+export type ReportTemplate = "summary" | "evolution" | "categories" | "detail";
+
+export type ReportMetric =
+  | { kind: "rows" }
+  | { kind: "sum"; column: string }
+  | { kind: "average"; column: string };
+
+/** What the person chose; anything left out is proposed by Columnia. */
+export interface ReportRequest {
+  template: ReportTemplate;
+  metric?: ReportMetric;
+  date?: string;
+  categories?: string[];
+}
+
+/** A complete design, as the preview resolved it: the project is made from it. */
+export interface ReportDesign {
+  template: ReportTemplate;
+  metric: ReportMetric;
+  date: string | null;
+  categories: string[];
+  tableColumns: string[];
+}
+
+export interface ReportPoint {
+  /** `null` for rows without a value («En blanco» in Power BI). */
+  label: string | null;
+  value: number;
+}
+
+type ReportVisualContent =
+  | { kind: "card"; value: number | null }
+  | { kind: "bars" | "columns"; items: ReportPoint[]; moreCount: number }
+  | { kind: "line"; items: ReportPoint[] }
+  | { kind: "slicer"; values: (string | null)[]; moreCount: number }
+  | { kind: "table"; columns: string[]; rows: (string | null)[][] };
+
+export interface ReportVisual {
+  id: string;
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  content: ReportVisualContent;
+}
+
+export interface ReportPreview {
+  design: ReportDesign;
+  width: number;
+  height: number;
+  /** Empty when `unavailable` says what the template lacks. */
+  visuals: ReportVisual[];
+  unavailable: string | null;
+  options: ReportOptions;
+}
+
+interface ReportOptions {
+  measures: string[];
+  dates: string[];
+  categories: string[];
+  /** Text columns that look like dates: Limpiar can turn them into dates. */
+  textDates: string[];
+  /** Text columns that hold numbers: as text, Power BI cannot add them up. */
+  textNumbers: string[];
+}
+
+export interface PowerBiReport {
+  folderName: string;
+  fileName: string;
+  /** False when Power BI Desktop is not installed. */
+  opened: boolean;
+}

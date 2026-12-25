@@ -47,7 +47,8 @@ siguiente arranque:
 - `columnia-query-*` y `duckdb-spill/`: archivos de trabajo de consultas grandes.
 
 Junto a una exportación, solo si lo pides, un archivo `.pbids` para abrirla en
-Power BI. Las preferencias de la interfaz (tema, archivos recientes,
+Power BI o la carpeta `<nombre>-informe` con un proyecto de Power BI: guarda la
+ruta de la copia y los nombres de sus columnas, no sus datos. Las preferencias de la interfaz (tema, archivos recientes,
 autoguardado) viven en el almacenamiento local del WebView.
 
 ## Controles

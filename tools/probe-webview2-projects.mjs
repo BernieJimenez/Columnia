@@ -673,6 +673,14 @@ async function inspectPage(page) {
   const interactions = [];
 
   try {
+    // The projects panel only mounts once «Proyecto guardado» is the chosen source.
+    const source = page.getByRole("radio", { name: "Proyecto guardado" });
+    if (await source.count() > 0 && !(await source.isChecked())) {
+      await source.check();
+      await page.locator("section.projects").waitFor({ timeout: 10_000 });
+      interactions.push("choose_saved_project_source");
+    }
+
     const shell = await page.evaluate(() => ({
       appMounted: Boolean(document.querySelector("#app-title")),
       panelMounted: Boolean(document.querySelector("section.projects")),

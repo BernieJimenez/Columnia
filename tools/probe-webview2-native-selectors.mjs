@@ -797,6 +797,41 @@ async function readExcelCheck(page) {
   return { validatesByDefault, blocked, issues, exportDisabled, parquetBytes: parquet.fileSizeBytes };
 }
 
+// «Diseñar el informe»: the four variants over the cleaned dataset, then the
+// export and the project, which opens in Power BI Desktop. Only on request.
+async function readReportCheck(page, directory) {
+  await page.getByRole("button", { name: "Continuar a Entregar" }).click();
+  await page.getByRole("radio", { name: "Power BI" }).check();
+  await page.getByRole("button", { name: "Diseñar el informe" }).click();
+  const designer = page.getByRole("dialog", { name: "Diseñar el informe" });
+  const stage = designer.getByRole("region", { name: "Vista previa" });
+  const variants = {};
+  const choose = async (variant) => {
+    await designer.getByRole("radio", { name: new RegExp(`^${variant}`) }).check();
+    await stage.and(page.locator("[aria-busy='false']")).waitFor({ state: "visible", timeout: analysisTimeoutMs });
+  };
+  for (const variant of ["Evolución en el tiempo", "Comparar categorías", "Tabla de detalle", "Resumen"]) {
+    const startedAt = performance.now();
+    await choose(variant);
+    const ms = Math.round(performance.now() - startedAt);
+    const visuals = await stage.locator("figure:not(.report-visual--table)").allInnerTexts();
+    variants[variant] = { ms, visuals: visuals.map((text) => text.replace(/\s+/g, " ").trim().slice(0, 300)) };
+    await capturePhase(page, `7-informe-${variant.toLowerCase().replace(/\W+/g, "-")}`);
+  }
+  await choose(process.env.COLUMNIA_PROBE_REPORT_VARIANT ?? "Resumen");
+  await designer.getByRole("button", { name: "Usar este diseño" }).click();
+  const unprotected = page.getByRole("checkbox", { name: /^Confirmo que exporto estas columnas sin enmascarar/ });
+  if (await unprotected.isVisible()) await unprotected.check();
+  await capturePhase(page, "8-entregar-informe");
+  const driver = requestNativeDialog("save", join(directory, "ventas-limpias.parquet"));
+  await page.getByRole("button", { name: /crear el informe$/ }).click();
+  await driver;
+  const notice = page.getByRole("status").filter({ hasText: "Informe creado" });
+  await notice.waitFor({ state: "visible", timeout: analysisTimeoutMs });
+  await capturePhase(page, "9-informe-creado");
+  return { variants, notice: (await notice.innerText()).replace(/\s+/g, " ").trim() };
+}
+
 async function openFromMore(page, name) {
   await page.locator(".more-menu > summary").click({ timeout: probeTimeoutMs });
   await page.locator(".more-menu").getByRole("button", { name, exact: true }).click({ timeout: probeTimeoutMs });
@@ -915,6 +950,7 @@ async function runPrepareFlowSteps(page) {
   const applyMs = performance.now() - applyStartedAt;
   sampling = false;
   await sampler;
+  await result.getByText("Calculando las cifras de antes y después…").waitFor({ state: "detached", timeout: analysisTimeoutMs });
   await capturePhase(page, "4-resultado");
   const resultText = (await result.innerText()).replace(/\s+/g, " ").trim();
   // RV18: which columns reach the delivery as numbers. Names and engine types only.
@@ -922,6 +958,11 @@ async function runPrepareFlowSteps(page) {
     .then((types) => Object.entries(types).map(([name, type]) => `${name}:${type}`), (error) => [`error:${String(error)}`]);
   const announcedChecks = await announcedVersusApplied(page, { proposal, fillPreview, typesBefore, resultText });
   const mismatches = announcedChecks.filter((check) => check.announced !== check.applied);
+  const reportDirectory = process.env.COLUMNIA_PROBE_REPORT_DIR;
+  if (reportDirectory) {
+    const reportCheck = await readReportCheck(page, reportDirectory);
+    return { status: mismatches.length === 0 ? "passed" : "failed", phase: "native_report_flow", columnTypesAfterApply: typed, announcedChecks, reportCheck };
+  }
   const databaseDelivery = await readDatabaseDelivery(page);
   const saveCheck = await readSaveCheck(page, result);
   const excelCheck = await readExcelCheck(page);

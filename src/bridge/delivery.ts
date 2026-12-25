@@ -14,6 +14,8 @@ import type {
   DeliveryPresetSummary,
   RemoteExportPreflight,
   SqlServerScriptOptions,
+  PowerBiReport,
+  ReportDesign,
 } from "./contracts";
 import { progressChannel, type ProgressHandler } from "./progress";
 
@@ -94,6 +96,11 @@ export function openLastExport(): Promise<void> {
  */
 export function openLastExportInPowerBi(): Promise<boolean> {
   return invoke<boolean>("open_last_export_in_power_bi");
+}
+
+/** Writes the designed report as a Power BI project next to the last Parquet export and opens it. */
+export function createPowerBiReport(design: ReportDesign): Promise<PowerBiReport> {
+  return invoke<PowerBiReport>("create_power_bi_report", { design });
 }
 
 export function validateQualityRules(

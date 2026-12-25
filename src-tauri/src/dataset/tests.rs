@@ -25693,3 +25693,354 @@ fn comparison_copies_use_the_purged_folder_prefix() {
     drop(directory);
     assert!(!folder.exists());
 }
+
+fn report_request(value: serde_json::Value) -> ReportRequest {
+    serde_json::from_value(value).expect("petición de informe")
+}
+
+fn report_preview_value(frame: &DataFrame, request: serde_json::Value) -> serde_json::Value {
+    let profile = profile_dataset(frame).expect("perfil");
+    let preview =
+        power_bi_report::report_preview(frame.clone().lazy(), &profile, report_request(request))
+            .expect("vista previa");
+    serde_json::to_value(preview).unwrap()
+}
+
+fn write_parquet(frame: &DataFrame, path: &Path) {
+    ParquetWriter::new(File::create(path).unwrap())
+        .finish(&mut frame.clone())
+        .unwrap();
+}
+
+#[test]
+fn report_preview_proposes_a_summary_without_personal_columns() {
+    let value = report_preview_value(
+        &explore_frame(),
+        serde_json::json!({ "template": "summary" }),
+    );
+    let design = &value["design"];
+    assert_eq!(
+        design["metric"],
+        serde_json::json!({ "kind": "average", "column": "precio" })
+    );
+    assert_eq!(design["date"], "fecha");
+    assert_eq!(design["categories"], serde_json::json!(["estado", "tipo"]));
+    assert!(!design["tableColumns"]
+        .as_array()
+        .unwrap()
+        .contains(&"correo".into()));
+    assert_eq!(design["tableColumns"][0], "id");
+    let visuals = value["visuals"].as_array().unwrap();
+    assert_eq!(visuals[0]["title"], "Filas");
+    assert_eq!(visuals[0]["content"]["value"], 8.0);
+    assert_eq!(visuals[1]["content"]["value"], 3600.0);
+    assert_eq!(visuals[2]["content"]["value"], 450.0);
+    // Averages by state, largest first: TX 700, CA 400, FL 333.3.
+    assert_eq!(visuals[3]["title"], "Promedio de precio por estado");
+    assert_eq!(
+        visuals[3]["content"]["items"][0],
+        serde_json::json!({ "label": "TX", "value": 700.0 })
+    );
+    assert_eq!(visuals[4]["title"], "Promedio de precio por mes");
+    assert_eq!(
+        visuals[4]["content"]["items"][0],
+        serde_json::json!({ "label": "2025-01", "value": 150.0 })
+    );
+}
+
+#[test]
+fn report_visuals_stay_inside_the_page_and_never_overlap() {
+    for template in ["summary", "evolution", "categories", "detail"] {
+        for metric in [
+            serde_json::json!({ "kind": "rows" }),
+            serde_json::json!({ "kind": "sum", "column": "precio" }),
+        ] {
+            let value = report_preview_value(
+                &explore_frame(),
+                serde_json::json!({ "template": template, "metric": metric }),
+            );
+            let boxes = value["visuals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|visual| {
+                    ["x", "y", "width", "height"].map(|key| visual[key].as_u64().unwrap())
+                })
+                .collect::<Vec<_>>();
+            assert!(!boxes.is_empty());
+            for (index, [x, y, width, height]) in boxes.iter().enumerate() {
+                assert!(
+                    x + width <= 1280 && y + height <= 720,
+                    "{template}: {boxes:?}"
+                );
+                for [left, top, other_width, other_height] in &boxes[index + 1..] {
+                    assert!(
+                        x + width <= *left
+                            || left + other_width <= *x
+                            || y + height <= *top
+                            || top + other_height <= *y,
+                        "{template}: {boxes:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn report_groups_like_power_bi_ignoring_case_and_leaving_out_groups_without_numbers() {
+    let frame = df!(
+        "ciudad" => [Some("Cali"), Some("cali"), Some("Lima"), None, Some("Lima"), Some("Quito")],
+        "total" => [Some(1.5), Some(2.5), Some(10.0), Some(3.0), None, None],
+    )
+    .unwrap();
+    let value = report_preview_value(
+        &frame,
+        serde_json::json!({
+            "template": "categories",
+            "metric": { "kind": "sum", "column": "total" },
+            "categories": ["ciudad"],
+        }),
+    );
+    let items = value["visuals"][1]["content"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3, "{items:?}");
+    assert_eq!(
+        items[0],
+        serde_json::json!({ "label": "Lima", "value": 10.0 })
+    );
+    assert_eq!(items[1]["value"], 4.0);
+    assert_eq!(items[2], serde_json::json!({ "label": null, "value": 3.0 }));
+}
+
+#[test]
+fn report_preview_rejects_columns_a_chart_cannot_use_and_missing_dates() {
+    let frame = explore_frame().drop("fecha").unwrap();
+    let profile = profile_dataset(&frame).expect("perfil");
+    let error = |request| {
+        power_bi_report::report_preview(frame.clone().lazy(), &profile, report_request(request))
+            .expect_err("se rechaza")
+    };
+    // A template without its column says so and keeps the options.
+    let value = report_preview_value(&frame, serde_json::json!({ "template": "evolution" }));
+    assert!(value["unavailable"]
+        .as_str()
+        .unwrap()
+        .contains("columna de fecha"));
+    assert_eq!(value["visuals"], serde_json::json!([]));
+    assert_eq!(value["options"]["measures"][0], "habitaciones");
+    assert!(error(serde_json::json!({
+        "template": "summary", "metric": { "kind": "sum", "column": "estado" }
+    }))
+    .contains("'estado' no se puede usar"));
+    assert!(
+        error(serde_json::json!({ "template": "summary", "categories": ["correo"] }))
+            .contains("'correo' no se puede usar")
+    );
+}
+
+fn report_design(value: serde_json::Value) -> ReportDesign {
+    serde_json::from_value(value).expect("diseño de informe")
+}
+
+#[test]
+fn report_project_escapes_names_and_never_replaces_a_folder() {
+    let directory = tempfile::tempdir().unwrap();
+    let export = directory.path().join("ventas.parquet");
+    let day = |text: &str| NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap();
+    write_parquet(
+        &df!(
+            "total d'\"venta\"]" => [1.5, 2.0],
+            "Ciudad" => ["Cali", "Lima"],
+            "ciudad" => ["a", "b"],
+            "filas" => [1_i64, 2],
+            "día" => [day("2024-01-01"), day("2025-06-01")],
+        )
+        .unwrap(),
+        &export,
+    );
+    let own = directory.path().join("ventas-informe");
+    fs::create_dir(&own).unwrap();
+    fs::write(own.join("mío.txt"), "mío").unwrap();
+
+    let design = report_design(serde_json::json!({
+        "template": "summary",
+        "metric": { "kind": "sum", "column": "total d'\"venta\"]" },
+        "date": "día",
+        "categories": ["ciudad"],
+        "tableColumns": [],
+    }));
+    let project = power_bi_report::write_report_project(&export, &design).expect("proyecto");
+    let folder = project.parent().unwrap();
+    assert!(project.ends_with("ventas-informe-2/ventas.pbip"));
+    assert_eq!(fs::read_dir(&own).unwrap().count(), 1);
+
+    let table =
+        fs::read_to_string(folder.join("Informe.SemanticModel/definition/tables/Datos.tmdl"))
+            .unwrap();
+    // Names differing only in case, or equal to a measure, are told apart.
+    assert!(table.contains("column 'ciudad (2)'"), "{table}");
+    assert!(table.contains("{\"ciudad\", \"ciudad (2)\"}"), "{table}");
+    assert!(
+        table.contains("measure 'Filas (2)' = COUNTROWS(Datos)"),
+        "{table}"
+    );
+    assert!(table.contains("SUM(Datos[total d'\"venta\"]]])"), "{table}");
+    assert!(table.contains("column 'total d''\"venta\"]'"), "{table}");
+    assert!(
+        table.contains("sourceColumn: \"total d'\"\"venta\"\"]\""),
+        "{table}"
+    );
+    assert!(
+        table.contains(
+            "IF(ISBLANK(Datos[día]), BLANK(), DATE(YEAR(Datos[día]), MONTH(Datos[día]), 1))"
+        ),
+        "{table}"
+    );
+    assert!(!table.contains(r"\\?\"), "{table}");
+
+    // Every document is valid JSON and every visual names a field of the model.
+    let mut visuals = 0;
+    for entry in
+        fs::read_dir(folder.join("Informe.Report/definition/pages/pagina1/visuals")).unwrap()
+    {
+        let text = fs::read_to_string(entry.unwrap().path().join("visual.json")).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        // The line starts at zero, as in the preview; no other visual is pinned.
+        assert_eq!(
+            value["visual"]["objects"]["valueAxis"][0]["properties"]["start"]["expr"]["Literal"]
+                ["Value"]
+                .as_str(),
+            (value["visual"]["visualType"] == "lineChart").then_some("0D"),
+        );
+        for role in value["visual"]["query"]["queryState"]
+            .as_object()
+            .unwrap()
+            .values()
+        {
+            for projection in role["projections"].as_array().unwrap() {
+                let name = projection["nativeQueryRef"]
+                    .as_str()
+                    .unwrap()
+                    .replace('\'', "''");
+                assert!(
+                    table.contains(&format!("measure '{name}' ="))
+                        || table.contains(&format!("column '{name}'")),
+                    "{name}: {table}"
+                );
+            }
+        }
+        visuals += 1;
+    }
+    assert_eq!(visuals, 5);
+}
+
+#[test]
+fn report_project_needs_a_parquet_copy_with_the_designed_columns() {
+    let directory = tempfile::tempdir().unwrap();
+    let design = report_design(serde_json::json!({
+        "template": "summary", "metric": { "kind": "rows" }, "date": null,
+        "categories": ["estado"], "tableColumns": [],
+    }));
+    let csv = directory.path().join("ventas.csv");
+    fs::write(&csv, "a\n1\n").unwrap();
+    assert!(power_bi_report::write_report_project(&csv, &design)
+        .unwrap_err()
+        .contains("Parquet"));
+    let parquet = directory.path().join("ventas.parquet");
+    write_parquet(&df!("otra" => [1_i64]).unwrap(), &parquet);
+    assert!(power_bi_report::write_report_project(&parquet, &design)
+        .unwrap_err()
+        .contains("'estado' no está en la copia exportada"));
+    // A rejected design leaves nothing behind.
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
+}
+
+/// Writes one project per template to open by hand in Power BI Desktop, and
+/// prints the figures the preview shows for each.
+#[test]
+#[ignore = "escribe proyectos en COLUMNIA_REPORT_PROBE_DIR para abrirlos en Power BI"]
+fn report_projects_to_open_in_power_bi() {
+    let directory = PathBuf::from(std::env::var("COLUMNIA_REPORT_PROBE_DIR").unwrap());
+    let rows = 12_000_usize;
+    let first = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+    let frame = df!(
+        "fecha" => (0..rows).map(|row| (row % 97 != 0).then(|| first + chrono::Duration::days((row * 7 % 640) as i64))).collect::<Vec<_>>(),
+        "Ciudad" => (0..rows).map(|row| [Some("Bogotá"), Some("Cali"), Some("cali"), Some("Medellín"), None][row % 5]).collect::<Vec<_>>(),
+        "ciudad" => (0..rows).map(|row| format!("Zona {}", row % 11 % 9)).collect::<Vec<_>>(),
+        "total d'\"venta\"]" => (0..rows).map(|row| (row % 13 != 0).then_some((row * 37 % 9_000) as f64 / 10.0)).collect::<Vec<_>>(),
+        "filas" => (0..rows).map(|row| (row % 9) as i64).collect::<Vec<_>>(),
+        "activo" => (0..rows).map(|row| row % 3 == 0).collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let profile = profile_dataset(&frame).unwrap();
+    for template in ["summary", "evolution", "categories", "detail"] {
+        let preview = power_bi_report::report_preview(
+            frame.clone().lazy(),
+            &profile,
+            report_request(serde_json::json!({
+                "template": template,
+                "metric": { "kind": "sum", "column": "total d'\"venta\"]" },
+                "categories": ["Ciudad", "ciudad"],
+            })),
+        )
+        .unwrap();
+        let value = serde_json::to_value(preview).unwrap();
+        for visual in value["visuals"].as_array().unwrap() {
+            println!("{template} · {} · {}", visual["title"], visual["content"]);
+        }
+        let export = directory.join(format!("{template}.parquet"));
+        write_parquet(&frame, &export);
+        power_bi_report::write_report_project(&export, &report_design(value["design"].clone()))
+            .unwrap();
+    }
+}
+
+#[test]
+fn report_preview_reads_a_csv_of_text_columns_and_of_typed_columns() {
+    let mut csv = String::from("fecha,ciudad,total\n");
+    for row in 0..400 {
+        let _ = std::fmt::Write::write_fmt(
+            &mut csv,
+            format_args!(
+                "2025-{:02}-10,{},{}.5\n",
+                row % 12 + 1,
+                ["Cali", "Lima"][row % 2],
+                row * 3
+            ),
+        );
+    }
+    let file = temporary_csv(&csv);
+    let plan = delimited_scan_with_header(&file, "csv", true).expect("lectura");
+    let profile = profile_dataset(&plan.clone().collect().unwrap()).expect("perfil");
+    let preview = power_bi_report::report_preview(
+        plan,
+        &profile,
+        report_request(serde_json::json!({ "template": "summary" })),
+    )
+    .expect("vista previa");
+    let value = serde_json::to_value(preview).unwrap();
+    // The scan leaves every column as text; Limpiar gives them their type.
+    assert_eq!(value["design"]["metric"]["kind"], "rows");
+    assert_eq!(value["visuals"][0]["content"]["value"], 400.0);
+    assert_eq!(value["options"]["textDates"], serde_json::json!(["fecha"]));
+    assert_eq!(
+        value["options"]["textNumbers"],
+        serde_json::json!(["total"])
+    );
+
+    let typed = delimited_scan_with_header(&file, "csv", true)
+        .unwrap()
+        .with_columns([
+            col("fecha").cast(DataType::Date),
+            col("total").cast(DataType::Float64),
+        ])
+        .collect()
+        .unwrap();
+    let typed = report_preview_value(&typed, serde_json::json!({ "template": "summary" }));
+    assert_eq!(
+        typed["design"]["metric"],
+        serde_json::json!({ "kind": "sum", "column": "total" })
+    );
+    assert_eq!(typed["design"]["date"], "fecha");
+    assert_eq!(typed["visuals"][1]["content"]["value"], 239_600.0);
+}

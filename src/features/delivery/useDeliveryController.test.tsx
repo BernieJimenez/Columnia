@@ -170,6 +170,28 @@ describe("validation by default (UX-01)", () => {
     expect(hook.result.current.contract.kind).toBe("with_contract");
   });
 
+  it("recalcula las reglas propuestas cuando cambian los datos", () => {
+    const hook = setup();
+    act(() => hook.result.current.proposeValidation([rule, other]));
+    act(() => hook.result.current.invalidateRequests());
+    expect(hook.result.current.contract).toEqual(INITIAL_DELIVERY_CONTRACT);
+    act(() => hook.result.current.proposeValidation([other]));
+    expect(hook.result.current.qualityRules).toEqual([other]);
+  });
+
+  it("conserva al cambiar los datos las reglas editadas y las de un proyecto", () => {
+    const hook = setup();
+    act(() => hook.result.current.proposeValidation([rule, other]));
+    act(() => hook.result.current.updateContract({ kind: "rules_changed", rules: [rule] }));
+    act(() => hook.result.current.invalidateRequests());
+    act(() => hook.result.current.proposeValidation([other]));
+    expect(hook.result.current.qualityRules).toEqual([rule]);
+
+    act(() => hook.result.current.applySettings({ qualityRules: [other] }));
+    act(() => hook.result.current.invalidateRequests());
+    expect(hook.result.current.qualityRules).toEqual([other]);
+  });
+
   it("never replaces rules the person already has", () => {
     const hook = setup();
     act(() => hook.result.current.updateContract({ kind: "rules_changed", rules: [other] }));

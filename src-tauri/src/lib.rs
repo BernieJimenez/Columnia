@@ -407,6 +407,8 @@ pub fn run() {
             dataset::open_last_export,
             dataset::open_last_export_in_power_bi,
             dataset::get_explore_panel,
+            dataset::get_report_preview,
+            dataset::create_power_bi_report,
             dataset::save_transform_recipe,
             dataset::pick_transform_recipe,
             dataset::save_quality_rules_document,

@@ -913,8 +913,10 @@ finally {
             $AppDataRestored = if ($CleanupConfirmed) { Restore-ColumniaAppData -Guard $AppDataGuard } else { $false }
         }
         catch {
+            # The person's data were left replaced: the run cannot count as good.
             $AppDataRestored = $false
-            Write-Warning "No se pudieron restaurar los datos de Columnia; la copia sigue en $($AppDataGuard.Backup)."
+            $Status = "failed"
+            $FailureMessage = "$FailureMessage $($_.Exception.Message)".Trim()
         }
     }
     if (-not $CleanupConfirmed) {

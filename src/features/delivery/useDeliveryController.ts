@@ -59,6 +59,9 @@ export function useDeliveryController({
   // Once the person picks «Exportar sin validar» for a dataset, suggestions
   // no longer switch validation back on (UX-01).
   const validationDeclinedRef = useRef(false);
+  // Rule lists Columnia proposed. An edit by the person creates another list,
+  // so a contract still holding one of these is untouched.
+  const [proposedRules] = useState(() => new WeakSet<QualityRule[]>());
   const exportRequestRef = useRef(0);
   const exportInFlightRef = useRef(false);
   const previousFingerprintRef = useRef<string | null>(null);
@@ -79,9 +82,16 @@ export function useDeliveryController({
     previousFingerprintRef.current = datasetFingerprint;
   }, [datasetFingerprint]);
 
-  /** A new dataset revision makes a pending export response stale. */
+  /**
+   * A new dataset revision makes a pending export response stale. Untouched
+   * proposed rules described the previous data (cleaning can turn «N/A» into
+   * nulls), so they go too, and the next profile proposes them again.
+   */
   function invalidateRequests() {
     exportRequestRef.current += 1;
+    setContract((current) => (current.kind === "with_contract" && proposedRules.has(current.rules)
+      ? INITIAL_DELIVERY_CONTRACT
+      : current));
     setExportStatus({ kind: "idle" });
   }
 
@@ -109,6 +119,7 @@ export function useDeliveryController({
    */
   function proposeValidation(rules: QualityRule[]) {
     if (rules.length === 0 || validationDeclinedRef.current) return;
+    proposedRules.add(rules);
     setContract((current) => (current.kind === "without_contract" && current.confirmation === "required"
       ? reduceDeliveryContract(current, { kind: "rules_changed", rules })
       : current));

@@ -58,6 +58,9 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 1420,
     strictPort: true,
+    // Over 150,000 build and evidence files that only grow: watching them kept
+    // the server from answering for almost two minutes.
+    watch: { ignored: ["**/src-tauri/target/**", "**/.local/**"] },
   },
   // SEG-06: `TAURI_` would also expose TAURI_SIGNING_PRIVATE_KEY_PASSWORD to
   // the bundle; Tauri only needs TAURI_ENV_*.

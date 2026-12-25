@@ -12,6 +12,16 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Añadido
 
+- Entregar crea informes de Power BI ya montados. Con el destino «Power BI»,
+  «Diseñar el informe» abre a pantalla completa cuatro variantes con los datos
+  preparados: resumen, evolución en el tiempo, comparación de categorías y
+  tabla de detalle. Columnia propone la medida, la fecha y las columnas, y todo
+  se puede cambiar viendo el resultado. Al exportar, crea junto a la copia
+  Parquet una carpeta `<nombre>-informe` con un proyecto de Power BI
+  (`.pbip`) con esa página, sus gráficos y sus medidas, y lo abre. Los datos
+  aparecen al pulsar «Actualizar ahora» en Power BI. Las columnas con datos
+  personales no se ofrecen para los gráficos, y una carpeta que ya existe no se
+  toca.
 - Entregar avisa si la clave elegida para «Actualizar por clave» no sirve:
   al marcar una columna con nulos dice cuántos tiene, y con una sola columna
   clave, cuántas filas repiten un valor. El script se detendría sin tocar la
@@ -370,6 +380,11 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Corregido
 
+- Las reglas de calidad que propone Entregar se recalculan cada vez que cambian
+  los datos. Antes se quedaban las de antes de limpiar: si la limpieza
+  convertía «sin dato» en vacíos, la regla «sin vacíos» fallaba y bloqueaba la
+  exportación. Las reglas que edita la persona, y las guardadas en un proyecto
+  o una tarea, no cambian.
 - Un libro de Excel se carga entero aunque el programa que lo creó declare mal
   el rango de la hoja o no lo declare. Antes se perdían sin aviso las filas y
   columnas de fuera de ese rango (por ejemplo, 99 filas de 4999).

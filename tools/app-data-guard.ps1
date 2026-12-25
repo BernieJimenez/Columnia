@@ -59,8 +59,10 @@ function Backup-ColumniaAppData {
     }
 }
 
+# Windows can keep a file of the store open for a moment after the app exits,
+# so moving the folder is retried until the deadline before giving up.
 function Restore-ColumniaAppData {
-    param([object]$Guard)
+    param([object]$Guard, [int]$TimeoutSeconds = 20)
 
     if ($null -eq $Guard) {
         return $false
@@ -68,11 +70,18 @@ function Restore-ColumniaAppData {
     $displaced = $null
     if (Test-Path -LiteralPath $Guard.Source) {
         $displaced = "$($Guard.Source).restore-" + [Guid]::NewGuid().ToString("N")
-        try {
-            Rename-Item -LiteralPath $Guard.Source -NewName (Split-Path -Leaf $displaced) -ErrorAction Stop
-        }
-        catch {
-            throw "No se pudieron restaurar los datos de Columnia: '$($Guard.Source)' está en uso ($($_.Exception.Message)). La copia original sigue en '$($Guard.Backup)'."
+        $deadline = [DateTimeOffset]::UtcNow.AddSeconds($TimeoutSeconds)
+        while ($true) {
+            try {
+                Rename-Item -LiteralPath $Guard.Source -NewName (Split-Path -Leaf $displaced) -ErrorAction Stop
+                break
+            }
+            catch {
+                if ([DateTimeOffset]::UtcNow -ge $deadline) {
+                    throw "No se pudieron restaurar los datos de Columnia: '$($Guard.Source)' sigue en uso tras $TimeoutSeconds segundos ($($_.Exception.Message)). La copia original sigue en '$($Guard.Backup)'."
+                }
+                Start-Sleep -Milliseconds 250
+            }
         }
     }
     if ($Guard.Existed) {

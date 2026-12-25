@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import type { ColumnProfile, DatasetPreview, DatasetProfile, ExplorePanel } from "../src/bridge";
+import { REPORTS } from "./support/reports";
 import { installTauriMock } from "./support/tauri-mock";
 import { axeViolations } from "./support/axe";
 import { openFromMore } from "./support/shell";
@@ -66,7 +67,7 @@ const explore = {
 } satisfies ExplorePanel;
 
 async function installContrastMock(page: Page) {
-  await installTauriMock(page, { dataset, profile, explore, doubtfulHeader: true });
+  await installTauriMock(page, { dataset, profile, explore, reports: REPORTS, doubtfulHeader: true });
 }
 
 /**
@@ -205,6 +206,14 @@ for (const theme of themes) {
     await workflow.getByRole("button", { name: "Entregar", exact: true }).click();
     await expect(page.getByText(/Datos personales detectados/)).toBeVisible();
     await measure("Entregar");
+    await page.getByRole("radio", { name: "Power BI" }).check();
+    await page.getByRole("button", { name: "Diseñar el informe" }).click();
+    const designer = page.getByRole("dialog", { name: "Diseñar el informe" });
+    for (const variant of [/^Resumen/, /^Comparar categorías/, /^Tabla de detalle/]) {
+      await designer.getByRole("radio", { name: variant }).check();
+      await expect(designer.getByRole("region", { name: "Vista previa" })).toHaveAttribute("aria-busy", "false");
+      await measure(`Diseñar el informe ${variant.source}`);
+    }
     expect(failures, failures.join("\n")).toEqual([]);
   });
 }

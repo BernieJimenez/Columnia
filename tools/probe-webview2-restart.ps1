@@ -110,7 +110,9 @@ finally {
         $AppDataRestored = Restore-ColumniaAppData -Guard $AppDataGuard
     }
     catch {
-        Write-Warning "No se pudieron restaurar los datos de Columnia; la copia sigue en $($AppDataGuard.Backup)."
+        # The person's data were left replaced: the run cannot count as good.
+        $Status = "failed"
+        $FailureMessage = "$FailureMessage $($_.Exception.Message)".Trim()
     }
     $Timer.Stop()
     [ordered]@{

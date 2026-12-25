@@ -45,6 +45,10 @@ Producto
   barra superior: Datos y análisis, Gráficos, Consulta SQL (panel lateral modal,
   `ModalDialog` con `variant="drawer"`) y las herramientas de Limpiar, que se
   abren de una en una. Una función nueva entra ahí, no en la pantalla del paso.
+- «Diseñar el informe» solo aparece en Entregar con el destino Power BI. Es el
+  único diálogo a pantalla completa (`variant="fullscreen"`): controles a la
+  izquierda y la página del informe a escala a la derecha; por debajo de 860 px,
+  una sola columna con los gráficos uno debajo de otro.
 - La barra superior es la única que nombra el dataset activo; las etapas no
   repiten el archivo en su cabecera, salvo Cargar, donde es lo que se elige.
 - Los estados de la barra superior (motor, guardado) son texto con un punto de

@@ -10,6 +10,7 @@
     "src-tauri/src/dataset/json_reader.rs",
     "src-tauri/src/dataset/operation_cancellation.rs",
     "src-tauri/src/dataset/operation_state.rs",
+    "src-tauri/src/dataset/power_bi_report.rs",
     "src-tauri/src/dataset/quality_contracts.rs",
     "src-tauri/src/dataset/recipe_documents.rs",
     "src-tauri/src/dataset/source_loading.rs",
@@ -246,6 +247,16 @@
     },
     {
       "name": "get_explore_panel",
+      "module": "dataset",
+      "debug": false
+    },
+    {
+      "name": "get_report_preview",
+      "module": "dataset",
+      "debug": false
+    },
+    {
+      "name": "create_power_bi_report",
       "module": "dataset",
       "debug": false
     },
@@ -919,6 +930,22 @@
     {
       "rust": "ExplorePoint",
       "typescript": "ExplorePoint"
+    },
+    {
+      "rust": "ReportPreview",
+      "typescript": "ReportPreview"
+    },
+    {
+      "rust": "ReportOptions",
+      "typescript": "ReportOptions"
+    },
+    {
+      "rust": "ReportPoint",
+      "typescript": "ReportPoint"
+    },
+    {
+      "rust": "PowerBiReport",
+      "typescript": "PowerBiReport"
     }
   ]
 }

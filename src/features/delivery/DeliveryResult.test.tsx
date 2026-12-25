@@ -1,7 +1,8 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { ExportResult } from "../../bridge";
+import * as bridge from "../../bridge";
+import type { ExportResult, ReportDesign } from "../../bridge";
 import { DeliveryResult } from "./DeliveryResult";
 import { INITIAL_DELIVERY_CONTRACT } from "./deliveryContract";
 
@@ -36,6 +37,32 @@ function renderResult(
 }
 
 describe("DeliveryResult", () => {
+  it("dice dónde quedó el informe sin Power BI instalado y muestra el error si no se crea", async () => {
+    const design: ReportDesign = { template: "detail", metric: { kind: "rows" }, date: null, categories: [], tableColumns: ["total"] };
+    const create = vi.spyOn(bridge, "createPowerBiReport")
+      .mockResolvedValueOnce({ folderName: "ventas-informe-2", fileName: "ventas.pbip", opened: false })
+      .mockRejectedValueOnce(new Error("No se pudo guardar el informe."));
+    const report = () => render(
+      <DeliveryResult
+        result={{ ...baseResult, fileName: "ventas.parquet", format: "Parquet" }}
+        autoOpenPowerBi
+        reportDesign={design}
+        contract={INITIAL_DELIVERY_CONTRACT}
+        recipeDraft={null}
+        preparationChanges={[]}
+        approvedQualitySummary={null}
+      />,
+    );
+    report();
+    const notice = await screen.findByText(/en la carpeta ventas-informe-2, junto a la copia/);
+    expect(notice).toHaveTextContent("Power BI Desktop no está instalado. Cuando lo tengas, abre ventas.pbip y pulsa «Actualizar ahora».");
+    cleanup();
+    report();
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("No se pudo guardar el informe."));
+    expect(create).toHaveBeenCalledTimes(2);
+    create.mockRestore();
+  });
+
   it("muestra las filas, la carpeta y las celdas protegidas de la copia (PROD-13)", () => {
     renderResult({ ...baseResult, rowCount: 1250, folderName: "Entregas", formulaProtectedCellCount: 1 });
     expect(screen.getByText("Filas").nextElementSibling).toHaveTextContent(`${(1250).toLocaleString("es-ES")} filas`);

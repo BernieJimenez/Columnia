@@ -86,8 +86,8 @@ interface ModalDialogProps {
   describedBy?: string;
   onDismiss: () => void;
   children: ReactNode;
-  /** "drawer" docks the panel to the right edge at full height. */
-  variant?: "centered" | "drawer";
+  /** "drawer" docks the panel to the right edge at full height; "fullscreen" fills the window. */
+  variant?: "centered" | "drawer" | "fullscreen";
 }
 
 export function ModalDialog({
@@ -167,7 +167,7 @@ export function ModalDialog({
   return (
     <dialog
       ref={panelRef}
-      className={variant === "drawer" ? "sheet-dialog sheet-dialog--drawer" : "sheet-dialog"}
+      className={variant === "centered" ? "sheet-dialog" : `sheet-dialog sheet-dialog--${variant}`}
       role={role}
       aria-modal="true"
       aria-labelledby={labelledBy}

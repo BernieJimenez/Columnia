@@ -14,6 +14,7 @@ import type {
   DatasetSourceInspection,
   DelimitedHeaderReview,
   ExplorePanel,
+  ReportPreview,
   ExportResult,
   HistoryState,
   ProjectCatalogSnapshot,
@@ -42,6 +43,8 @@ export interface TauriMockOptions {
   sheets?: WorkbookSheet[];
   profile?: DatasetProfile;
   explore?: ExplorePanel;
+  /** The report preview of each template («Diseñar el informe»). */
+  reports?: Record<string, ReportPreview>;
   exportResult?: ExportResult;
   /** A saved project; with `recover`, it is also the recovery candidate. */
   project?: { summary: ProjectSummary; workspace?: Partial<ProjectWorkspace>; recover?: boolean };
@@ -60,6 +63,7 @@ interface MockFixtures {
   dataset: DatasetPreview;
   profile: DatasetProfile;
   explore: ExplorePanel | null;
+  reports: Record<string, ReportPreview> | null;
   history: HistoryState;
   exportResult: ExportResult | null;
   /** Installed ODBC drivers, the tables the server lists and the import answer. */
@@ -106,6 +110,7 @@ function fixtures(options: TauriMockOptions): MockFixtures {
     dataset,
     profile: options.profile ?? emptyProfile(dataset),
     explore: options.explore ?? null,
+    reports: options.reports ?? null,
     history: options.history ?? {
       canUndo: false, canRedo: false, currentIndex: 0, entryCount: 0, entries: [], snapshotsEnabled: true,
       degradedReason: null, maxEntries: 50, diskBytes: 0, diskBudgetBytes: 536_870_912,
@@ -202,6 +207,12 @@ export async function installTauriMock(page: Page, options: TauriMockOptions): P
         case "get_explore_panel":
           if (!fixture.explore) break;
           return fixture.explore;
+        case "get_report_preview": {
+          const report = fixture.reports?.[(args.request as { template: string }).template];
+          if (!report) break;
+          return report;
+        }
+        case "create_power_bi_report": return { folderName: "ventas-informe", fileName: "ventas.pbip", opened: true };
         case "export_dataset":
           if (!fixture.exportResult) break;
           return fixture.exportResult;

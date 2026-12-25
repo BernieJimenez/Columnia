@@ -15,6 +15,7 @@ const sourceFiles = [
   "src-tauri/src/dataset/json_reader.rs",
   "src-tauri/src/dataset/operation_cancellation.rs",
   "src-tauri/src/dataset/operation_state.rs",
+  "src-tauri/src/dataset/power_bi_report.rs",
   "src-tauri/src/dataset/quality_contracts.rs",
   "src-tauri/src/dataset/recipe_documents.rs",
   "src-tauri/src/dataset/source_loading.rs",
@@ -149,6 +150,10 @@ const sharedStructures = [
   ["ExploreBin", "ExploreBin"],
   ["ExploreTrend", "ExploreTrend"],
   ["ExplorePoint", "ExplorePoint"],
+  ["ReportPreview", "ReportPreview"],
+  ["ReportOptions", "ReportOptions"],
+  ["ReportPoint", "ReportPoint"],
+  ["PowerBiReport", "PowerBiReport"],
 ];
 
 /** Commands the TypeScript bridge invokes: `invoke("name")` or `invoke<T>("name")`. */

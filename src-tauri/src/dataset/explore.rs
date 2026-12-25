@@ -677,6 +677,83 @@ fn trend(
     }))
 }
 
+/// Two columns that say the same thing get one chart, not two.
+fn automatic_categories(
+    plan: &LazyFrame,
+    candidates: Vec<(String, usize)>,
+    limit: usize,
+) -> Result<Vec<String>, String> {
+    let mut kept = Vec::<(String, usize)>::new();
+    for (column, distinct) in candidates {
+        if kept.len() == limit {
+            break;
+        }
+        let mut repeated = false;
+        for (other, other_distinct) in &kept {
+            if *other_distinct == distinct && mirrors(plan, other, &column)? {
+                repeated = true;
+                break;
+            }
+        }
+        if !repeated {
+            kept.push((column, distinct));
+        }
+    }
+    Ok(kept.into_iter().map(|(column, _)| column).collect())
+}
+
+/// The columns a Power BI report may use and the ones Columnia proposes.
+pub(super) struct ReportColumns {
+    pub(super) automatic_categories: Vec<String>,
+    pub(super) automatic_measure: Option<String>,
+    pub(super) automatic_date: Option<String>,
+    pub(super) categories: Vec<String>,
+    pub(super) measures: Vec<String>,
+    pub(super) dates: Vec<String>,
+    pub(super) text_dates: Vec<String>,
+    pub(super) text_numbers: Vec<String>,
+}
+
+pub(super) fn report_columns(
+    plan: &LazyFrame,
+    profile: &DatasetProfile,
+    category_limit: usize,
+) -> Result<ReportColumns, String> {
+    let layout = plan_panel(profile);
+    // Text that looks like numbers cannot be added up in Power BI.
+    let numeric = |name: &String| {
+        profile
+            .columns
+            .iter()
+            .any(|column| &column.name == name && is_numeric_type(&column.data_type))
+    };
+    let measures = layout.options.measures.into_iter().filter(numeric);
+    // Read from the profile: as text, amounts without repeats pass for keys.
+    let text_numbers = profile
+        .columns
+        .iter()
+        .filter(|column| {
+            column.privacy_signal.is_none()
+                && is_text_type(&column.data_type)
+                && matches!(
+                    column.suggested_type.as_deref(),
+                    Some("integer" | "decimal")
+                )
+        })
+        .map(|column| column.name.clone())
+        .collect();
+    Ok(ReportColumns {
+        automatic_categories: automatic_categories(plan, layout.categories, category_limit)?,
+        automatic_measure: layout.measures.into_iter().find(|name| numeric(name)),
+        automatic_date: layout.date,
+        categories: layout.options.categories,
+        measures: measures.collect(),
+        dates: layout.options.dates,
+        text_dates: layout.options.text_dates,
+        text_numbers,
+    })
+}
+
 /// The panel for `plan` (the prepared dataset) with the given filters.
 pub(super) fn explore_panel(
     plan: LazyFrame,
@@ -720,24 +797,8 @@ pub(super) fn explore_panel(
             chosen.clone()
         }
         None => {
-            // Two columns that say the same thing get one chart, not two.
-            let mut kept = Vec::<(String, usize)>::new();
-            for (column, distinct) in std::mem::take(&mut layout.categories) {
-                if kept.len() == MAX_CATEGORY_CHARTS {
-                    break;
-                }
-                let mut repeated = false;
-                for (other, other_distinct) in &kept {
-                    if *other_distinct == distinct && mirrors(&plan, other, &column)? {
-                        repeated = true;
-                        break;
-                    }
-                }
-                if !repeated {
-                    kept.push((column, distinct));
-                }
-            }
-            kept.into_iter().map(|(column, _)| column).collect()
+            let automatic = std::mem::take(&mut layout.categories);
+            automatic_categories(&plan, automatic, MAX_CATEGORY_CHARTS)?
         }
     };
     if let Some(measure) = custom.measure.as_ref() {

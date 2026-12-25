@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { localeText } from "../../test/localeText";
 
 import * as bridge from "../../bridge";
-import type { DatabaseKind, DatasetPreview, ImportOrigin, QualityRule, RemoteExportPreflight, SavedRecipe } from "../../bridge";
+import type { DatabaseKind, DatasetPreview, ImportOrigin, QualityRule, RemoteExportPreflight, ReportDesign, SavedRecipe } from "../../bridge";
 import { DeliveryPhase } from "./DeliveryPhase";
 import {
   INITIAL_DELIVERY_CONTRACT,
@@ -488,6 +488,65 @@ describe("señales de datos personales en Entregar", () => {
     view.rerender(<DeliveryHarness onExport={onExport} exportState={{ kind: "cancelled" }} />);
     view.rerender(<DeliveryHarness onExport={onExport} exportState={{ ...success }} />);
     expect(openInPowerBi).toHaveBeenCalledOnce();
+  });
+
+  it("diseña el informe y lo crea solo con la copia Parquet que lo pidió", async () => {
+    const design: ReportDesign = { template: "summary", metric: { kind: "rows" }, date: null, categories: ["estado"], tableColumns: ["estado"] };
+    vi.spyOn(bridge, "getReportPreview").mockResolvedValue({
+      design, width: 1280, height: 720, visuals: [], unavailable: null,
+      options: { measures: [], dates: [], categories: ["estado"], textDates: [], textNumbers: [] },
+    });
+    const openCopy = vi.spyOn(bridge, "openLastExportInPowerBi").mockResolvedValue(false);
+    const create = vi.spyOn(bridge, "createPowerBiReport").mockResolvedValue({ folderName: "ventas-informe", fileName: "ventas.pbip", opened: true });
+    const onExport = vi.fn();
+    const phase = (exportState: DeliveryExportState, data = dataset, profiled = true) => (
+      <DeliveryPhase
+        dataset={data}
+        columnProfiles={profiled ? [] : null}
+        contract={{ kind: "without_contract", confirmation: "confirmed", gate: { kind: "idle" } } as DeliveryContractState}
+        exportState={exportState}
+        onContractAction={vi.fn()}
+        onExport={onExport}
+        onCancelExport={vi.fn()}
+      />
+    );
+    const view = render(phase({ kind: "idle" }, dataset, false));
+    expect(screen.queryByRole("button", { name: "Diseñar el informe" })).not.toBeInTheDocument();
+    choosePowerBi();
+    expect(screen.getByRole("button", { name: "Diseñar el informe" })).toBeDisabled();
+    expect(screen.getByText("Se podrá diseñar cuando termine el análisis de calidad.")).toBeInTheDocument();
+    view.rerender(phase({ kind: "idle" }));
+
+    // Another format has no report: choosing the design goes back to Parquet.
+    const format = screen.getByRole("combobox", { name: "Formato de exportación" });
+    fireEvent.change(format, { target: { value: "excel" } });
+    const designIt = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Diseñar el informe" }));
+      const use = await screen.findByRole("button", { name: "Usar este diseño" });
+      await waitFor(() => expect(use).not.toHaveAttribute("aria-disabled"));
+      fireEvent.click(use);
+    };
+    await designIt();
+    expect(format).toHaveValue("parquet");
+    expect(screen.getByText("Resumen · Número de filas")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Quitar el informe" }));
+    expect(screen.getByRole("button", { name: "Exportar y abrir en Power BI" })).toBeInTheDocument();
+    await designIt();
+
+    fireEvent.click(screen.getByRole("button", { name: "Exportar y crear el informe" }));
+    await waitFor(() => expect(onExport).toHaveBeenCalledWith(expect.objectContaining({ format: "parquet" })));
+    const success: DeliveryExportState = {
+      kind: "success",
+      result: { fileName: "ventas.parquet", fileSizeBytes: 2048, format: "Parquet", protectedColumnCount: 0, protectedColumns: [], replacedControlCellCount: 0 },
+    };
+    view.rerender(phase(success));
+    expect(await screen.findByText("Informe creado")).toBeInTheDocument();
+    expect(create).toHaveBeenCalledExactlyOnceWith(design);
+    expect(openCopy).not.toHaveBeenCalled();
+
+    // Other data: the design no longer describes them.
+    view.rerender(phase(success, { ...dataset }));
+    expect(screen.getByRole("button", { name: "Diseñar el informe" })).toBeInTheDocument();
   });
 
   it("Power BI es un destino propio con CSV, Excel y Parquet", () => {

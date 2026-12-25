@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { openLastExport, openLastExportInPowerBi } from "../../bridge";
-import type { SavedRecipe } from "../../bridge";
+import { createPowerBiReport, openLastExport, openLastExportInPowerBi } from "../../bridge";
+import type { PowerBiReport, ReportDesign, SavedRecipe } from "../../bridge";
 import { formatFileSize } from "./DatasetMetrics";
 import type { DeliveryContractState, DeliveryExportState } from "./deliveryContract";
 import { bundleFileNames, listFileNames } from "./deliveryModel";
@@ -14,6 +14,8 @@ interface DeliveryResultProps {
   result: ExportResult;
   /** «Exportar y abrir en Power BI» was used for this export. */
   autoOpenPowerBi: boolean;
+  /** The report designed for this export: its project is created and opened instead of the plain copy. */
+  reportDesign?: ReportDesign | null;
   contract: DeliveryContractState;
   recipeDraft: SavedRecipe | null;
   preparationChanges: string[];
@@ -50,6 +52,7 @@ function prefersReducedMotion(): boolean {
 export function DeliveryResult({
   result,
   autoOpenPowerBi,
+  reportDesign = null,
   contract,
   recipeDraft,
   preparationChanges,
@@ -65,6 +68,7 @@ export function DeliveryResult({
     | { kind: "idle" }
     | { kind: "working" }
     | { kind: "opened"; quotedLineBreaks: boolean }
+    | { kind: "report"; report: PowerBiReport }
     | { kind: "error"; message: string }
   >({ kind: "idle" });
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -92,8 +96,18 @@ export function DeliveryResult({
     }
   }
 
+  async function createReport(design: ReportDesign) {
+    if (powerBiState.kind === "working") return;
+    setPowerBiState({ kind: "working" });
+    try {
+      setPowerBiState({ kind: "report", report: await createPowerBiReport(design) });
+    } catch (error: unknown) {
+      setPowerBiState({ kind: "error", message: errorMessage(error) });
+    }
+  }
+
   const openPowerBiOnce = useEffectEvent(() => {
-    void openInPowerBi();
+    void (reportDesign ? createReport(reportDesign) : openInPowerBi());
   });
   useEffect(() => {
     if (autoOpenPowerBi) openPowerBiOnce();
@@ -232,6 +246,17 @@ export function DeliveryResult({
         <p className="notice notice--warning" role="note">
           Algunas celdas tienen saltos de línea. En Power BI, en el paso Origen, elige tener en cuenta los saltos entre comillas, o exporta a Excel o Parquet.
         </p>
+      )}
+      {powerBiState.kind === "report" && (
+        <div className="notice notice--success" role="status">
+          <p>
+            <strong>Informe creado</strong> en la carpeta {powerBiState.report.folderName}, junto a la copia.{" "}
+            {powerBiState.report.opened
+              ? "Power BI Desktop se está abriendo: pulsa «Actualizar ahora» allí para cargar los datos."
+              : `Power BI Desktop no está instalado. Cuando lo tengas, abre ${powerBiState.report.fileName} y pulsa «Actualizar ahora».`}
+          </p>
+          <p>El informe lee los datos de esta copia: no la muevas ni la borres.</p>
+        </div>
       )}
       {powerBiState.kind === "error" && (
         <p className="notice notice--error" role="alert">{powerBiState.message}</p>

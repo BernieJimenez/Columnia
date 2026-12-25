@@ -198,8 +198,11 @@ use source_stage::*;
 mod explore;
 #[path = "dataset/export_io.rs"]
 mod export_io;
+#[path = "dataset/power_bi_report.rs"]
+mod power_bi_report;
 pub(crate) use explore::validate_explore_filters;
 pub use explore::{ExploreFilter, ExploreLayout, ExplorePanel};
+pub use power_bi_report::{PowerBiReport, ReportDesign, ReportPreview, ReportRequest};
 #[path = "dataset/snapshot_comparison.rs"]
 mod snapshot_comparison;
 #[path = "dataset/source_loading.rs"]
@@ -11423,6 +11426,52 @@ pub fn open_last_export(state: State<'_, DatasetState>) -> Result<(), String> {
     Ok(())
 }
 
+/// The prepared data as a lazy plan with its profile. The working copy, when
+/// one is read, must stay held while the plan is collected.
+fn prepared_plan(
+    state: &DatasetState,
+) -> Result<
+    (
+        LazyFrame,
+        DatasetProfile,
+        Option<profile_engine::CachedProfileSnapshot>,
+    ),
+    String,
+> {
+    // The lock only covers reading the plan and the profile: the figures are
+    // computed without it, so paging, undo or saving do not wait (ARQ-04).
+    let current = state.current.lock_recovering();
+    let dataset = current.as_ref().ok_or_else(|| {
+        "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
+    })?;
+    let profile = dataset
+        .profile
+        .clone()
+        .ok_or_else(|| "Analiza la calidad del dataset antes de explorarlo.".to_owned())?;
+    if !dataset.source_backed {
+        return Ok((dataset.frame.clone().lazy(), profile, None));
+    }
+    let (source_path, _, _) = current_source_backed_context(dataset)
+        .ok_or_else(|| "La fuente cambió o ya no está disponible.".to_owned())?;
+    let has_header = dataset.delimited_header_mode != Some(SpreadsheetHeaderMode::Generated);
+    match dataset_extension(&source_path)?.as_str() {
+        "parquet" => Ok((parquet_scan(&source_path)?, profile, None)),
+        // REN-14: the profile's working copy is read instead of the CSV when
+        // the file has not changed. AUD-110: also for a CSV without header
+        // (`column_N` names).
+        extension @ ("csv" | "tsv" | "txt") => {
+            let snapshot = current_duckdb_file_source(dataset)
+                .and_then(|(_, format)| reusable_profile_copy(&source_path, format));
+            let plan = match snapshot.as_deref() {
+                Some(snapshot) => parquet_scan(snapshot)?,
+                None => delimited_scan_with_header(&source_path, extension, has_header)?,
+            };
+            Ok((plan, profile, snapshot))
+        }
+        _ => Err("Este formato todavía no se puede explorar.".to_owned()),
+    }
+}
+
 /// Explorar (EX01): the automatic panel of the active dataset with the given
 /// filters, computed in Rust over every row. The profile chooses the charts
 /// unless `layout` («Personalizar») names the columns.
@@ -11437,42 +11486,7 @@ pub async fn get_explore_panel(
         return Err("Demasiados filtros a la vez.".to_owned());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<DatasetState>();
-        // The lock only covers reading the plan and the profile: the panel is
-        // computed without it, so paging, undo or saving do not wait (ARQ-04).
-        let current = state.current.lock_recovering();
-        let dataset = current.as_ref().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
-        let profile = dataset
-            .profile
-            .clone()
-            .ok_or_else(|| "Analiza la calidad del dataset antes de explorarlo.".to_owned())?;
-        let explore_snapshot;
-        let plan = if dataset.source_backed {
-            let (source_path, _, _) = current_source_backed_context(dataset)
-                .ok_or_else(|| "La fuente cambió o ya no está disponible.".to_owned())?;
-            let has_header =
-                dataset.delimited_header_mode != Some(SpreadsheetHeaderMode::Generated);
-            match dataset_extension(&source_path)?.as_str() {
-                "parquet" => parquet_scan(&source_path)?,
-                // REN-14: the profile's working copy is read instead of the
-                // CSV when the file has not changed.
-                // AUD-110: also for a CSV without header (`column_N` names).
-                extension @ ("csv" | "tsv" | "txt") => {
-                    explore_snapshot = current_duckdb_file_source(dataset)
-                        .and_then(|(_, format)| reusable_profile_copy(&source_path, format));
-                    match explore_snapshot.as_deref() {
-                        Some(snapshot) => parquet_scan(snapshot)?,
-                        None => delimited_scan_with_header(&source_path, extension, has_header)?,
-                    }
-                }
-                _ => return Err("Este formato todavía no se puede explorar.".to_owned()),
-            }
-        } else {
-            dataset.frame.clone().lazy()
-        };
-        drop(current);
+        let (plan, profile, _working_copy) = prepared_plan(&app.state::<DatasetState>())?;
         explore::explore_panel(plan, &profile, &filters, &layout)
     })
     .await
@@ -11494,6 +11508,69 @@ pub async fn open_last_export_in_power_bi(app: AppHandle) -> Result<bool, String
         .map_err(|error| {
             crate::crash_report::task_interrupted("La apertura en Power BI se interrumpió", &error)
         })?
+}
+
+/// «Diseñar el informe»: the preview of a Power BI page over every row.
+#[tauri::command]
+pub async fn get_report_preview(
+    app: AppHandle,
+    request: ReportRequest,
+) -> Result<ReportPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (plan, profile, _working_copy) = prepared_plan(&app.state::<DatasetState>())?;
+        power_bi_report::report_preview(plan, &profile, request)
+    })
+    .await
+    .map_err(|error| crate::crash_report::task_interrupted("El informe se interrumpió", &error))?
+}
+
+/// Writes the designed report as a Power BI project beside the last export (a
+/// Parquet copy) and opens it. It never takes a path from React.
+#[tauri::command]
+pub async fn create_power_bi_report(
+    app: AppHandle,
+    design: ReportDesign,
+) -> Result<PowerBiReport, String> {
+    let export = app.state::<DatasetState>().last_export()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let project = power_bi_report::write_report_project(&export, &design)?;
+        let opened = open_with_power_bi(&project)?;
+        Ok(power_bi_report::report_result(&project, opened))
+    })
+    .await
+    .map_err(|error| crate::crash_report::task_interrupted("El informe se interrumpió", &error))?
+}
+
+/// Opens a Power BI file with its registered app; false when none is installed.
+fn open_with_power_bi(file: &Path) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        let extension = file
+            .extension()
+            .map(|extension| extension.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let installed = std::process::Command::new("reg.exe")
+            .args(["query", &format!(r"HKCR\.{extension}")])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        if !installed {
+            return Ok(false);
+        }
+        // explorer.exe opens the file with its registered app without a shell,
+        // so characters in the folder name are never interpreted.
+        std::process::Command::new("explorer.exe")
+            .arg(file)
+            .spawn()
+            .map_err(|_| "No se pudo abrir Power BI Desktop.".to_owned())?;
+        Ok(true)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = file;
+        Ok(false)
+    }
 }
 
 /// DAT-14: the `.pbids` next to an export. A file of that name the person
@@ -11536,33 +11613,13 @@ fn open_in_power_bi(path: &Path) -> Result<bool, String> {
         && csv_has_quoted_line_breaks(&path)?;
     let pbids = write_power_bi_data_source(&path, &data_source)?;
 
-    #[cfg(windows)]
-    {
-        let installed = std::process::Command::new("reg.exe")
-            .args(["query", r"HKCR\.pbids"])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success());
-        if !installed {
-            return Err(
-                "Power BI Desktop no está instalado. El archivo .pbids quedó junto a la exportación para abrirlo cuando lo instales."
-                    .to_owned(),
-            );
-        }
-        // explorer.exe opens the file with its registered app without a shell,
-        // so characters in the folder name are never interpreted.
-        std::process::Command::new("explorer.exe")
-            .arg(&pbids)
-            .spawn()
-            .map_err(|_| "No se pudo abrir Power BI Desktop.".to_owned())?;
-        Ok(quoted_line_breaks)
+    if !open_with_power_bi(&pbids)? {
+        return Err(
+            "Power BI Desktop no está instalado. El archivo .pbids quedó junto a la exportación para abrirlo cuando lo instales."
+                .to_owned(),
+        );
     }
-    #[cfg(not(windows))]
-    {
-        let _ = quoted_line_breaks;
-        Err("Power BI Desktop solo está disponible para Windows. El archivo .pbids quedó junto a la exportación.".to_owned())
-    }
+    Ok(quoted_line_breaks)
 }
 
 /// Whether a CSV has a line break inside a quoted field. Streams the file with

@@ -61,6 +61,17 @@ El menú **Más**, arriba a la derecha, abre el resto:
 3. Exporta. «Copia lista» resume qué se entregó, con **Abrir carpeta** y la
    opción de abrir la copia en Power BI.
 
+### Crear un informe de Power BI
+
+1. En **Destino**, elige **Power BI** y pulsa **Diseñar el informe**.
+2. Elige una variante y, si quieres, cambia qué medir, la fecha o las columnas.
+   La vista previa usa todas tus filas.
+3. Pulsa **Usar este diseño** y después **Exportar y crear el informe**.
+4. En Power BI, pulsa **Actualizar ahora** para cargar los datos.
+
+El informe queda en la carpeta `<nombre>-informe`, junto a la copia Parquet de
+la que lee los datos: no muevas ni borres esa copia.
+
 ## Guardar el trabajo
 
 Abre **Proyectos** y pulsa **Guardar proyecto nuevo** (o **Actualizar

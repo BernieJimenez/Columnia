@@ -498,7 +498,7 @@ const SHARED_ENUMS = [
   "TemporalAggregationKind", "DiagnosticContract", "DiagnosticPhase", "DiagnosticStatus",
   "DiagnosticErrorCode", "DiagnosticRowBucket", "DiagnosticColumnBucket", "DiagnosticSizeBucket",
   "ExportFormat", "PrivacyMode", "DatabaseKind", "DatabaseTablePolicy", "DatabaseAuthentication",
-  "SqlServerLoadMode", "SqlServerTextSize",
+  "SqlServerLoadMode", "SqlServerTextSize", "ReportTemplate",
 ];
 
 function renameVariant(variant: string, rule: string | undefined): string {

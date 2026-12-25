@@ -1,6 +1,8 @@
 import { isCancellationError } from "../../bridge/cancellation";
 import { useLatest } from "../../useLatest";
 import {
+  lazy,
+  Suspense,
   useEffect,
   useEffectEvent,
   useRef,
@@ -21,6 +23,7 @@ import {
   type ImportOrigin,
   type PrivacyMode,
   type RemoteExportPreflight,
+  type ReportDesign,
   type QualityMigrationResult,
   type QualityRulesDocument,
   type QualityRule,
@@ -73,6 +76,13 @@ import { DeliveryResult } from "./DeliveryResult";
 import { exportBlockers } from "./exportBlockers";
 import { QualityRulesEditor, withAddedRule } from "./QualityRulesEditor";
 import { errorMessage } from "../../bridge/errors";
+import { designLabel } from "./reportModel";
+
+// Only whoever designs a Power BI report loads it.
+const ReportDesigner = lazy(async () => {
+  const module = await import("./ReportDesigner");
+  return { default: module.ReportDesigner };
+});
 import "./delivery.css";
 
 interface DeliveryPhaseProps {
@@ -295,9 +305,12 @@ export function DeliveryPhase({
   const databaseRequestGeneration = useRef(0);
   const exportRequestGeneration = useRef(0);
   const exportInFlightRef = useRef(false);
-  // Set by «Exportar y abrir en Power BI»; the next successful export opens it.
-  const openPowerBiAfterExportRef = useRef(false);
-  const [autoOpenResult, setAutoOpenResult] = useState<object | null>(null);
+  // Set by «Exportar y abrir en Power BI»; the next successful export opens it, as the report designed (if any).
+  const openPowerBiAfterExportRef = useRef<{ design: ReportDesign | null } | null>(null);
+  const [autoOpen, setAutoOpen] = useState<{ result: object; design: ReportDesign | null } | null>(null);
+  const [designerOpen, setDesignerOpen] = useState(false);
+  // A design belongs to the data it was drawn with.
+  const [chosenDesign, setChosenDesign] = useState<{ dataset: DatasetPreview; design: ReportDesign } | null>(null);
   const databaseTargetFingerprint = JSON.stringify({
     target: databaseTarget,
     privacyMode: selectedPrivacyMode,
@@ -482,6 +495,11 @@ export function DeliveryPhase({
     }
   }, [destination, selectedExportFormat]);
 
+  // The report reads the Parquet copy: with another format there is no report.
+  const reportDesign = destination === "powerbi" && selectedExportFormat === "parquet" && chosenDesign?.dataset === dataset
+    ? chosenDesign.design
+    : null;
+
   function chooseDestination(next: DeliveryDestination) {
     setDestination(next);
     const formats = deliveryDestination(next).formats;
@@ -538,6 +556,7 @@ export function DeliveryPhase({
     // A copy of a file can be made again; a write to a database cannot until it is analysed (and
     // confirmed) again, so its button keeps saying what it will do.
     if (showsCurrentResult && !isDatabaseExportFormat(selectedExportFormat)) return "Exportar otra copia";
+    if (reportDesign) return validate ? "Validar, exportar y crear el informe" : "Exportar y crear el informe";
     if (destination === "powerbi") return validate ? "Validar, exportar y abrir en Power BI" : "Exportar y abrir en Power BI";
     if (replacesTable) {
       // Server and table names do not break at their hyphens on a narrow screen.
@@ -840,15 +859,16 @@ export function DeliveryPhase({
   // «Exportar y abrir en Power BI»: the next successful CSV, Excel or Parquet export opens it.
   useEffect(() => {
     // Only the export that asked for it opens Power BI, once.
-    if (exportState.kind !== "success") setAutoOpenResult(null);
-    if (!openPowerBiAfterExportRef.current) return;
+    if (exportState.kind !== "success") setAutoOpen(null);
+    const pending = openPowerBiAfterExportRef.current;
+    if (!pending) return;
     if (exportState.kind === "success") {
-      openPowerBiAfterExportRef.current = false;
+      openPowerBiAfterExportRef.current = null;
       if (["CSV", "Excel", "Parquet"].includes(exportState.result.format)) {
-        setAutoOpenResult(exportState.result);
+        setAutoOpen({ result: exportState.result, design: pending.design });
       }
     } else if (exportState.kind === "cancelled" || exportState.kind === "error") {
-      openPowerBiAfterExportRef.current = false;
+      openPowerBiAfterExportRef.current = null;
     }
   }, [exportState]);
 
@@ -1220,6 +1240,46 @@ export function DeliveryPhase({
         )}
       </section>
       <div className="delivery-options">
+          {destination === "powerbi" && (
+            <div className="delivery-report">
+              <p>
+                {reportDesign
+                  ? <><strong>Informe:</strong> {designLabel(reportDesign)}</>
+                  : "Columnia puede crear también un informe con gráficos, listo para retocar en Power BI."}
+              </p>
+              <div className="delivery-report__actions">
+                <button
+                  type="button"
+                  className="secondary-action"
+                  disabled={busy || columnProfiles === null}
+                  onClick={() => setDesignerOpen(true)}
+                >
+                  {reportDesign ? "Cambiar el diseño" : "Diseñar el informe"}
+                </button>
+                {reportDesign && (
+                  <button type="button" className="secondary-action" disabled={busy} onClick={() => setChosenDesign(null)}>
+                    Quitar el informe
+                  </button>
+                )}
+              </div>
+              {columnProfiles === null && (
+                <p className="delivery-report__hint">Se podrá diseñar cuando termine el análisis de calidad.</p>
+              )}
+            </div>
+          )}
+          {designerOpen && (
+            <Suspense fallback={null}>
+              <ReportDesigner
+                design={reportDesign}
+                onClose={() => setDesignerOpen(false)}
+                onUse={(design) => {
+                  setChosenDesign({ dataset, design });
+                  if (selectedExportFormat !== "parquet") changeExportFormat("parquet");
+                  setDesignerOpen(false);
+                }}
+              />
+            </Suspense>
+          )}
           {exceedsExcel && (
             <div className="notice notice--warning" role="alert">
               <p><strong>Este dataset no cabe en Excel.</strong> CSV y Parquet lo conservan entero.</p>
@@ -1509,7 +1569,7 @@ export function DeliveryPhase({
                   if (databaseTargetProblem) setConnectionAttempted(true);
                   return;
                 }
-                openPowerBiAfterExportRef.current = destination === "powerbi";
+                openPowerBiAfterExportRef.current = destination === "powerbi" ? { design: reportDesign } : null;
                 void requestExport(selectedExportFormat);
               }}
               aria-disabled={exportDisabled || undefined}
@@ -1566,7 +1626,8 @@ export function DeliveryPhase({
         {exportState.kind === "success" && (
           <DeliveryResult
             result={exportState.result}
-            autoOpenPowerBi={autoOpenResult === exportState.result}
+            autoOpenPowerBi={autoOpen?.result === exportState.result}
+            reportDesign={autoOpen?.result === exportState.result ? autoOpen.design : null}
             contract={contract}
             recipeDraft={recipeDraft}
             preparationChanges={preparationChanges}
