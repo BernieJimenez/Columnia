@@ -19613,14 +19613,35 @@ fn safe_correction_plan_can_include_conservative_imputation() {
     )
     .expect("frame de prueba");
 
-    let without =
-        safe_corrected_plan_frame(&frame, true, false, false, false, false, None, None, None)
-            .expect("plan sin imputación");
+    let without = safe_corrected_plan_frame(
+        &frame,
+        true,
+        false,
+        false,
+        false,
+        false,
+        None,
+        None,
+        None,
+        &[],
+    )
+    .expect("plan sin imputación");
     assert_eq!(without.imputed_cell_count, 0);
     assert_eq!(without.frame.column("monto").unwrap().null_count(), 1);
 
-    let with = safe_corrected_plan_frame(&frame, true, false, false, false, true, None, None, None)
-        .expect("plan con imputación");
+    let with = safe_corrected_plan_frame(
+        &frame,
+        true,
+        false,
+        false,
+        false,
+        true,
+        None,
+        None,
+        None,
+        &[],
+    )
+    .expect("plan con imputación");
     assert_eq!(with.changed_cell_count, 1, "solo se recorta ' Santiago '");
     assert_eq!(with.imputed_cell_count, 2);
     assert_eq!(with.frame.column("ciudad").unwrap().null_count(), 0);
@@ -19676,6 +19697,7 @@ fn roundtrip_invariants_hold_for_a_mac_windows_1252_sales_file() {
         None,
         Some(&cast),
         None,
+        &[],
     )
     .expect("plan");
     let prepared = plan.frame;
@@ -19752,26 +19774,46 @@ fn safe_correction_history_labels_say_what_was_applied() {
     // UX-01: two entries both called «Aplicar correcciones recomendadas»
     // did not say which one removed duplicates and which one trimmed.
     assert_eq!(
-        safe_corrections_label(true, false, false, true, false, false, false, None),
+        safe_corrections_label(true, false, false, true, false, false, false, None, false),
         "Recortar espacios · Quitar duplicados"
     );
     assert_eq!(
-        safe_corrections_label(false, true, true, false, true, true, true, None),
+        safe_corrections_label(false, true, true, false, true, true, true, None, false),
         "Marcadores «sin dato» a nulo · Normalizar nombres de columna · Convertir a número · Convertir a fecha · Rellenar nulos"
     );
     assert_eq!(
-        safe_corrections_label(false, false, false, false, false, false, false, None),
+        safe_corrections_label(false, false, false, false, false, false, false, None, false),
         "Aplicar la propuesta"
     );
     // Several one-column fills read apart in the history.
     let one = ["cpu_usage".to_owned()];
     assert_eq!(
-        safe_corrections_label(false, false, false, false, false, false, true, Some(&one)),
+        safe_corrections_label(
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            true,
+            Some(&one),
+            false
+        ),
         "Rellenar nulos de cpu_usage"
     );
     let many = ["a", "b", "c", "d"].map(str::to_owned);
     assert_eq!(
-        safe_corrections_label(false, false, false, false, false, false, true, Some(&many)),
+        safe_corrections_label(
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            true,
+            Some(&many),
+            false
+        ),
         "Rellenar nulos de 4 columnas"
     );
 }
@@ -19799,6 +19841,7 @@ fn safe_correction_plan_imputes_only_the_listed_columns_even_after_renames() {
         Some(&listed),
         None,
         None,
+        &[],
     )
     .expect("plan con imputación acotada");
     assert_eq!(plan.imputed_cell_count, 2);
@@ -19816,6 +19859,7 @@ fn safe_correction_plan_imputes_only_the_listed_columns_even_after_renames() {
         Some(&[]),
         None,
         None,
+        &[],
     )
     .expect("lista vacía");
     assert_eq!(
@@ -19848,6 +19892,7 @@ fn safe_correction_plan_types_listed_numeric_columns_without_losing_values() {
         None,
         Some(&listed),
         None,
+        &[],
     )
     .expect("plan con tipos");
     assert_eq!(
@@ -19902,6 +19947,7 @@ fn safe_correction_plan_reports_each_fill_value_after_the_whole_chain() {
         Some(&impute),
         Some(&cast),
         None,
+        &[],
     )
     .expect("plan completo");
 
@@ -20018,6 +20064,7 @@ fn safe_correction_plan_types_date_columns_without_losing_values() {
         None,
         None,
         Some(&plans),
+        &[],
     )
     .expect("plan con fechas");
 
@@ -20057,7 +20104,8 @@ fn safe_correction_plan_types_date_columns_without_losing_values() {
         false,
         None,
         None,
-        Some(&invalid)
+        Some(&invalid),
+        &[]
     )
     .is_err());
 }
@@ -20112,8 +20160,9 @@ fn full_proposal_plan_on_a_streamed_csv_publishes_a_writable_snapshot() {
         "la carga debe conservar varios bloques"
     );
 
-    let plan = safe_corrected_plan_frame(&frame, true, false, true, true, true, None, None, None)
-        .expect("plan completo");
+    let plan =
+        safe_corrected_plan_frame(&frame, true, false, true, true, true, None, None, None, &[])
+            .expect("plan completo");
     assert!(plan.changed_cell_count > 0, "recorta espacios");
     assert!(plan.removed_row_count > 0, "quita duplicados");
     assert!(plan.imputed_cell_count > 0, "rellena vacíos");
@@ -20335,6 +20384,7 @@ fn sin_dato_markers_do_not_hide_a_numeric_column_from_the_first_proposal() {
         None,
         Some(&cast),
         None,
+        &[],
     )
     .expect("plan");
     assert_eq!(plan.typed_column_count, 1);
@@ -24242,8 +24292,19 @@ fn safe_plan_counts_the_union_of_trimmed_and_filled_rows() {
         "zona" => &[Some("n"), Some("n"), None, None, None, Some("s")]
     ]
     .unwrap();
-    let plan = safe_corrected_plan_frame(&frame, true, false, false, false, true, None, None, None)
-        .unwrap();
+    let plan = safe_corrected_plan_frame(
+        &frame,
+        true,
+        false,
+        false,
+        false,
+        true,
+        None,
+        None,
+        None,
+        &[],
+    )
+    .unwrap();
     // Trimmed: rows 0, 1 and 4; filled: rows 2, 3 and 4.
     assert_eq!(plan.affected_row_count, 5);
 }
@@ -24538,6 +24599,7 @@ fn source_backed_numeric_typing_matches_the_in_memory_plan() {
         None,
         Some(&columns),
         None,
+        &[],
     )
     .expect("el plan en memoria debe aplicarse");
     let cancellation = PrepareCancellation::disabled();
@@ -24552,6 +24614,7 @@ fn source_backed_numeric_typing_matches_the_in_memory_plan() {
         None,
         &cancellation,
         &mut |_, _| {},
+        &[],
     )
     .expect("el plan en disco debe aplicarse")
     .expect("el CSV debe procesarse en disco");
@@ -24623,6 +24686,7 @@ fn source_backed_dates_and_fills_match_the_in_memory_plan() {
         Some(&fill),
         Some(&cast),
         Some(&dates),
+        &[],
     )
     .expect("el plan en memoria debe aplicarse");
     let result = source_backed_safe_corrections_with_cancellation(
@@ -24636,6 +24700,7 @@ fn source_backed_dates_and_fills_match_the_in_memory_plan() {
         Some(&fill),
         &PrepareCancellation::disabled(),
         &mut |_, _| {},
+        &[],
     )
     .expect("el plan en disco debe aplicarse")
     .expect("el CSV debe procesarse en disco");
@@ -24680,6 +24745,7 @@ fn a_stage_that_changes_nothing_adds_no_version_on_disk() {
         None,
         &PrepareCancellation::disabled(),
         &mut |_, _| {},
+        &[],
     )
     .expect("el plan en disco debe aplicarse")
     .expect("el CSV debe procesarse en disco");
@@ -24738,6 +24804,7 @@ N/A,20,N/A,6,N/A
         Some(&fill),
         Some(&cast),
         None,
+        &[],
     )
     .expect("el plan en memoria debe aplicarse");
     let result = source_backed_safe_corrections_with_cancellation(
@@ -24751,6 +24818,7 @@ N/A,20,N/A,6,N/A
         Some(&fill),
         &PrepareCancellation::disabled(),
         &mut |_, _| {},
+        &[],
     )
     .expect("el plan en disco debe aplicarse")
     .expect("el CSV debe procesarse en disco");
@@ -24975,6 +25043,7 @@ fn the_plan_reads_the_profile_copy_with_the_same_result() {
             Some(&fill),
             &PrepareCancellation::disabled(),
             &mut |_, _| {},
+            &[],
         )
         .expect("el plan debe aplicarse")
         .expect("el CSV debe procesarse en disco");
@@ -25057,6 +25126,7 @@ fn headerless_csv_routes_reuse_the_profile_copy_with_the_same_results() {
             None,
             &PrepareCancellation::disabled(),
             &mut |_, _| {},
+            &[],
         )
         .expect("el plan debe aplicarse")
         .expect("el CSV debe procesarse en disco");
@@ -25474,6 +25544,7 @@ fn source_backed_numeric_typing_treats_empty_and_blank_cells_like_the_in_memory_
             None,
             Some(&columns),
             None,
+            &[],
         )
         .expect("el plan en memoria debe aplicarse");
         let result = source_backed_safe_corrections_with_cancellation(
@@ -25487,6 +25558,7 @@ fn source_backed_numeric_typing_treats_empty_and_blank_cells_like_the_in_memory_
             None,
             &PrepareCancellation::disabled(),
             &mut |_, _| {},
+            &[],
         )
         .expect("el plan en disco debe aplicarse")
         .expect("el CSV debe procesarse en disco");
@@ -25540,6 +25612,7 @@ fn source_backed_median_and_cast_trim_unicode_spaces_like_the_in_memory_plan() {
             Some(&columns),
             Some(&columns),
             None,
+            &[],
         )
         .expect("el plan en memoria debe aplicarse");
         let result = source_backed_safe_corrections_with_cancellation(
@@ -25553,6 +25626,7 @@ fn source_backed_median_and_cast_trim_unicode_spaces_like_the_in_memory_plan() {
             Some(&columns),
             &PrepareCancellation::disabled(),
             &mut |_, _| {},
+            &[],
         )
         .expect("el plan en disco debe aplicarse")
         .expect("el CSV debe procesarse en disco");
@@ -26139,6 +26213,7 @@ fn correction_sample_pairs_real_rows_before_and_after_the_plan() {
         None,
         Some(&cast),
         None,
+        &[],
     )
     .expect("plan");
     assert_eq!(plan.removed_row_count, 1);
@@ -26185,6 +26260,7 @@ fn correction_sample_prefers_rows_a_type_change_rewrites() {
         None,
         None,
         Some(&dates),
+        &[],
     )
     .expect("plan");
     let sample = correction_sample(&frame, &plan, 1).expect("muestra");
@@ -26352,4 +26428,165 @@ fn spanish_and_spreadsheet_markers_are_gaps_in_memory_and_on_disk() {
         .expect("la limpieza en disco debe procesarse")
         .expect("la fuente debe ser compatible");
     assert_eq!(cleaned.changed_cell_count, markers.len());
+}
+
+/// The person sees a list of spellings and accepts exactly that list: the
+/// profile finds the same one and the plan writes the same data in memory and
+/// on disk, together with the corrections around it.
+#[test]
+fn joined_spellings_match_in_memory_and_on_disk() {
+    let path = temporary_csv(
+        "Ciudad,zona,codigo\n\
+         Medellín,norte,1\n\
+         Medellín,norte,2\n\
+         medellin,norte,1\n\
+         \" MEDELLÍN \",Norte,3\n\
+         Año,sur,4\n\
+         Ano,sur,5\n\
+         N/A,sur,6\n\
+         n/a,sur,7\n\
+         O'Higgins,sur,8\n\
+         O'Higgins,sur,9\n\
+         o'higgins,sur,10\n",
+    );
+    let (source_frame, _) = load_csv(&path).expect("el CSV debe cargar");
+    let (schema, _, row_count) =
+        source_backed_load(&path, "csv", || false).expect("la fuente debe inspeccionarse en disco");
+    let on_disk = profile_source_backed_with_progress(
+        &path,
+        crate::duckdb_query::DuckDbFileFormat::Delimited { delimiter: b',' },
+        fs::metadata(&path).unwrap().len(),
+        row_count,
+        |_, _| {},
+        || false,
+        MAX_NUMERIC_CORRELATION_SAMPLE_ROWS,
+    )
+    .expect("perfil en disco");
+    let in_memory = profile_dataset(&source_frame).expect("perfil en memoria");
+    let variants = |profile: &DatasetProfile| {
+        profile
+            .columns
+            .iter()
+            .map(|column| column.value_variants.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(variants(&in_memory), variants(&on_disk));
+    let merges = in_memory
+        .columns
+        .iter()
+        .filter_map(|column| {
+            let replacements = column
+                .value_variants
+                .as_ref()?
+                .iter()
+                .flat_map(|group| {
+                    group
+                        .variants
+                        .iter()
+                        .map(|variant| value_variants::ValueReplacement {
+                            from: variant.value.clone(),
+                            to: group.value.clone(),
+                        })
+                })
+                .collect();
+            Some(ValueMerge {
+                column: column.name.clone(),
+                replacements,
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(merges.len(), 2, "«Ciudad» y «zona»");
+
+    // trim, rename, markers, duplicates
+    for (trim, rename, markers, duplicates) in [
+        (false, false, false, false),
+        (true, true, true, true),
+        (false, false, true, true),
+    ] {
+        let expected = safe_corrected_plan_frame(
+            &source_frame,
+            trim,
+            rename,
+            markers,
+            duplicates,
+            false,
+            None,
+            None,
+            None,
+            &merges,
+        )
+        .expect("el plan en memoria debe aplicarse");
+        assert_eq!(expected.merged_cell_count, 4);
+        let mut dataset = LoadedDataset {
+            source_path: Some(path.path_buf()),
+            file_name: "ciudades.csv".to_owned(),
+            file_size_bytes: fs::metadata(&path).unwrap().len(),
+            row_count,
+            frame: schema.clone(),
+            source_backed: true,
+            delimited_header_mode: None,
+            profile: None,
+            history: HistoryManager::deferred().expect("historial"),
+        };
+        let result = source_backed_safe_corrections_with_cancellation(
+            &mut dataset,
+            trim,
+            rename,
+            markers,
+            duplicates,
+            None,
+            None,
+            None,
+            &PrepareCancellation::disabled(),
+            &mut |_, _| {},
+            &merges,
+        )
+        .expect("el plan en disco debe aplicarse")
+        .expect("el CSV debe procesarse en disco");
+        let output = read_parquet_frame(dataset.source_path.as_deref().unwrap()).unwrap();
+        assert!(output.equals_missing(&expected.frame));
+        assert_eq!(result.merged_cell_count, expected.merged_cell_count);
+        assert_eq!(result.changed_cell_count, expected.changed_cell_count);
+        assert_eq!(result.affected_row_count, expected.affected_row_count);
+        assert_eq!(result.removed_row_count, expected.removed_row_count);
+        // «medellin, norte, 1» repeats the first row once it is joined.
+        assert_eq!(expected.removed_row_count, usize::from(duplicates));
+        let city = output.columns()[0].str().unwrap();
+        assert_eq!(
+            city.iter().flatten().filter(|c| *c == "Medellín").count(),
+            if duplicates { 3 } else { 4 }
+        );
+        assert!(city.iter().flatten().any(|c| c == "Ano"));
+    }
+
+    // One revision: «Deshacer» brings every spelling back.
+    let mut loaded = LoadedDataset {
+        source_path: Some(path.path_buf()),
+        file_name: "ciudades.csv".to_owned(),
+        file_size_bytes: fs::metadata(&path).unwrap().len(),
+        row_count,
+        frame: source_frame.clone(),
+        source_backed: false,
+        delimited_header_mode: None,
+        profile: None,
+        history: HistoryManager::new(&source_frame).expect("historial"),
+    };
+    apply_safe_corrections_to_dataset(
+        &mut loaded,
+        false,
+        false,
+        false,
+        false,
+        false,
+        None,
+        None,
+        None,
+        &PrepareCancellation::disabled(),
+        &mut |_, _| {},
+        merges,
+    )
+    .expect("la unión debe publicarse");
+    assert!(!loaded.frame.equals_missing(&source_frame));
+    history::undo_dataset(&mut loaded).expect("deshacer");
+    assert!(loaded.frame.equals_missing(&source_frame));
 }

@@ -543,3 +543,44 @@ describe("«Así quedarán tus datos»", () => {
     expect(checkbox).toHaveFocus();
   });
 });
+
+describe("unir valores escritos de otra forma", () => {
+  const spellings = Array.from({ length: 12 }, (_, index) => ({ from: `ciudad ${index}`, to: `Ciudad ${index}` }));
+  const variants: ProposalItem = {
+    id: "variants",
+    title: "Unir 12 valores escritos de otra forma en «ciudad»",
+    warning: "«ciudad 0» pasa a «Ciudad 0», y 11 grupos más en «Ver».",
+    hint: "Queda la forma más repetida.",
+    merges: [{ column: "ciudad", replacements: spellings }],
+    examples: spellings.map(({ from, to }) => ({ column: "ciudad", before: from, after: `${to} · 1 celda` })),
+  };
+
+  it("viene sin marcar, enseña todos los valores y solo los envía al marcarla", () => {
+    const onApply = vi.fn();
+    render(
+      <PrepareProposal items={[variants]} columnCount={1} busy={false} canUndo={false} result={null}
+        onApply={onApply} onUndo={vi.fn()} onDismissResult={vi.fn()} />,
+    );
+    const box = screen.getByRole("checkbox", { name: variants.title });
+    expect(box).not.toBeChecked();
+    expect(screen.getByText(variants.warning!)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: `Ver antes y después: ${variants.title}` }));
+    // The person decides on this list: no row is left out.
+    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(13);
+
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar 1 cambio" }));
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ mergeValues: variants.merges, trimText: false }));
+  });
+
+  it("paso a paso enseña la misma lista", () => {
+    render(
+      <PrepareProposal items={[variants]} columnCount={1} busy={false} canUndo={false} result={null}
+        onApply={vi.fn()} onUndo={vi.fn()} onDismissResult={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Personalizar paso a paso" }));
+    expect(screen.getByRole("radio", { name: "No, pueden ser valores distintos" })).toBeChecked();
+    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(13);
+  });
+});

@@ -154,6 +154,7 @@ fn perf_probe_interactive_path() {
             None,
             Some(&cast),
             None,
+            &[],
         )
         .expect("plan")
     });
@@ -641,6 +642,7 @@ fn perf_probe_apply_proposal() {
                 );
             }
         },
+        &[],
     )
     .expect("la propuesta debe aplicarse")
     .expect("el archivo debe procesarse en disco");
@@ -941,6 +943,7 @@ fn perf_probe_full_flow() {
                 (!proposal.dates.is_empty()).then_some(proposal.dates),
                 &PrepareCancellation::disabled(),
                 &mut |_, _| {},
+                Vec::new(),
             )?;
             step("propuesta aplicada");
             println!(

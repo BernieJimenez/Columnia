@@ -73,6 +73,10 @@ const STEP_QUESTIONS: Record<ProposalItemId, { one: StepQuestion; many: StepQues
     one: { question: "¿Recortamos los espacios sobrantes de la celda?", yes: "Sí, recortar", no: "No, dejarla" },
     many: { question: "¿Recortamos los espacios sobrantes de las celdas?", yes: "Sí, recortar", no: "No, dejarlas" },
   },
+  variants: {
+    one: { question: "¿Unimos el valor escrito de otra forma?", yes: "Sí, unirlo a la forma más repetida", no: "No, puede ser un valor distinto" },
+    many: { question: "¿Unimos los valores escritos de otra forma?", yes: "Sí, unirlos a la forma más repetida", no: "No, pueden ser valores distintos" },
+  },
   types: {
     one: { question: "¿Convertimos a número la columna que solo tiene números?", yes: "Sí, convertirla", no: "No, dejarla como texto" },
     many: { question: "¿Convertimos a número las columnas que solo tienen números?", yes: "Sí, convertirlas", no: "No, dejarlas como texto" },
@@ -114,6 +118,7 @@ const MAX_BEFORE_AFTER_ROWS = 8;
 const ITEM_ICONS: Record<ProposalItemId, IconName> = {
   sentinels: "empty",
   trim: "trim",
+  variants: "combine",
   types: "number",
   dates: "calendar",
   duplicates: "copies",
@@ -123,6 +128,7 @@ const ITEM_ICONS: Record<ProposalItemId, IconName> = {
 const ITEM_TONES: Record<ProposalItemId, string> = {
   sentinels: "graphite",
   trim: "blue",
+  variants: "green",
   types: "violet",
   dates: "red",
   duplicates: "amber",
@@ -177,7 +183,7 @@ export function PrepareProposal({
   // them is checked the engine simulates the selection and the proposal shows
   // that (FUN-12).
   const dependsOnChain = (selection.impute && items.some((item) => item.id === "impute"))
-    || (selection.duplicates && selection.trim && items.some((item) => item.id === "duplicates"));
+    || (selection.duplicates && (selection.trim || selection.variants) && items.some((item) => item.id === "duplicates"));
   const previewKey = onPreview && items.length > 0 && !result
     ? JSON.stringify([signature, proposalOptions(items, selection, false, ambiguousDateOrder)])
     : null;
@@ -349,6 +355,7 @@ export function PrepareProposal({
             </label>
           ))}
         </fieldset>
+        {current?.id === "variants" && details(current, currentTitle, false)}
         {current?.id === "dates" && value && hasAmbiguousDates(current) && dateOrderQuestion(current)}
         <div className="prepare-proposal__actions">
           <button
@@ -408,8 +415,8 @@ export function PrepareProposal({
   const applyBlocked = disabled || count === 0 || !fillsReady || datesPending;
   const uncheckedNote = uncheckedProposalNote(items, selection, ambiguousDateOrder, titleOf);
   /** What one change does, with its before and after when there are examples. */
-  function details(item: ProposalItem, title: string) {
-    const hint = <p id={`prepare-hint-${item.id}`}>{item.hint}</p>;
+  function details(item: ProposalItem, title: string, withHint = true) {
+    const hint = withHint ? <p id={`prepare-hint-${item.id}`}>{item.hint}</p> : null;
     if (item.id === "impute" && selection.impute && !fillsReady) return <>{hint}<p>Calculando qué se rellenará…</p></>;
     const examples = item.id === "dates"
       ? dateExamples(item, ambiguousDateOrder)
@@ -420,8 +427,9 @@ export function PrepareProposal({
     const unique = [...new Map(examples.map((example) => (
       [`${example.column}\u0000${example.before ?? ""}\u0000${example.after}`, example]
     ))).values()];
-    // Every filled column keeps its row: it shows the value it will receive.
-    const rows = item.id === "impute" ? unique : unique.slice(0, MAX_BEFORE_AFTER_ROWS);
+    // Every filled column and every joined value keeps its row: the person
+    // decides on that list.
+    const rows = item.id === "impute" || item.id === "variants" ? unique : unique.slice(0, MAX_BEFORE_AFTER_ROWS);
     if (rows.length === 0) return hint;
     return (
       <>

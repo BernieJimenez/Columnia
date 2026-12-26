@@ -115,6 +115,7 @@ mod recipe_engine;
 mod recipe_source_projection;
 mod source_stage;
 mod temporal_profile;
+mod value_variants;
 pub(crate) use automation::*;
 use csv_formula_safety::csv_formula_safe_column_names;
 #[cfg(test)]
@@ -267,6 +268,10 @@ use temporal_profile::{
 mod project_validation;
 pub(crate) use project_validation::{
     validate_project_profile, validate_project_profile_with_row_count, validate_project_workspace,
+};
+use value_variants::{
+    may_have_variants, merge_values_expression, merge_values_in_frame, mergeable,
+    value_variant_groups, ValueMerge, ValueVariantGroup,
 };
 pub(crate) mod samples;
 
@@ -1131,6 +1136,9 @@ pub struct ColumnProfile {
     /// point groups thousands or marks decimals; the column stays text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ambiguous_thousands_count: Option<usize>,
+    /// Values the column writes in more than one way («Medellín», «medellin»).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    value_variants: Option<Vec<ValueVariantGroup>>,
     /// FUN-43: NaN or infinite values of a decimal column, left out of the
     /// statistics and charts; `None` when there are none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1340,6 +1348,8 @@ struct SnapshotQualityRuleComparison {
 pub struct SafeCorrectionsResult {
     dataset: DatasetPreview,
     changed_cell_count: usize,
+    /// Cells rewritten to another form of the same value.
+    merged_cell_count: usize,
     affected_row_count: usize,
     removed_row_count: usize,
     renamed_column_count: usize,
@@ -5924,6 +5934,7 @@ fn source_backed_safe_corrections(
         None,
         &cancellation,
         &mut |_, _| {},
+        &[],
     )
 }
 
@@ -5939,11 +5950,13 @@ fn safe_corrections_label(
     date_columns: bool,
     impute_missing: bool,
     impute_columns: Option<&[String]>,
+    merge_values: bool,
 ) -> String {
     let fill = fill_label(impute_columns);
     let parts = [
         (normalize_sentinels, "Marcadores «sin dato» a nulo"),
         (trim_text, "Recortar espacios"),
+        (merge_values, "Unir valores escritos de otra forma"),
         (normalize_column_names, "Normalizar nombres de columna"),
         (cast_columns, "Convertir a número"),
         (date_columns, "Convertir a fecha"),
@@ -5992,6 +6005,7 @@ fn source_backed_safe_corrections_with_cancellation(
     impute_columns: Option<&[String]>,
     cancellation: &PrepareCancellation,
     report: &mut dyn FnMut(&'static str, u8),
+    merges: &[ValueMerge],
 ) -> Result<Option<SafeCorrectionsResult>, String> {
     // REN-14: a large file takes minutes; each step says what it does.
     report("Revisando el archivo", 2);
@@ -6073,25 +6087,60 @@ fn source_backed_safe_corrections_with_cancellation(
         Vec::new()
     };
     report("Contando los cambios", 15);
-    let (affected_row_count, changed_counts) = if text_expressions.is_empty() {
-        (0, Vec::new())
-    } else {
-        match crate::duckdb_query::count_file_expression_changes(
+    let count_changes = |expressions: &[(String, String)]| {
+        crate::duckdb_query::count_file_expression_changes(
             &source_path,
             source_format,
-            &text_expressions,
+            expressions,
             cancellation.callback(),
-        ) {
-            Ok(counts) => counts,
-            Err(error) => {
-                return Ok(source_backed_fallback(
-                    "source_backed_safe_corrections_with_cancellation",
-                    &error,
-                ))
+        )
+    };
+    let merges = mergeable(&dataset.frame, merges).collect::<Vec<_>>();
+    let mut counted = count_changes(&text_expressions).map(|(affected, counts)| {
+        let changed = counts.iter().sum::<usize>();
+        (text_expressions.clone(), affected, counts, changed, 0)
+    });
+    if !merges.is_empty() {
+        // Cleaned cells and rewritten ones are told apart, and a row in both
+        // counts once, so each figure needs its own expressions.
+        let rewritten = merges
+            .iter()
+            .map(|merge| {
+                let expression = merge_values_expression(&duckdb_identifier(&merge.column), merge);
+                (merge.column.clone(), expression)
+            })
+            .collect::<Vec<_>>();
+        let mut combined = text_expressions;
+        for merge in &merges {
+            match combined.iter_mut().find(|(name, _)| *name == merge.column) {
+                Some((_, expression)) => *expression = merge_values_expression(expression, merge),
+                None => combined.push((
+                    merge.column.clone(),
+                    merge_values_expression(&duckdb_identifier(&merge.column), merge),
+                )),
             }
         }
+        counted = counted.and_then(|(_, _, _, changed, _)| {
+            let (_, merged) = count_changes(&rewritten)?;
+            let (affected, counts) = count_changes(&combined)?;
+            Ok((combined, affected, counts, changed, merged.iter().sum()))
+        });
+    }
+    let (
+        text_expressions,
+        affected_row_count,
+        changed_counts,
+        changed_cell_count,
+        merged_cell_count,
+    ) = match counted {
+        Ok(counted) => counted,
+        Err(error) => {
+            return Ok(source_backed_fallback(
+                "source_backed_safe_corrections_with_cancellation",
+                &error,
+            ))
+        }
     };
-    let changed_cell_count = changed_counts.iter().copied().sum::<usize>();
     // REN-14: a column the corrections do not change is read as it is; its
     // expression (several regular expressions per cell) gave every value back
     // unchanged and cost minutes on a 42 M row file.
@@ -6109,10 +6158,16 @@ fn source_backed_safe_corrections_with_cancellation(
     let staged_work = !cast_candidates.is_empty()
         || date_columns.is_some_and(|plans| !plans.is_empty())
         || impute_columns.is_some();
-    if changed_cell_count == 0 && renames.is_empty() && !remove_duplicates && !staged_work {
+    if changed_cell_count == 0
+        && merged_cell_count == 0
+        && renames.is_empty()
+        && !remove_duplicates
+        && !staged_work
+    {
         return Ok(Some(SafeCorrectionsResult {
             dataset: loaded_dataset_preview(dataset, &dataset.frame)?,
             changed_cell_count: 0,
+            merged_cell_count: 0,
             affected_row_count: 0,
             removed_row_count: 0,
             renamed_column_count: 0,
@@ -6231,7 +6286,7 @@ fn source_backed_safe_corrections_with_cancellation(
     };
     // AUD-016: the stage decides for itself (`stage_wrote`); asking for the
     // publication because a stage is planned labelled identical versions.
-    let force_publish = changed_cell_count > 0 || !renames.is_empty();
+    let force_publish = changed_cell_count > 0 || merged_cell_count > 0 || !renames.is_empty();
     report.borrow_mut()("Escribiendo la versión corregida", 30);
     let mut written_shown = 30_u8;
     let mut write_progress = |fraction: f64| {
@@ -6255,6 +6310,7 @@ fn source_backed_safe_corrections_with_cancellation(
             date_columns.is_some_and(|plans| !plans.is_empty()),
             impute_columns.is_some(),
             impute_columns,
+            merged_cell_count > 0,
         ),
         force_publish,
         cancellation.clone(),
@@ -6269,6 +6325,7 @@ fn source_backed_safe_corrections_with_cancellation(
         removed_row_count: mutation.affected_row_count,
         dataset: mutation.dataset,
         changed_cell_count,
+        merged_cell_count,
         affected_row_count,
         renamed_column_count: renames.len(),
         renames,
@@ -7610,6 +7667,8 @@ pub(super) struct SafeCorrectionPlanFrame {
     pub(super) frame: DataFrame,
     pub(super) affected_row_count: usize,
     pub(super) changed_cell_count: usize,
+    /// Cells rewritten to another form of the same value.
+    pub(super) merged_cell_count: usize,
     pub(super) removed_row_count: usize,
     pub(super) renames: Vec<ColumnRename>,
     /// Text columns the plan typed as numbers (RV18).
@@ -7758,15 +7817,23 @@ pub(super) fn safe_corrected_plan_frame(
     impute_columns: Option<&[String]>,
     cast_columns: Option<&[String]>,
     date_columns: Option<&[DateColumnPlan]>,
+    merges: &[ValueMerge],
 ) -> Result<SafeCorrectionPlanFrame, String> {
-    let (corrected, mut affected_rows, changed_cell_count, removed_row_count, renames) =
-        safe_corrected_frame_with_rows(
-            frame,
-            trim_text,
-            normalize_column_names,
-            normalize_sentinels,
-            remove_duplicates,
-        )?;
+    let (
+        corrected,
+        mut affected_rows,
+        changed_cell_count,
+        merged_cell_count,
+        removed_row_count,
+        renames,
+    ) = safe_corrected_frame_with_rows(
+        frame,
+        trim_text,
+        normalize_column_names,
+        normalize_sentinels,
+        remove_duplicates,
+        merges,
+    )?;
     // The lists use the names the person saw; follow this plan's renames.
     let renamed = |listed: &[String]| {
         listed
@@ -7836,6 +7903,7 @@ pub(super) fn safe_corrected_plan_frame(
         frame,
         affected_row_count: affected_rows.affected_row_count(),
         changed_cell_count,
+        merged_cell_count,
         removed_row_count,
         renames,
         typed_column_count,
@@ -7855,13 +7923,14 @@ fn safe_corrected_frame(
     normalize_sentinels: bool,
     remove_duplicates: bool,
 ) -> Result<(DataFrame, usize, usize, usize, Vec<ColumnRename>), String> {
-    let (corrected, rows, changed_cell_count, removed_row_count, renames) =
+    let (corrected, rows, changed_cell_count, _, removed_row_count, renames) =
         safe_corrected_frame_with_rows(
             frame,
             trim_text,
             normalize_column_names,
             normalize_sentinels,
             remove_duplicates,
+            &[],
         )?;
     Ok((
         corrected,
@@ -7893,13 +7962,25 @@ impl AffectedRows {
     }
 }
 
+/// The corrected frame, the rows it touched, the cleaned cells, the joined
+/// ones, the rows removed and the columns renamed.
+type CorrectedFrame = (
+    DataFrame,
+    AffectedRows,
+    usize,
+    usize,
+    usize,
+    Vec<ColumnRename>,
+);
+
 fn safe_corrected_frame_with_rows(
     frame: &DataFrame,
     trim_text: bool,
     normalize_column_names: bool,
     normalize_sentinels: bool,
     remove_duplicates: bool,
-) -> Result<(DataFrame, AffectedRows, usize, usize, Vec<ColumnRename>), String> {
+    merges: &[ValueMerge],
+) -> Result<CorrectedFrame, String> {
     let mut candidate = frame.clone();
     if trim_text {
         candidate = clean_text_columns(&candidate, None, TextCleaningMode::Trim)?.0;
@@ -7907,7 +7988,11 @@ fn safe_corrected_frame_with_rows(
     if normalize_sentinels {
         candidate = clean_text_columns(&candidate, None, TextCleaningMode::Sentinels)?.0;
     }
-    let (changed_rows, changed_cell_count) = changed_text_rows(frame, &candidate)?;
+    let (mut changed_rows, changed_cell_count) = changed_text_rows(frame, &candidate)?;
+    // After trimming and before looking for duplicates: rows that only
+    // differed in how a value was written are the same row.
+    let (mut candidate, merged_cell_count) =
+        merge_values_in_frame(&candidate, merges, &mut changed_rows)?;
     let (names, renames) = if normalize_column_names {
         normalized_column_names(&candidate)
     } else {
@@ -7937,6 +8022,7 @@ fn safe_corrected_frame_with_rows(
             kept,
         },
         changed_cell_count,
+        merged_cell_count,
         removed_row_count,
         renames,
     ))
@@ -12967,6 +13053,7 @@ pub async fn preview_safe_corrections(
     impute_columns: Option<Vec<String>>,
     cast_columns: Option<Vec<String>>,
     date_columns: Option<Vec<DateColumnPlan>>,
+    merge_values: Option<Vec<ValueMerge>>,
 ) -> Result<SafeCorrectionsPreview, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<DatasetState>();
@@ -12995,6 +13082,7 @@ pub async fn preview_safe_corrections(
             impute_columns.as_deref(),
             cast_columns.as_deref(),
             date_columns.as_deref(),
+            merge_values.as_deref().unwrap_or_default(),
         )?;
         let sample = correction_sample(&frame, &plan, CORRECTION_SAMPLE_ROWS)?;
         Ok(SafeCorrectionsPreview {
@@ -13028,6 +13116,7 @@ fn apply_safe_corrections_to_dataset(
     date_columns: Option<Vec<DateColumnPlan>>,
     cancellation: &PrepareCancellation,
     report: &mut dyn FnMut(&'static str, u8),
+    merge_values: Vec<ValueMerge>,
 ) -> Result<SafeCorrectionsResult, String> {
     // A large file runs the whole plan on disk (REN-14); the in-memory plan
     // below publishes one revision for the rest.
@@ -13051,6 +13140,7 @@ fn apply_safe_corrections_to_dataset(
             },
             cancellation,
             report,
+            &merge_values,
         )? {
             return Ok(result);
         }
@@ -13062,6 +13152,7 @@ fn apply_safe_corrections_to_dataset(
         frame: candidate,
         affected_row_count,
         changed_cell_count,
+        merged_cell_count,
         removed_row_count,
         renames,
         typed_column_count,
@@ -13078,11 +13169,13 @@ fn apply_safe_corrections_to_dataset(
         impute_columns.as_deref(),
         cast_columns.as_deref(),
         date_columns.as_deref(),
+        &merge_values,
     )?;
     cancellation.ensure()?;
     let renamed_column_count = renames.len();
 
     let preview = if changed_cell_count > 0
+        || merged_cell_count > 0
         || renamed_column_count > 0
         || removed_row_count > 0
         || typed_column_count > 0
@@ -13101,6 +13194,7 @@ fn apply_safe_corrections_to_dataset(
                 dated_column_count > 0,
                 impute_missing,
                 impute_columns.as_deref(),
+                merged_cell_count > 0,
             ),
             Some(cancellation),
         )?
@@ -13111,6 +13205,7 @@ fn apply_safe_corrections_to_dataset(
     Ok(SafeCorrectionsResult {
         dataset: preview,
         changed_cell_count,
+        merged_cell_count,
         affected_row_count,
         removed_row_count,
         renamed_column_count,
@@ -13133,6 +13228,7 @@ pub async fn apply_safe_corrections(
     impute_columns: Option<Vec<String>>,
     cast_columns: Option<Vec<String>>,
     date_columns: Option<Vec<DateColumnPlan>>,
+    merge_values: Option<Vec<ValueMerge>>,
     on_progress: Channel<OperationProgress>,
 ) -> Result<SafeCorrectionsResult, String> {
     let normalize_sentinels = normalize_sentinels.unwrap_or(false);
@@ -13158,6 +13254,7 @@ pub async fn apply_safe_corrections(
             date_columns,
             &cancellation,
             &mut |stage, percent| send_progress(&on_progress, "prepare", stage, percent),
+            merge_values.unwrap_or_default(),
         )
     })
     .await

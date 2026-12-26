@@ -120,7 +120,7 @@ describe("modelo de preparación", () => {
 
 describe("appliedPlanChanges", () => {
   const options = { trimText: true, normalizeSentinels: true, normalizeColumnNames: false, removeDuplicates: true, imputeMissing: true };
-  const none = { changedCellCount: 0, renamedColumnCount: 0, removedRowCount: 0, typedColumnCount: 0, datedColumnCount: 0, imputedCellCount: 0 };
+  const none = { changedCellCount: 0, renamedColumnCount: 0, removedRowCount: 0, typedColumnCount: 0, datedColumnCount: 0, mergedCellCount: 0, imputedCellCount: 0 };
 
   it("lists what the proposal applied, one line per kind, in singular or plural", () => {
     expect(appliedPlanChanges(options, { ...none, changedCellCount: 58, removedRowCount: 5268, typedColumnCount: 2, datedColumnCount: 0, imputedCellCount: 1 })).toEqual([
@@ -139,6 +139,9 @@ describe("appliedPlanChanges", () => {
       "3 marcadores «sin dato» convertidos en nulos",
     ]);
     expect(appliedPlanChanges(options, none)).toEqual([]);
+    expect(appliedPlanChanges({ ...options, trimText: false }, { ...none, mergedCellCount: 6 })).toEqual([
+      "6 celdas unidas a la forma más repetida de su valor",
+    ]);
   });
 });
 

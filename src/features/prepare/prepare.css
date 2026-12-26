@@ -6,6 +6,8 @@
 .prepare-proposal__row label strong { font-weight: 700; font-variant-numeric: tabular-nums; }
 .prepare-proposal .prepare-proposal__hint { margin: 0 0 8px 82px; }
 .prepare-proposal__detail { margin: 0 0 12px 34px; }
+/* Three short columns beside the example: they wrap instead of scrolling sideways. */
+.workspace .prepare-proposal .table-region :is(th, td) { min-width: 0; padding: 8px 10px; white-space: normal; overflow-wrap: break-word; }
 .prepare-proposal__detail > p { margin: 0 0 6px; color: var(--text-secondary); font-size: .9rem; }
 .prepare-proposal__item > .prepare-proposal__date-order { margin: 0 0 8px 34px; }
 .workspace .prepare-proposal .prepare-proposal__link {

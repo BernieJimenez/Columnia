@@ -151,7 +151,7 @@ function counted(count: number, one: string, many: string): string {
  */
 export function appliedPlanChanges(
   options: SafeCorrectionOptions,
-  result: Pick<SafeCorrectionsResult, "changedCellCount" | "renamedColumnCount" | "removedRowCount" | "typedColumnCount" | "datedColumnCount" | "imputedCellCount">,
+  result: Pick<SafeCorrectionsResult, "changedCellCount" | "mergedCellCount" | "renamedColumnCount" | "removedRowCount" | "typedColumnCount" | "datedColumnCount" | "imputedCellCount">,
 ): string[] {
   const [cleanedOne, cleanedMany] = options.trimText && options.normalizeSentinels
     ? ["celda limpiada (espacios y marcadores «sin dato»)", "celdas limpiadas (espacios y marcadores «sin dato»)"]
@@ -161,6 +161,9 @@ export function appliedPlanChanges(
   return [
     (options.trimText || options.normalizeSentinels) && result.changedCellCount > 0
       ? counted(result.changedCellCount, cleanedOne, cleanedMany)
+      : null,
+    result.mergedCellCount > 0
+      ? counted(result.mergedCellCount, "celda unida a la forma más repetida de su valor", "celdas unidas a la forma más repetida de su valor")
       : null,
     options.normalizeColumnNames && result.renamedColumnCount > 0
       ? counted(result.renamedColumnCount, "columna renombrada", "columnas renombradas")

@@ -12,6 +12,13 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Añadido
 
+- Limpiar propone unir los valores escritos de varias formas, como «Medellín»,
+  «MEDELLÍN» y «medellin», que antes contaban como valores distintos en los
+  gráficos y al agrupar. Solo une los que se distinguen por mayúsculas, tildes o
+  espacios, y deja la forma más repetida; «año» y «ano» no se unen. Viene sin
+  marcar, «Ver» enseña cada valor con su destino y sus celdas, y se deshace como
+  cualquier cambio. No mira claves, datos personales, números ni fechas, ni
+  columnas con más de 2.000 valores distintos.
 - Limpiar enseña «Así quedarán tus datos» junto a los cambios propuestos: hasta
   12 filas reales con las celdas que cambian marcadas, calculadas con la misma
   cadena que aplica los cambios. Se actualiza al marcar o quitar un cambio. En
@@ -408,6 +415,8 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Corregido
 
+- En Limpiar, la tabla de «Ver» ya no se sale de su tarjeta ni queda debajo de
+  «Así quedarán tus datos».
 - Una columna con cifras como «1.234» o «12.500» ya no se convierte sola en 1,234
   y 12,5. Si ninguna cifra aclara si el punto separa miles o decimales, se queda
   como texto y Columnia pregunta cómo leerla al volver a cargar.

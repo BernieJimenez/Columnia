@@ -95,6 +95,7 @@ fn apply_stage_plan(
         None,
         cancellation,
         report,
+        &[],
     )
 }
 

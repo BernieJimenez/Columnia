@@ -449,6 +449,7 @@ describe("desktop bridge", () => {
       imputeColumns: null,
       castColumns: null,
       dateColumns: null,
+      mergeValues: null,
       onProgress: expect.anything(),
     });
     expect(invoke).toHaveBeenNthCalledWith(13, "undo_last_change");
@@ -476,6 +477,7 @@ describe("desktop bridge", () => {
       imputeColumns: ["categoria"],
       castColumns: null,
       dateColumns: null,
+      mergeValues: null,
     });
   });
 

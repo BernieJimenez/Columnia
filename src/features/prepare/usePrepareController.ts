@@ -533,7 +533,8 @@ export function usePrepareController({
   async function applyRecommendedCorrections(options: SafeCorrectionOptions) {
     if (activeDataset === null) return;
     const castsColumns = (options.castColumns?.length ?? 0) > 0 || (options.dateColumns?.length ?? 0) > 0;
-    if (!options.trimText && !options.normalizeSentinels && !options.normalizeColumnNames && !options.removeDuplicates && !options.imputeMissing && !castsColumns) return;
+    const mergesValues = (options.mergeValues?.length ?? 0) > 0;
+    if (!options.trimText && !options.normalizeSentinels && !options.normalizeColumnNames && !options.removeDuplicates && !options.imputeMissing && !castsColumns && !mergesValues) return;
     setChangeStatus({ kind: "working", action: "safe" });
     try {
       const result = await applySafeCorrections(options, (progress) =>
@@ -541,6 +542,7 @@ export function usePrepareController({
       );
       const imputedCellCount = result.imputedCellCount;
       const changed = result.changedCellCount > 0
+        || result.mergedCellCount > 0
         || result.removedRowCount > 0
         || result.renamedColumnCount > 0
         || result.typedColumnCount > 0
@@ -558,6 +560,9 @@ export function usePrepareController({
         : `${result.renamedColumnCount.toLocaleString("es-ES")} columnas renombradas`;
       const changes = [
         (options.trimText || options.normalizeSentinels) && result.changedCellCount > 0 ? changedCells : null,
+        result.mergedCellCount > 0
+          ? `${plural(result.mergedCellCount, "celda unida", "celdas unidas")} a la forma más repetida`
+          : null,
         options.normalizeColumnNames && result.renamedColumnCount > 0 ? renamedColumns : null,
         options.removeDuplicates && result.removedRowCount > 0
           ? `${result.removedRowCount === 1 ? "se retiró" : "se retiraron"} ${plural(result.removedRowCount, "fila duplicada exacta", "filas duplicadas exactas")}`
@@ -575,7 +580,7 @@ export function usePrepareController({
       // «Rellenar» of one column in «Corregir columna por columna» uses the same
       // engine with only imputation: it is not the proposal.
       const onlyFill = options.imputeMissing === true && !options.trimText && !options.normalizeSentinels
-        && !options.normalizeColumnNames && !options.removeDuplicates && !castsColumns;
+        && !options.normalizeColumnNames && !options.removeDuplicates && !castsColumns && !mergesValues;
       const filledColumns = options.imputeColumns ?? [];
       setChangeStatus({
         kind: "applied",

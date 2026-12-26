@@ -310,6 +310,12 @@ export interface TemporalAggregationSeries {
   truncated: boolean;
 }
 
+interface ValueVariantGroup {
+  /** The most repeated form, the one the others would become. */
+  value: string;
+  variants: Array<{ value: string; cellCount: number }>;
+}
+
 export interface ColumnProfile {
   name: string;
   dataType: string;
@@ -344,6 +350,8 @@ export interface ColumnProfile {
   commaDecimalCount?: number;
   /** Cells like «1.234» of a column where nothing says if the point groups thousands or marks decimals; it stays text. */
   ambiguousThousandsCount?: number;
+  /** Values written in more than one way: only capitals, accents or inner spaces differ. */
+  valueVariants?: ValueVariantGroup[];
   /** NaN or infinite values left out of the statistics and charts (FUN-43). */
   nonFiniteCount?: number;
 }
@@ -525,6 +533,8 @@ interface SnapshotQualityRuleComparison {
 export interface SafeCorrectionsResult {
   dataset: DatasetPreview;
   changedCellCount: number;
+  /** Cells rewritten to another form of the same value. */
+  mergedCellCount: number;
   affectedRowCount: number;
   removedRowCount: number;
   renamedColumnCount: number;
@@ -590,6 +600,13 @@ export interface SafeCorrectionOptions {
   castColumns?: string[];
   /** Text columns whose every value is a date in the given order (RV18). */
   dateColumns?: DateColumnPlan[];
+  /** Values to rewrite, exactly as listed; compared without the spaces around them. */
+  mergeValues?: ValueMerge[];
+}
+
+export interface ValueMerge {
+  column: string;
+  replacements: Array<{ from: string; to: string }>;
 }
 
 /** Explorar (EX01): keeps rows whose value is in `values` or whose number is in `range`. */

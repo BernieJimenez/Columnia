@@ -630,11 +630,54 @@ async function readFillPreview(page) {
   return { title: announced, columns };
 }
 
+// Joining spellings comes unchecked. Check it, read the whole list the person
+// decides on and leave it checked, so the plan applies it with the rest.
+async function readVariants(page) {
+  const box = page.locator("#prepare-item-variants");
+  if ((await box.count()) === 0) return null;
+  if (await box.isChecked()) throw new Error("variants_checked_by_default");
+  await page.locator("[aria-controls='prepare-detail-variants']").click();
+  const rows = [];
+  for (const row of await page.locator("#prepare-detail-variants tbody tr").all()) {
+    const [column, from, after] = await row.locator("th, td").allInnerTexts();
+    rows.push({ column, from, to: after.split(" · ")[0], cells: countIn(after.split(" · ").at(-1)) });
+  }
+  await box.check();
+  await capturePhase(page, "3-unir-valores");
+  return { rows, cellsBefore: await cellsWith(page, rows) };
+}
+
+/** How many cells still hold one of the listed spellings. */
+async function cellsWith(page, rows) {
+  let total = 0;
+  for (const column of new Set(rows.map((row) => row.column))) {
+    const spellings = new Set(rows.filter((row) => row.column === column).map((row) => row.from));
+    const quoted = `"${column.replaceAll('"', '""')}"`;
+    const answer = await invoke(page, "query_dataset", {
+      query: `SELECT ${quoted}, COUNT(*) AS total FROM dataset GROUP BY ${quoted} LIMIT 200`,
+      engine: "polars",
+    });
+    for (const [value, count] of answer.rows) {
+      if (spellings.has((value ?? "").trim())) total += Number(count);
+    }
+  }
+  return total;
+}
+
 const countIn = (text) => Number(String(text).replace(/[^\d]/g, ""));
 
 async function columnTypes(page) {
   const answer = await invoke(page, "query_dataset", { query: "SELECT * FROM dataset LIMIT 1", engine: "polars" });
   return Object.fromEntries(answer.columns.map((column) => [column.name, column.dataType]));
+}
+
+function checksOfVariants(checks, { rows, cellsBefore }, cellsAfter) {
+  checks.push({
+    change: "variants",
+    announced: rows.reduce((total, row) => total + row.cells, 0),
+    applied: cellsBefore - cellsAfter,
+  });
+  checks.push({ change: "variants-left", announced: 0, applied: cellsAfter });
 }
 
 async function gapsIn(page, column) {
@@ -950,6 +993,7 @@ async function runPrepareFlowSteps(page) {
   const moreEntries = await openEveryMoreEntry(page);
   const proposal = await page.locator(".prepare-proposal__item label").allInnerTexts();
   const fillPreview = await readFillPreview(page);
+  const variants = await readVariants(page);
   const cleanedPreview = await readCleanedPreview(page);
   const applyLabel = (await apply.textContent())?.trim() ?? "";
   const typesBefore = await columnTypes(page);
@@ -982,6 +1026,9 @@ async function runPrepareFlowSteps(page) {
   const typed = await columnTypes(page)
     .then((types) => Object.entries(types).map(([name, type]) => `${name}:${type}`), (error) => [`error:${String(error)}`]);
   const announcedChecks = await announcedVersusApplied(page, { proposal, fillPreview, typesBefore, resultText });
+  if (variants) {
+    checksOfVariants(announcedChecks, variants, await cellsWith(page, variants.rows));
+  }
   const mismatches = announcedChecks.filter((check) => check.announced !== check.applied);
   const reportDirectory = process.env.COLUMNIA_PROBE_REPORT_DIR;
   if (reportDirectory) {
@@ -990,6 +1037,8 @@ async function runPrepareFlowSteps(page) {
   }
   const databaseDelivery = await readDatabaseDelivery(page);
   const saveCheck = await readSaveCheck(page, result);
+  // «Deshacer» ran just before: every spelling must be back.
+  if (variants && (await cellsWith(page, variants.rows)) !== variants.cellsBefore) throw new Error("variants_not_restored_by_undo");
   const excelCheck = await readExcelCheck(page);
   const sorted = [...samples].sort((left, right) => left - right);
   const round = (value) => Number(value.toFixed(1));

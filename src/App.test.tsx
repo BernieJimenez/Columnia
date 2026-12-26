@@ -335,7 +335,7 @@ describe("App", () => {
       renamedColumnCount: 0,
       renames: [],
       typedColumnCount: 0,
-      datedColumnCount: 0,
+      datedColumnCount: 0, mergedCellCount: 0,
       imputedCellCount: 0,
     });
 
@@ -372,7 +372,7 @@ describe("App", () => {
     vi.spyOn(bridge, "applySafeCorrections").mockResolvedValue({
       dataset: { ...original, rows: [["Cali", "activo"], ["Lima", null]] },
       affectedRowCount: 2, changedCellCount: 2, removedRowCount: 0, renamedColumnCount: 0,
-      renames: [], typedColumnCount: 0, datedColumnCount: 0, imputedCellCount: 0,
+      renames: [], typedColumnCount: 0, datedColumnCount: 0, mergedCellCount: 0, imputedCellCount: 0,
     });
     const validate = vi.spyOn(bridge, "validateQualityRules").mockRejectedValue(new Error("fin de la prueba"));
 
@@ -411,7 +411,7 @@ describe("App", () => {
       renamedColumnCount: 0,
       renames: [],
       typedColumnCount: 0,
-      datedColumnCount: 0,
+      datedColumnCount: 0, mergedCellCount: 0,
       imputedCellCount: 0,
     });
 
@@ -461,7 +461,7 @@ describe("App", () => {
       vi.spyOn(bridge, "applySafeCorrections").mockResolvedValue({
         dataset: { ...original, rows: [["Bogotá"]] },
         affectedRowCount: 1, changedCellCount: 1, removedRowCount: 0, renamedColumnCount: 0, renames: [],
-        typedColumnCount: 0, datedColumnCount: 0, imputedCellCount: 0,
+        typedColumnCount: 0, datedColumnCount: 0, mergedCellCount: 0, imputedCellCount: 0,
       });
       vi.spyOn(bridge, "listProjects").mockResolvedValue({ projects: [project], recoveryCandidate: null });
       vi.spyOn(bridge, "listProjectVersions").mockResolvedValue([{
@@ -2321,7 +2321,7 @@ describe("App", () => {
       renamedColumnCount: 1,
       renames: [{ from: "Año Venta", to: "ano_venta" }],
       typedColumnCount: 0,
-      datedColumnCount: 0,
+      datedColumnCount: 0, mergedCellCount: 0,
       imputedCellCount: 0,
     });
 
@@ -2370,7 +2370,7 @@ describe("App", () => {
       renamedColumnCount: 0,
       renames: [],
       typedColumnCount: 0,
-      datedColumnCount: 0,
+      datedColumnCount: 0, mergedCellCount: 0,
       imputedCellCount: 0,
     });
     const normalizeSpy = vi.spyOn(bridge, "normalizeTextValues").mockResolvedValue({
@@ -2427,7 +2427,7 @@ describe("App", () => {
       renamedColumnCount: 1,
       renames: [{ from: "Ciudad Nombre", to: "ciudad_nombre" }],
       typedColumnCount: 0,
-      datedColumnCount: 0,
+      datedColumnCount: 0, mergedCellCount: 0,
       imputedCellCount: 0,
     });
 
@@ -2514,7 +2514,7 @@ describe("App", () => {
       renamedColumnCount: 0,
       renames: [],
       typedColumnCount: 0,
-      datedColumnCount: 0,
+      datedColumnCount: 0, mergedCellCount: 0,
       imputedCellCount: 0,
     });
     const undoSpy = vi.spyOn(bridge, "undoLastChange").mockResolvedValue({

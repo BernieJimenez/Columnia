@@ -958,8 +958,33 @@ where
         ambiguous_thousands_count: text_statistics
             .as_ref()
             .and_then(|statistics| statistics.ambiguous_thousands_count),
+        value_variants: column_value_variants(column, text_statistics.as_ref(), unique_count)?,
         non_finite_count: non_finite_count(column)?,
     })
+}
+
+/// The variants of an in-memory text column, from the same exact counts the
+/// large-file path keeps.
+fn column_value_variants(
+    column: &Column,
+    statistics: Option<&TextStatistics>,
+    unique_count: usize,
+) -> Result<Option<Vec<ValueVariantGroup>>, String> {
+    let Some(statistics) = statistics else {
+        return Ok(None);
+    };
+    let signal = privacy_signal(column.name());
+    if !may_have_variants(signal, statistics.suggested_type, unique_count) {
+        return Ok(None);
+    }
+    let values = column
+        .str()
+        .map_err(|error| format!("No se pudo analizar la columna de texto: {error}"))?;
+    let mut tally = GroupTally::default();
+    for value in values.iter() {
+        tally.observe(value);
+    }
+    Ok(value_variant_groups(&tally.into_counts()))
 }
 
 /// FUN-43: NaN and ±inf of a float column, which the statistics leave out.
@@ -1547,6 +1572,17 @@ impl SourceColumnAccumulator {
                 ambiguous_thousands_count: text
                     .as_ref()
                     .and_then(|statistics| statistics.ambiguous_thousands_count),
+                value_variants: text
+                    .as_ref()
+                    .zip(categorical_candidates.as_ref())
+                    .filter(|(statistics, _)| {
+                        may_have_variants(
+                            privacy_signal(&self.name),
+                            statistics.suggested_type,
+                            unique_count,
+                        )
+                    })
+                    .and_then(|(_, counts)| value_variant_groups(counts)),
                 non_finite_count: (self.numeric.non_finite_count > 0)
                     .then_some(self.numeric.non_finite_count),
             },

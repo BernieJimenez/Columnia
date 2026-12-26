@@ -376,3 +376,43 @@ describe("identifier names (FUN-22)", () => {
     }
   });
 });
+
+describe("unir valores escritos de otra forma", () => {
+  const withVariants = profile({
+    columns: [
+      column({ name: "ciudad", valueVariants: [
+        { value: "Medellín", variants: [{ value: "MEDELLÍN", cellCount: 5 }, { value: "medellin", cellCount: 1 }] },
+        { value: "Cali", variants: [{ value: "cali", cellCount: 2 }] },
+      ] }),
+      column({ name: "codigo_postal", valueVariants: [{ value: "a1", variants: [{ value: "A1", cellCount: 3 }] }] }),
+      column({ name: "nombre", privacySignal: "name", valueVariants: [{ value: "Ana", variants: [{ value: "ana", cellCount: 3 }] }] }),
+    ],
+  });
+
+  it("lista cada valor con su destino, deja fuera claves y datos personales y no viene marcada", () => {
+    const items = buildPrepareProposal(withVariants, dataset);
+    const item = items.find(({ id }) => id === "variants")!;
+    expect(item.title).toBe("Unir 3 valores escritos de otra forma en «ciudad»");
+    expect(item.warning).toBe("«MEDELLÍN» y «medellin» pasan a «Medellín», y 1 grupo más en «Ver».");
+    expect(item.examples).toEqual([
+      { column: "ciudad", before: "MEDELLÍN", after: "Medellín · 5 celdas" },
+      { column: "ciudad", before: "medellin", after: "Medellín · 1 celda" },
+      { column: "ciudad", before: "cali", after: "Cali · 2 celdas" },
+    ]);
+    const selection = defaultProposalSelection(items);
+    expect(selection.variants).toBe(false);
+    expect(proposalOptions(items, selection).mergeValues).toBeUndefined();
+    expect(proposalOptions(items, { ...selection, variants: true }).mergeValues).toEqual([{
+      column: "ciudad",
+      replacements: [
+        { from: "MEDELLÍN", to: "Medellín" },
+        { from: "medellin", to: "Medellín" },
+        { from: "cali", to: "Cali" },
+      ],
+    }]);
+  });
+
+  it("no propone nada sin variantes ni con un perfil guardado antes", () => {
+    expect(buildPrepareProposal(profile(), dataset).some(({ id }) => id === "variants")).toBe(false);
+  });
+});

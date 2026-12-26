@@ -9,12 +9,13 @@ import type {
   DateColumnPlan,
   SafeCorrectionOptions,
   SafeCorrectionsPreview,
+  ValueMerge,
 } from "../../bridge";
 import { formatDecimal } from "../../format";
 import { isNumericType, isTextType } from "../../dataTypes";
 import { ROW_AUDIT_COLUMN } from "../../rowAudit";
 
-export type ProposalItemId = "sentinels" | "trim" | "types" | "dates" | "duplicates" | "impute";
+export type ProposalItemId = "sentinels" | "trim" | "variants" | "types" | "dates" | "duplicates" | "impute";
 
 export type DateOrder = DateColumnPlan["order"];
 
@@ -50,6 +51,8 @@ export interface ProposalItem {
   columns?: ProposalColumn[];
   /** Only for "dates". */
   dateColumns?: ProposalDateColumn[];
+  /** Only for "variants": the exact replacements sent to the engine. */
+  merges?: ValueMerge[];
 }
 
 export type ProposalSelection = Record<ProposalItemId, boolean>;
@@ -291,6 +294,39 @@ function trimExamples(dataset: DatasetPreview): ProposalExample[] {
   return examples;
 }
 
+/**
+ * Values that only differ in capitals, accents or inner spaces («Medellín»,
+ * «medellin»). A key can tell «a1» from «A1», so keys are left alone.
+ */
+function variantsItem(columns: ColumnProfile[]): ProposalItem | null {
+  const listed = columns
+    .filter((column) => isTextType(column.dataType) && !column.privacySignal && !looksLikeIdentifier(column.name))
+    .flatMap((column) => (column.valueVariants ?? []).map((group) => ({ column: column.name, ...group })));
+  const first = listed[0];
+  if (!first) return null;
+  const names = [...new Set(listed.map((group) => group.column))];
+  const replaced = listed.reduce((sum, group) => sum + group.variants.length, 0);
+  const shown = first.variants.slice(0, 2).map((variant) => `«${variant.value}»`).join(" y ");
+  const more = listed.length - 1;
+  return {
+    id: "variants",
+    title: `Unir ${plural(replaced, "valor escrito", "valores escritos")} de otra forma en ${columnsPhrase(names)}`,
+    warning: `${shown} ${first.variants.length === 1 ? "pasa" : "pasan"} a «${first.value}»${more === 0 ? "" : `, y ${plural(more, "grupo más", "grupos más")} en «Ver»`}.`,
+    hint: "Solo se unen los que se distinguen por mayúsculas, tildes o espacios. Queda la forma más repetida.",
+    merges: names.map((name) => ({
+      column: name,
+      replacements: listed
+        .filter((group) => group.column === name)
+        .flatMap((group) => group.variants.map((variant) => ({ from: variant.value, to: group.value }))),
+    })),
+    examples: listed.flatMap((group) => group.variants.map((variant) => ({
+      column: group.column,
+      before: variant.value,
+      after: `${group.value} · ${plural(variant.cellCount, "celda", "celdas")}`,
+    }))),
+  };
+}
+
 export function buildPrepareProposal(profile: DatasetProfile, dataset: DatasetPreview): ProposalItem[] {
   const items: ProposalItem[] = [];
   const columns = profile.columns.filter((column) => column.name !== ROW_AUDIT_COLUMN);
@@ -325,6 +361,9 @@ export function buildPrepareProposal(profile: DatasetProfile, dataset: DatasetPr
       examples: trimExamples(dataset),
     });
   }
+
+  const variants = variantsItem(columns);
+  if (variants) items.push(variants);
 
   const typeable = columns.filter(isTypeable);
   if (typeable.length > 0) {
@@ -406,6 +445,8 @@ export function defaultProposalSelection(items: ProposalItem[]): ProposalSelecti
   return {
     sentinels: present.has("sentinels"),
     trim: present.has("trim"),
+    // Two spellings can be two different things («papa», «papá»): the person decides.
+    variants: false,
     // Typing changes no value, only how it is stored.
     types: present.has("types"),
     // Dates whose order is known change no value either; ambiguous ones wait for an answer.
@@ -491,6 +532,7 @@ export function proposalOptions(
     imputeMissing: on("impute"),
     ...(on("types") ? { castColumns: typedColumnsOf(items, selection) } : {}),
     ...(dateColumns.length > 0 ? { dateColumns } : {}),
+    ...(on("variants") ? { mergeValues: items.find((item) => item.id === "variants")?.merges ?? [] } : {}),
     ...(on("impute") ? { imputeColumns: items.find((item) => item.id === "impute")?.columns?.map((column) => column.name) ?? [] } : {}),
   };
 }
@@ -512,6 +554,9 @@ export function uncheckedProposalNote(
   titleOf: (item: ProposalItem) => string,
 ): string | null {
   const reasons = items.flatMap((item) => {
+    if (item.id === "variants" && !selection.variants) {
+      return [`«${titleOf(item)}» viene sin marcar porque a veces son valores distintos («papa» y «papá»): mira la lista en «Ver» antes de marcarlo`];
+    }
     if (item.id === "impute" && !selection.impute) {
       return [`«${titleOf(item)}» viene sin marcar porque rellenar inventa valores (la mediana o el más frecuente): márcalo solo si te sirve una estimación`];
     }
