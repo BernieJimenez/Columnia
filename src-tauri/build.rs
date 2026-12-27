@@ -4,6 +4,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=COLUMNIA_UPDATER_ENDPOINT");
     println!("cargo:rerun-if-env-changed=COLUMNIA_TEST_HARNESS_MANIFEST");
     println!("cargo:rerun-if-changed=test-harness.manifest");
+    // tauri-build embeds the icon but does not watch it: a new one kept the old resource.
+    println!("cargo:rerun-if-changed=icons/icon.ico");
 
     let uses_windows_msvc = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
