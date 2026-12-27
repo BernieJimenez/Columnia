@@ -7,8 +7,8 @@
 #
 # OPS-06: a pointer file records the pending backup, so a run killed before
 # its restore is noticed by the next one instead of backing up the
-# contaminated store as the "original". Restoring never deletes the store
-# before the copy is in place, and every failure names the backup path.
+# contaminated store as the "original". The backup is only deleted once the
+# store matches it, and every failure names the backup path.
 
 function Get-ColumniaAppDataGuardPointer {
     Join-Path ([System.IO.Path]::GetTempPath()) "columnia-appdata-guard.pending.json"
@@ -59,59 +59,99 @@ function Backup-ColumniaAppData {
     }
 }
 
+# Every folder and file under a path. The time is part of a file's identity, so
+# a restored store also passes Compare-ColumniaMachineState.
+function Get-DirectoryManifest {
+    param([string]$Path)
+    $manifest = @{}
+    foreach ($item in @(Get-ChildItem -LiteralPath $Path -Recurse -Force -ErrorAction Stop)) {
+        $manifest[$item.FullName.Substring($Path.Length).TrimStart('\')] = if ($item.PSIsContainer) { "carpeta" } else {
+            # Opening it alone also proves that nothing holds the file.
+            $stream = [System.IO.File]::Open($item.FullName, "Open", "Read", "None")
+            try { $hash = [BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($stream)) }
+            finally { $stream.Dispose() }
+            "$($item.LastWriteTimeUtc.Ticks)|$hash"
+        }
+    }
+    return $manifest
+}
+
+function Get-ManifestDifferences {
+    param([hashtable]$Expected, [hashtable]$Actual)
+    @(@($Expected.Keys) + @($Actual.Keys) | Sort-Object -Unique | Where-Object { $Expected[$_] -ne $Actual[$_] })
+}
+
+# Restores file by file and never moves or deletes the store folder. Under a
+# packaged app (the Claude desktop app) %APPDATA% has two layers: moving the
+# private folder uncovers the real one, left by a Columnia opened outside. The
+# copy then landed inside it and the rollback deleted it (2026-12-25 and 27).
+#
 # Windows can keep a file of the store open for a moment after the app exits,
-# so moving the folder is retried until the deadline before giving up.
+# and a late process can still write: it retries until the deadline, and only
+# deletes the backup once the store has matched it twice in a row.
 function Restore-ColumniaAppData {
     param([object]$Guard, [int]$TimeoutSeconds = 20)
 
     if ($null -eq $Guard) {
         return $false
     }
-    $displaced = $null
-    if (Test-Path -LiteralPath $Guard.Source) {
-        $displaced = "$($Guard.Source).restore-" + [Guid]::NewGuid().ToString("N")
-        $deadline = [DateTimeOffset]::UtcNow.AddSeconds($TimeoutSeconds)
-        while ($true) {
-            try {
-                Rename-Item -LiteralPath $Guard.Source -NewName (Split-Path -Leaf $displaced) -ErrorAction Stop
-                break
-            }
-            catch {
-                if ([DateTimeOffset]::UtcNow -ge $deadline) {
-                    throw "No se pudieron restaurar los datos de Columnia: '$($Guard.Source)' sigue en uso tras $TimeoutSeconds segundos ($($_.Exception.Message)). La copia original sigue en '$($Guard.Backup)'."
-                }
-                Start-Sleep -Milliseconds 250
-            }
-        }
-    }
-    if ($Guard.Existed) {
+    $deadline = [DateTimeOffset]::UtcNow.AddSeconds($TimeoutSeconds)
+    $matched = 0
+    while ($matched -lt 2) {
+        $reason = $null
+        $retry = $true
         try {
-            Copy-Item -LiteralPath $Guard.Backup -Destination $Guard.Source -Recurse -Force -ErrorAction Stop
-            $expected = Get-DirectoryFingerprint $Guard.Backup
-            $restored = Get-DirectoryFingerprint $Guard.Source
-            if ($restored -ne $expected) { throw "copia incompleta ($restored de $expected)" }
+            $running = @(Get-Process -Name "columnia" -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*\src-tauri\target\*" })
+            if ($running.Count -gt 0) { throw "Columnia sigue abierta ($($running[0].Path), proceso $($running[0].Id))" }
+
+            $expected = @{}
+            if ($Guard.Existed) {
+                if (-not (Test-Path -LiteralPath $Guard.Backup -PathType Container)) {
+                    $retry = $false
+                    throw "no se encuentra la copia"
+                }
+                $expected = Get-DirectoryManifest $Guard.Backup
+                [void][System.IO.Directory]::CreateDirectory($Guard.Source)
+            }
+            $actual = @{}
+            if (Test-Path -LiteralPath $Guard.Source) { $actual = Get-DirectoryManifest $Guard.Source }
+            $differences = @(Get-ManifestDifferences -Expected $expected -Actual $actual)
+            if ($differences.Count -eq 0) {
+                $matched++
+            }
+            else {
+                $matched = 0
+                $reason = "no coincide con la copia: $($differences -join ', ')"
+                # Parents sort before their children: remove from the end, create from the start.
+                foreach ($name in @($differences | Where-Object { $actual.ContainsKey($_) -and -not $expected.ContainsKey($_) } | Sort-Object -Descending)) {
+                    Remove-Item -LiteralPath (Join-Path $Guard.Source $name) -Recurse -Force -ErrorAction Stop
+                }
+                foreach ($name in @($differences | Where-Object { $expected.ContainsKey($_) })) {
+                    $target = Join-Path $Guard.Source $name
+                    if ($expected[$name] -eq "carpeta") { [void][System.IO.Directory]::CreateDirectory($target) }
+                    else { Copy-Item -LiteralPath (Join-Path $Guard.Backup $name) -Destination $target -Force -ErrorAction Stop }
+                }
+            }
         }
         catch {
+            $matched = 0
             $reason = $_.Exception.Message
-            if (Test-Path -LiteralPath $Guard.Source) {
-                Remove-Item -LiteralPath $Guard.Source -Recurse -Force -ErrorAction SilentlyContinue
-            }
-            if ($displaced -and -not (Test-Path -LiteralPath $Guard.Source)) {
-                Rename-Item -LiteralPath $displaced -NewName (Split-Path -Leaf $Guard.Source) -ErrorAction SilentlyContinue
-            }
-            throw "No se pudieron restaurar los datos de Columnia ($reason). La copia original sigue en '$($Guard.Backup)'."
         }
-    }
-    if ($displaced) {
-        Remove-Item -LiteralPath $displaced -Recurse -Force -ErrorAction SilentlyContinue
+        if ($null -ne $reason -and (-not $retry -or [DateTimeOffset]::UtcNow -ge $deadline)) {
+            throw "No se pudieron restaurar los datos de Columnia: '$($Guard.Source)' sigue en uso tras $TimeoutSeconds segundos o no se pudo copiar ($reason). La copia original sigue en '$($Guard.Backup)'."
+        }
+        if ($matched -lt 2) { Start-Sleep -Milliseconds 250 }
     }
     if ($Guard.Existed) {
         Remove-Item -LiteralPath $Guard.Backup -Recurse -Force -ErrorAction SilentlyContinue
     }
+    elseif (Test-Path -LiteralPath $Guard.Source) {
+        # Empty by now: the store did not exist before the smoke.
+        Remove-Item -LiteralPath $Guard.Source -Recurse -Force -ErrorAction SilentlyContinue
+    }
     Remove-Item -LiteralPath (Get-ColumniaAppDataGuardPointer) -Force -ErrorAction SilentlyContinue
     return $true
 }
-
 # OPS-02: the NSIS installer writes per-user keys and shortcuts that every
 # Columnia install shares; the smoke must leave them as it found them.
 $ColumniaRegistryKeys = @(

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -96,6 +96,78 @@ test("si el archivo sigue en uso, falla y conserva la copia y el aviso pendiente
   }
 });
 
+test("restaura aunque la carpeta reaparezca al apartarla, sin anidar la copia ni borrar la otra", () => {
+  const root = scratch();
+  try {
+    // Inside a packaged app, %APPDATA% has two layers: moving the private folder
+    // uncovers the real one, left by a Columnia opened outside.
+    const run = runGuard(root, `
+      $g = Backup-ColumniaAppData
+      Set-Content -LiteralPath '${store(root)}' 'sintetico'
+      function Rename-Item {
+        Microsoft.PowerShell.Management\\Rename-Item @args
+        if (-not (Test-Path -LiteralPath $g.Source)) {
+          [void](New-Item -ItemType Directory -Path $g.Source)
+          Set-Content -LiteralPath (Join-Path $g.Source 'de-fuera.txt') 'real'
+        }
+        $script:uncovered = $true
+      }
+      [void](Restore-ColumniaAppData -Guard $g -TimeoutSeconds 5)
+      "descubierta=$([bool]$script:uncovered)"`);
+    assert.ok(run.ok, run.output);
+    // The folder itself is never moved, so the other layer is never exposed.
+    assert.match(run.output, /descubierta=False/);
+    assert.equal(readFileSync(store(root), "utf8"), "original");
+    assert.deepEqual(readdirSync(join(root, "appdata")), ["app.columnia.desktop"]);
+    assert.deepEqual(readdirSync(join(root, "appdata", "app.columnia.desktop")), ["catalog.json"]);
+    assert.deepEqual(readdirSync(join(root, "temp")), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("reintenta si algo escribe durante la restauración", () => {
+  const root = scratch();
+  try {
+    const run = runGuard(root, `
+      $g = Backup-ColumniaAppData
+      $writer = [powershell]::Create().AddScript('param($folder) $end = [DateTime]::UtcNow.AddMilliseconds(1500); while ([DateTime]::UtcNow -lt $end) { [void][IO.Directory]::CreateDirectory($folder); try { [IO.File]::WriteAllText("$folder\\session.active", "x") } catch { }; Start-Sleep -Milliseconds 10 }').AddArgument($g.Source)
+      $writing = $writer.BeginInvoke()
+      Start-Sleep -Milliseconds 300
+      [void](Restore-ColumniaAppData -Guard $g)
+      "terminado=$($writing.IsCompleted)"`);
+    assert.ok(run.ok, run.output);
+    assert.match(run.output, /terminado=True/);
+    assert.equal(readFileSync(store(root), "utf8"), "original");
+    assert.deepEqual(readdirSync(join(root, "appdata", "app.columnia.desktop")), ["catalog.json"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("no restaura mientras quede viva una Columnia de src-tauri\\target", () => {
+  const root = scratch();
+  const debug = join(root, "src-tauri", "target", "debug");
+  mkdirSync(debug, { recursive: true });
+  copyFileSync(join(process.env.SystemRoot, "System32", "PING.EXE"), join(debug, "columnia.exe"));
+  try {
+    const run = runGuard(root, `
+      $g = Backup-ColumniaAppData
+      Set-Content -LiteralPath '${store(root)}' 'sintetico'
+      $app = Start-Process '${join(debug, "columnia.exe")}' -ArgumentList '-n','60','127.0.0.1' -PassThru -WindowStyle Hidden
+      try {
+        try { [void](Restore-ColumniaAppData -Guard $g -TimeoutSeconds 1); 'restaurado' } catch { $_.Exception.Message }
+        "copia=$(Test-Path -LiteralPath $g.Backup) dato=$(Get-Content -LiteralPath '${store(root)}')"
+      }
+      finally { Stop-Process -Id $app.Id -Force; $app.WaitForExit() }
+      [void](Restore-ColumniaAppData -Guard $g)`);
+    assert.ok(run.ok, run.output);
+    assert.match(run.output, /sigue abierta.*La copia original sigue en.*copia=True dato=sintetico/s);
+    assert.equal(readFileSync(store(root), "utf8"), "original");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 test("una ejecución sin restaurar bloquea la siguiente copia (OPS-06)", () => {
   const root = scratch();
   try {
