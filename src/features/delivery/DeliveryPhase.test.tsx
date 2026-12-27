@@ -491,9 +491,9 @@ describe("señales de datos personales en Entregar", () => {
   });
 
   it("diseña el informe y lo crea solo con la copia Parquet que lo pidió", async () => {
-    const design: ReportDesign = { template: "summary", metric: { kind: "rows" }, date: null, categories: ["estado"], tableColumns: ["estado"] };
+    const design: ReportDesign = { template: "summary", metric: { kind: "rows" }, date: null, categories: ["estado"], otherMetrics: [], tableColumns: ["estado"] };
     vi.spyOn(bridge, "getReportPreview").mockResolvedValue({
-      design, width: 1280, height: 720, visuals: [], unavailable: null,
+      design, width: 1280, height: 720, visuals: [], unavailable: null, leftOut: [],
       options: { measures: [], dates: [], categories: ["estado"], textDates: [], textNumbers: [] },
     });
     const openCopy = vi.spyOn(bridge, "openLastExportInPowerBi").mockResolvedValue(false);

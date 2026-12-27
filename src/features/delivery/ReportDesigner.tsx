@@ -8,6 +8,7 @@ import {
   type ReportPoint,
   type ReportPreview,
   type ReportRequest,
+  type ReportTemplate,
   type ReportVisual,
 } from "../../bridge";
 import { errorMessage } from "../../bridge/errors";
@@ -34,7 +35,16 @@ interface ReportDesignerProps {
   onClose: () => void;
 }
 
-const MAX_CATEGORIES = 2;
+/** Charts of categories each page holds. */
+const CATEGORY_SLOTS: Record<ReportTemplate, number> = { summary: 4, evolution: 1, categories: 2, detail: 2 };
+/** Each list has its own name: four equal ones could not be told apart. */
+const CATEGORY_LABELS = ["Comparar por", "Y también por", "Tercera columna", "Cuarta columna"];
+/** Below this width a card gives more room to the names of its bars. */
+const NARROW_CARD = 500;
+/** Below this height the key of a ring goes beside it. */
+const LOW_CARD = 280;
+/** Columns the page leaves out that are named before counting the rest. */
+const NAMED_COLUMNS = 6;
 /** Above this height a filter shows its values; below, it is a drop-down list. */
 const SLICER_LIST_HEIGHT = 120;
 /** Few columns carry their own figure; more than these need the scale instead. */
@@ -86,19 +96,23 @@ export function ReportDesigner({ design, onUse, onClose }: ReportDesignerProps) 
       { kind: "average", column },
     ]),
   ];
-  const categories = preview?.design.categories ?? [];
+  // What was asked for, not what the page kept: a page with fewer charts, or a
+  // second change made while the first loads, must not lose the rest.
+  const chosen = request.categories ?? preview?.design.categories ?? [];
   // As text, Power BI can neither add a column up nor place it in time.
   const textColumns = [...(preview?.options.textDates ?? []), ...(preview?.options.textNumbers ?? [])];
   const usesMetric = request.template !== "detail";
   const usesDate = request.template === "summary" || request.template === "evolution";
-  // Evolución only has room for one chart of categories.
-  const categorySlots = request.template === "evolution" ? 1 : MAX_CATEGORIES;
+  const categorySlots = CATEGORY_SLOTS[request.template];
+  const categories = chosen.slice(0, categorySlots);
+  const leftOut = preview?.leftOut ?? [];
   const canUse = status.kind === "ready" && preview !== null && preview.unavailable === null;
 
   function chooseCategory(slot: number, column: string) {
-    const next = [...categories];
-    if (column === "") next.splice(slot, 1);
-    else next[slot] = column;
+    const next = column === ""
+      // Without this the first hidden column would take the place just emptied.
+      ? categories.filter((_column, index) => index !== slot)
+      : [...chosen.slice(0, slot), column, ...chosen.slice(slot + 1).filter((other) => other !== column)];
     setRequest({ ...request, categories: next });
   }
 
@@ -161,7 +175,7 @@ export function ReportDesigner({ design, onUse, onClose }: ReportDesignerProps) 
             const filters = request.template === "detail";
             return (
               <label key={slot} className="report-designer__field">
-                {slot === 0 ? (filters ? "Filtrar por" : "Comparar por") : "Y también por"}
+                {slot === 0 && filters ? "Filtrar por" : CATEGORY_LABELS[slot]}
                 <select value={categories[slot] ?? ""} onChange={(event) => chooseCategory(slot, event.target.value)}>
                   <option value="">Ninguna</option>
                   {offered.map((column) => <option key={column} value={column}>{column}</option>)}
@@ -178,7 +192,7 @@ export function ReportDesigner({ design, onUse, onClose }: ReportDesignerProps) 
             </p>
           )}
         </form>
-        <section className="report-designer__stage" aria-labelledby="report-preview-title" aria-busy={status.kind === "loading"}>
+        <section className="report-designer__stage" aria-labelledby="report-preview-title" aria-busy={status.kind === "loading"} tabIndex={0}>
           <h3 id="report-preview-title" className="visually-hidden">Vista previa</h3>
           <p className="visually-hidden" role="status">
             {status.kind === "loading" ? "Calculando la vista previa…" : status.kind === "ready" ? "Vista previa lista." : ""}
@@ -201,6 +215,13 @@ export function ReportDesigner({ design, onUse, onClose }: ReportDesignerProps) 
                 ))}
               </div>
             </div>
+          )}
+          {status.kind !== "error" && leftOut.length > 0 && (
+            <p className="report-designer__left-out">
+              {leftOut.length === 1 ? "No sale" : "No salen"} en la página: {leftOut.slice(0, NAMED_COLUMNS).join(", ")}
+              {leftOut.length > NAMED_COLUMNS && ` y ${leftOut.length - NAMED_COLUMNS} más`}.
+              {leftOut.length === 1 ? " La tienes" : " Las tienes"} en los datos de Power BI.
+            </p>
           )}
         </section>
         <footer className="report-designer__footer">
@@ -230,9 +251,14 @@ function Visual({ visual, pageWidth, pageHeight }: { visual: ReportVisual; pageW
     "--height": percent(visual.height, pageHeight),
   } as CSSProperties;
   return (
-    <figure className={`report-visual report-visual--${visual.content.kind}`} style={style}>
+    <figure
+      className={`report-visual report-visual--${visual.content.kind}`}
+      data-narrow={visual.width < NARROW_CARD || undefined}
+      data-low={visual.height < LOW_CARD || undefined}
+      style={style}
+    >
       <figcaption>
-        <strong>{visual.title}</strong>
+        <strong title={visual.title}>{visual.title}</strong>
         {visual.subtitle && <small>{visual.subtitle}</small>}
       </figcaption>
       <VisualContent visual={visual} />
@@ -245,15 +271,19 @@ function VisualContent({ visual }: { visual: ReportVisual }) {
   switch (content.kind) {
     case "header":
       return null;
-    case "card":
-      return <p className="report-card">{chartFigure(content.value, content.format)}</p>;
+    case "card": {
+      const figure = chartFigure(content.value, content.format);
+      return <p className="report-card" style={{ "--length": figure.length } as CSSProperties}>{figure}</p>;
+    }
     case "bars": {
       const values = content.items.map((item) => item.value);
       const largest = Math.max(...values.map(Math.abs), 0) || 1;
+      // Room for the longest figure, so it never squeezes the bar it measures.
+      const room = Math.max(0, ...values.map((value) => chartFigure(value, content.format).length));
       if (values.length === 0) return <p className="report-visual__more">Sin datos</p>;
       return (
         <>
-          <ul className="report-bars">
+          <ul className="report-bars" style={{ "--room": `${room + 1}ch` } as CSSProperties}>
             {content.items.map((item) => (
               <li key={item.label ?? "\0"}>
                 <span className="report-bars__label" title={pointLabel(item.label, false)}>{pointLabel(item.label, false)}</span>
@@ -261,7 +291,7 @@ function VisualContent({ visual }: { visual: ReportVisual }) {
                   <span
                     aria-hidden="true"
                     style={{
-                      "--size": `${(Math.abs(item.value) / largest) * 100}%`,
+                      "--size": Math.abs(item.value) / largest,
                       "--level": `${intensity(item.value, content.lowest, values[0] ?? 0) * 100}%`,
                     } as CSSProperties}
                   />

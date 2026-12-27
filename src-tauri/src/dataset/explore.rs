@@ -705,7 +705,9 @@ fn automatic_categories(
 /// The columns a Power BI report may use and the ones Columnia proposes.
 pub(super) struct ReportColumns {
     pub(super) automatic_categories: Vec<String>,
-    pub(super) automatic_measure: Option<String>,
+    pub(super) automatic_measures: Vec<String>,
+    /// Numbers of few values, which the panel compares instead of measuring.
+    pub(super) numeric_categories: Vec<String>,
     pub(super) automatic_date: Option<String>,
     pub(super) categories: Vec<String>,
     pub(super) measures: Vec<String>,
@@ -742,9 +744,21 @@ pub(super) fn report_columns(
         })
         .map(|column| column.name.clone())
         .collect();
+    let numeric_categories = layout
+        .categories
+        .iter()
+        .map(|(name, _)| name)
+        .filter(|name| numeric(name))
+        .cloned()
+        .collect();
     Ok(ReportColumns {
+        numeric_categories,
         automatic_categories: automatic_categories(plan, layout.categories, category_limit)?,
-        automatic_measure: layout.measures.into_iter().find(|name| numeric(name)),
+        automatic_measures: layout
+            .measures
+            .into_iter()
+            .filter(|name| numeric(name))
+            .collect(),
         automatic_date: layout.date,
         categories: layout.options.categories,
         measures: measures.collect(),

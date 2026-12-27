@@ -9,6 +9,9 @@ const cities = ["Bogotá", "Medellín", "Cali", "Barranquilla", "Santa Cruz de l
 const channels = [["Tienda", 2_100_300.5], ["Web", 1_800_120], ["Teléfono", 640_000]].map(([label, value]) => ({ label: label as string, value: value as number }));
 const quarters = Array.from({ length: 8 }, (_, index) => ({ label: `${2024 + Math.floor(index / 4)} T${index % 4 + 1}`, value: 560_000 + index * 31_000 }));
 
+const categories = [["Electrodomésticos y tecnología", 1_720_400], ["Hogar", 1_130_000], ["Ropa", 820_300], ["Deporte", 560_000], ["Juguetes", 380_700], ["Libros", 210_000], ["Belleza", 139_609]].map(([label, value]) => ({ label: label as string, value: value as number }));
+const payments = [["Tarjeta", 2_400_000], ["Efectivo", 1_300_000], ["Transferencia bancaria", 900_000], ["Contra entrega", 361_009]].map(([label, value]) => ({ label: label as string, value: value as number }));
+
 const exact = { unit: 1, decimals: 0 };
 const thousands = { unit: 1_000, decimals: 0 };
 
@@ -18,11 +21,12 @@ const visual = (id: number, title: string, subtitle: string | null, box: [number
 
 function preview(template: ReportPreview["design"]["template"], visuals: ReportVisual[]): ReportPreview {
   return {
-    design: { template, metric: { kind: "sum", column: "total" }, date: "fecha", categories: ["ciudad", "canal"], tableColumns: ["fecha", "ciudad", "canal", "total"] },
+    design: { template, metric: { kind: "sum", column: "total" }, date: "fecha", categories: ["ciudad", "canal"], otherMetrics: [], tableColumns: ["fecha", "ciudad", "canal", "total"] },
     width: 1280,
     height: 720,
     visuals,
     unavailable: null,
+    leftOut: [],
     options: { measures: ["total"], dates: ["fecha"], categories: ["ciudad", "canal"], textDates: ["alta"], textNumbers: [] },
   };
 }
@@ -33,17 +37,34 @@ const byCity = { kind: "bars", items: cities, moreCount: 3, lowest: 41_000, form
 // A low card shows fewer bars, as the engine decides.
 const fewCities = { ...byCity, items: cities.slice(0, 5), moreCount: 6 };
 
+/** A title of the summary says it all: only the header has a second line. */
+const single = (id: number, title: string, box: [number, number, number, number], content: ReportVisual["content"]) => visual(id, title, null, box, content);
+const decimals = { unit: 1, decimals: 2 };
+
+// The summary holds every measure and category, so it needs more columns than the rest.
+const base = preview("summary", [
+  header("Resumen", "Total, cantidad y precio unitario por mes, ciudad, canal, categoría y método de pago"),
+  single(2, "Filas", [24, 80, 233, 96], { kind: "card", value: 24_300, format: exact }),
+  single(3, "Total", [273, 80, 233, 96], { kind: "card", value: 1_234_567_890, format: exact }),
+  single(4, "Total promedio", [522, 80, 233, 96], { kind: "card", value: 447.91, format: decimals }),
+  single(5, "Total de cantidad", [771, 80, 233, 96], { kind: "card", value: 71_480, format: exact }),
+  single(6, "Precio unitario promedio", [1020, 80, 236, 96], { kind: "card", value: 82.75, format: decimals }),
+  single(7, "Total por mes", [24, 192, 816, 244], { kind: "line", items: months, format: thousands }),
+  single(8, "Total por ciudad", [856, 192, 400, 244], fewCities),
+  single(9, "Total por canal", [24, 452, 400, 244], { kind: "share", items: channels }),
+  single(10, "Total por categoría", [440, 452, 400, 244], { kind: "bars", items: categories.slice(0, 5), moreCount: 2, lowest: 139_609, format: exact }),
+  single(11, "Total por método de pago", [856, 452, 400, 244], { kind: "bars", items: payments, moreCount: 0, lowest: 361_009, format: exact }),
+]);
+const summary: ReportPreview = {
+  ...base,
+  design: { ...base.design, categories: ["ciudad", "canal", "categoria", "metodo_de_pago"], otherMetrics: [{ kind: "sum", column: "cantidad" }, { kind: "average", column: "precio_unitario" }] },
+  leftOut: ["id_pedido", "correo_del_cliente", "alta"],
+  options: { ...base.options, measures: ["total", "cantidad", "precio_unitario"], categories: ["ciudad", "canal", "categoria", "metodo_de_pago"] },
+};
+
 /** The four pages of «Diseñar el informe» with the boxes the engine gives them. */
 export const REPORTS: Record<string, ReportPreview> = {
-  summary: preview("summary", [
-    header("Resumen", "Total por mes, ciudad y canal"),
-    visual(2, "Filas", "Número de filas", [24, 80, 400, 124], { kind: "card", value: 24_300, format: exact }),
-    visual(3, "Total", "Suma", [440, 80, 400, 124], { kind: "card", value: 4_961_009.4, format: exact }),
-    visual(4, "Total promedio", "Promedio", [856, 80, 400, 124], { kind: "card", value: 447.91, format: { unit: 1, decimals: 2 } }),
-    visual(5, "Total por mes", "Suma de cada mes", [24, 220, 800, 230], { kind: "line", items: months, format: thousands }),
-    visual(6, "Total por ciudad", sorted, [24, 466, 800, 230], fewCities),
-    visual(7, "Total por canal", "Parte del total", [840, 220, 416, 476], { kind: "share", items: channels }),
-  ]),
+  summary,
   evolution: preview("evolution", [
     header("Evolución", "Total por mes y ciudad"),
     visual(2, "Total por mes", "Suma de cada mes", [24, 80, 1232, 336], { kind: "line", items: months, format: thousands }),

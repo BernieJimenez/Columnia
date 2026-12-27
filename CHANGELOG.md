@@ -403,12 +403,18 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 - Textos más breves en «Corregir columna por columna», la consulta SQL y las
   confirmaciones; el resultado de aplicar y la versión actual del historial
   destacan más.
+- El «Resumen» del informe de Power BI enseña lo importante en una sola
+  página: hasta cinco cifras, escritas enteras, la evolución por fecha y hasta cuatro
+  comparaciones. Cada gráfico lleva un título de una línea, hay como mucho un
+  anillo y el diálogo dice qué columnas no salen.
+- En los títulos de los informes, los nombres de columna frecuentes en inglés
+  salen en español, y con sus tildes.
 - Los informes de Power BI tienen gráficos más trabajados y nombres más cortos.
-  Cada título dice lo que se ve («Total por ciudad») y, debajo, cómo se calcula
-  («Suma, de mayor a menor»). La página lleva cabecera, fondo y tarjetas; el
-  tiempo se dibuja como área con su escala; las barras muestran su valor y se
-  oscurecen con él, y de 3 a 6 partes de un total se ven como un anillo. La
-  vista previa y Power BI usan los mismos colores.
+  Cada título dice lo que se ve («Total por ciudad») y, salvo en «Resumen»,
+  debajo dice cómo se calcula («Suma, de mayor a menor»). La página lleva
+  cabecera, fondo y tarjetas; el tiempo se dibuja como área con su escala; las
+  barras muestran su valor y se oscurecen con él, y de 3 a 6 partes de un total
+  se ven como un anillo. La vista previa y Power BI usan los mismos colores.
 - La interfaz tiene un acabado nuevo, inspirado en macOS, en todas las pantallas
   y temas: barra lateral flotante y clara, botones en cápsula, menú «Más»
   translúcido con iconos, trabajo en tarjetas, un color por tipo de cambio,

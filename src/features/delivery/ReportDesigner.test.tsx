@@ -16,6 +16,7 @@ const design: ReportDesign = {
   metric: { kind: "sum", column: "total" },
   date: "fecha",
   categories: ["ciudad"],
+  otherMetrics: [],
   tableColumns: ["ciudad", "total"],
 };
 
@@ -51,6 +52,7 @@ function answer(request: ReportRequest): ReportPreview {
     height: 720,
     visuals,
     unavailable: null,
+    leftOut: ["id", "correo"],
     options,
   };
 }
@@ -84,6 +86,8 @@ describe("ReportDesigner", () => {
     expect(figure("Ciudad")).toHaveTextContent("Y 1 más en Power BI");
     expect(figure("Zona")).toHaveTextContent("Todas");
     expect(figure("Vacío")).toHaveTextContent("Sin datos");
+    // What does not fit is said, so nobody takes the page for every column.
+    expect(screen.getByText(/^No salen en la página: id, correo\./)).toBeInTheDocument();
     expect(within(figure("Detalle")).getAllByRole("row")).toHaveLength(3);
     expect(within(figure("Detalle")).getByRole("columnheader", { name: "total" })).toHaveClass("report-table__number");
     // The short name says what is shown; the line below, how it is calculated.
@@ -121,6 +125,23 @@ describe("ReportDesigner", () => {
     expect(preview).toHaveBeenLastCalledWith({
       template: "detail", metric: { kind: "average", column: "edad" }, date: "alta", categories: ["zona"],
     });
+  });
+
+  it("no pierde las categorías del Resumen al retocar una variante con menos huecos", async () => {
+    const preview = vi.spyOn(bridge, "getReportPreview").mockImplementation(async (request) => answer(request));
+    open({ ...design, categories: ["ciudad", "zona", "canal"] });
+    await findFigure("Filas");
+    fireEvent.click(screen.getByRole("radio", { name: /^Comparar categorías/ }));
+    await waitFor(() => expect(screen.queryByLabelText("Tercera columna")).not.toBeInTheDocument());
+    // «canal» was out of sight in third place: it moves up and is not repeated.
+    fireEvent.change(screen.getByLabelText("Comparar por"), { target: { value: "canal" } });
+    fireEvent.click(screen.getByRole("radio", { name: /^Resumen/ }));
+    await waitFor(() => expect(preview).toHaveBeenLastCalledWith(expect.objectContaining({ template: "summary", categories: ["canal", "zona"] })));
+    fireEvent.change(screen.getByLabelText("Tercera columna"), { target: { value: "ciudad" } });
+    // Evolución has one place: leaving it empty does not bring in a hidden column.
+    fireEvent.click(screen.getByRole("radio", { name: /^Evolución/ }));
+    fireEvent.change(screen.getByLabelText("Comparar por"), { target: { value: "" } });
+    await waitFor(() => expect(preview).toHaveBeenLastCalledWith(expect.objectContaining({ template: "evolution", categories: [] })));
   });
 
   it("explica qué le falta a una variante y no deja usarla", async () => {

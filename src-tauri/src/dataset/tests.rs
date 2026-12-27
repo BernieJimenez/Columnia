@@ -25799,7 +25799,10 @@ fn report_preview_proposes_a_summary_without_personal_columns() {
         serde_json::json!({ "kind": "average", "column": "precio" })
     );
     assert_eq!(design["date"], "fecha");
-    assert_eq!(design["categories"], serde_json::json!(["estado", "tipo"]));
+    assert_eq!(
+        design["categories"],
+        serde_json::json!(["estado", "tipo", "habitaciones"])
+    );
     assert!(!design["tableColumns"]
         .as_array()
         .unwrap()
@@ -25809,30 +25812,101 @@ fn report_preview_proposes_a_summary_without_personal_columns() {
     assert_eq!(visuals[0]["title"], "Resumen");
     assert_eq!(
         visuals[0]["subtitle"],
-        "Precio promedio por mes, estado y tipo"
+        "Precio promedio por mes, estado, tipo y habitaciones"
     );
     assert_eq!(visuals[1]["title"], "Filas");
     assert_eq!(visuals[1]["content"]["value"], 8.0);
-    assert_eq!(visuals[2]["title"], "Precio");
-    assert_eq!(visuals[2]["subtitle"], "Suma");
+    assert_eq!(visuals[2]["title"], "Total de precio");
     assert_eq!(visuals[2]["content"]["value"], 3600.0);
     assert_eq!(visuals[3]["title"], "Precio promedio");
     assert_eq!(visuals[3]["content"]["value"], 450.0);
     assert_eq!(visuals[4]["title"], "Precio promedio por mes");
-    assert_eq!(visuals[4]["subtitle"], "Promedio de cada mes");
     assert_eq!(
         visuals[4]["content"]["items"][0],
         serde_json::json!({ "label": "2025-01", "value": 150.0 })
     );
     // Averages by state, largest first: TX 700, CA 400, FL 333.3.
     assert_eq!(visuals[5]["title"], "Precio promedio por estado");
-    assert_eq!(visuals[5]["subtitle"], "Promedio, de mayor a menor");
     assert_eq!(
         visuals[5]["content"]["items"][0],
         serde_json::json!({ "label": "TX", "value": 700.0 })
     );
     // An average is not a whole to split in parts.
-    assert_eq!(visuals[6]["content"]["kind"], "bars");
+    assert!(visuals[1..].iter().all(|visual| {
+        // One line per title: it says on its own what is shown.
+        visual["subtitle"].is_null() && visual["content"]["kind"] != "share"
+    }));
+    // What the page has no place for is named, personal data included.
+    let left_out = value["leftOut"].as_array().unwrap();
+    assert!(left_out.contains(&"id".into()) && left_out.contains(&"correo".into()));
+    assert!(!left_out.contains(&"estado".into()));
+}
+
+/// Dates, four categories and four measures, with the names an English file has.
+fn sales_frame(rows: usize) -> DataFrame {
+    let first = NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
+    let pick = |row: usize, step: usize, values: &[&'static str]| {
+        values[(row * row + row * step) % (values.len() * 2 + 1) % values.len()]
+    };
+    let text = |step: usize, values: &[&'static str]| {
+        (0..rows)
+            .map(|row| pick(row, step, values))
+            .collect::<Vec<_>>()
+    };
+    let quantity = |row: usize| (row * 7 % 9) as i64 + 1;
+    let price = |row: usize| 12.5 + (row * 37 % 480) as f64;
+    df!(
+        "order_id" => (0..rows).map(|row| format!("P-{row:06}")).collect::<Vec<_>>(),
+        "OrderDate" => (0..rows).map(|row| first + chrono::Duration::days(((row * row) % 731) as i64)).collect::<Vec<_>>(),
+        "City" => text(3, &["Bogotá", "Medellín", "Cali", "Barranquilla", "Santa Cruz de la Sierra", "Quito", "Lima", "Cusco"]),
+        "Channel" => text(5, &["Tienda", "Web", "Teléfono"]),
+        "Category" => text(7, &["Hogar", "Tecnología", "Ropa", "Juguetes", "Libros", "Deporte", "Belleza"]),
+        "payment_method" => text(1, &["Tarjeta", "Efectivo", "Transferencia", "Cheque"]),
+        "Sales" => (0..rows).map(|row| price(row) * quantity(row) as f64).collect::<Vec<_>>(),
+        "Quantity" => (0..rows).map(quantity).collect::<Vec<_>>(),
+        "unit_price" => (0..rows).map(price).collect::<Vec<_>>(),
+        "Discount" => (0..rows).map(|row| (row * 13 % 31) as f64 / 100.0).collect::<Vec<_>>(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn report_summary_holds_every_measure_and_category_with_titles_in_spanish() {
+    let value = report_preview_value(
+        &sales_frame(600),
+        serde_json::json!({ "template": "summary" }),
+    );
+    let titles = value["visuals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|visual| visual["title"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        titles,
+        [
+            "Resumen",
+            "Filas",
+            "Total de ventas",
+            "Total de cantidad",
+            "Precio unitario promedio",
+            "Descuento promedio",
+            "Ventas por mes",
+            "Ventas por ciudad",
+            "Ventas por canal",
+            "Ventas por categoría",
+            "Ventas por método de pago",
+        ]
+    );
+    // Few units per sale are still units: they are added up, not compared.
+    assert_eq!(
+        value["design"]["otherMetrics"][0],
+        serde_json::json!({ "kind": "sum", "column": "Quantity" })
+    );
+    let shares = value["visuals"].as_array().unwrap().iter();
+    let shares = shares.filter(|visual| visual["content"]["kind"] == "share");
+    assert_eq!(shares.count(), 1, "un solo anillo por página");
+    assert_eq!(value["leftOut"], serde_json::json!(["order_id"]));
 }
 
 #[test]
@@ -25865,7 +25939,7 @@ fn report_names_are_short_and_a_ring_only_shows_few_parts_of_a_whole() {
     let dated = frame
         .hstack(&[Series::new("fecha".into(), (0..60).map(day).collect::<Vec<_>>()).into_column()])
         .unwrap();
-    let kind = |metric: serde_json::Value| {
+    let has_ring = |metric: serde_json::Value| {
         report_preview_value(
             &dated,
             serde_json::json!({
@@ -25874,19 +25948,38 @@ fn report_names_are_short_and_a_ring_only_shows_few_parts_of_a_whole() {
         )["visuals"]
             .as_array()
             .unwrap()
-            .last()
-            .unwrap()["content"]["kind"]
-            .clone()
+            .iter()
+            .any(|visual| visual["content"]["kind"] == "share")
     };
-    assert_eq!(kind(serde_json::json!({ "kind": "rows" })), "share");
-    assert_eq!(
-        kind(serde_json::json!({ "kind": "sum", "column": "IVA_total" })),
-        "share"
-    );
-    assert_eq!(
-        kind(serde_json::json!({ "kind": "average", "column": "IVA_total" })),
-        "bars"
-    );
+    assert!(has_ring(serde_json::json!({ "kind": "rows" })));
+    assert!(has_ring(
+        serde_json::json!({ "kind": "sum", "column": "IVA_total" })
+    ));
+    assert!(!has_ring(
+        serde_json::json!({ "kind": "average", "column": "IVA_total" })
+    ));
+}
+
+fn assert_boxes_fit(value: &serde_json::Value, case: &str) {
+    let boxes = value["visuals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|visual| ["x", "y", "width", "height"].map(|key| visual[key].as_u64().unwrap()))
+        .collect::<Vec<_>>();
+    assert!(!boxes.is_empty(), "{case}");
+    for (index, [x, y, width, height]) in boxes.iter().enumerate() {
+        assert!(x + width <= 1280 && y + height <= 720, "{case}: {boxes:?}");
+        for [left, top, other_width, other_height] in &boxes[index + 1..] {
+            assert!(
+                x + width <= *left
+                    || left + other_width <= *x
+                    || y + height <= *top
+                    || top + other_height <= *y,
+                "{case}: {boxes:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -25900,32 +25993,194 @@ fn report_visuals_stay_inside_the_page_and_never_overlap() {
                 &explore_frame(),
                 serde_json::json!({ "template": template, "metric": metric }),
             );
-            let boxes = value["visuals"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|visual| {
-                    ["x", "y", "width", "height"].map(|key| visual[key].as_u64().unwrap())
-                })
-                .collect::<Vec<_>>();
-            assert!(!boxes.is_empty());
-            for (index, [x, y, width, height]) in boxes.iter().enumerate() {
-                assert!(
-                    x + width <= 1280 && y + height <= 720,
-                    "{template}: {boxes:?}"
+            assert_boxes_fit(&value, template);
+        }
+    }
+}
+
+#[test]
+fn report_key_figures_are_whole_to_the_last_digit() {
+    let directory = tempfile::tempdir().unwrap();
+    for (each, whole, size) in [
+        (7_564_055.5, 30_256_222.0, "30D"),
+        (308_641_972.5, 1_234_567_890.0, "23D"),
+    ] {
+        let frame =
+            df!("ventas" => [each, each + 1.0, each - 1.0, each], "costo" => [each, 1.0, 2.0, 3.0])
+                .unwrap();
+        let value = report_preview_value(
+            &frame,
+            serde_json::json!({
+                "template": "summary", "metric": { "kind": "sum", "column": "ventas" },
+            }),
+        );
+        let card = &value["visuals"][2];
+        assert_eq!(card["title"], "Total de ventas");
+        assert_eq!(card["content"]["value"], whole);
+        assert_eq!(
+            card["content"]["format"],
+            serde_json::json!({ "unit": 1, "decimals": 0 })
+        );
+        let export = directory.path().join(format!("{size}.parquet"));
+        write_parquet(&frame, &export);
+        let design = report_design(value["design"].clone());
+        let project = power_bi_report::write_report_project(&export, &design).unwrap();
+        let visual = project
+            .parent()
+            .unwrap()
+            .join("Informe.Report/definition/pages/pagina1/visuals/visual03/visual.json");
+        let visual: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(visual).unwrap()).unwrap();
+        let labels = &visual["visual"]["objects"]["labels"][0]["properties"];
+        assert_eq!(
+            labels["labelDisplayUnits"]["expr"]["Literal"]["Value"],
+            "1D"
+        );
+        assert_eq!(labels["fontSize"]["expr"]["Literal"]["Value"], size);
+    }
+}
+
+#[test]
+fn report_reads_each_number_by_its_name() {
+    let rows = 400_usize;
+    let frame = df!(
+        "ciudad" => (0..rows).map(|row| ["Cali", "Lima", "Quito"][row % 3]).collect::<Vec<_>>(),
+        // Unique, with gaps: a reference, though its name says «venta».
+        "folio_venta" => (0..rows).map(|row| 5_001 + (row + row / 9) as i64).collect::<Vec<_>>(),
+        "año_venta" => (0..rows).map(|row| 2_022 + (row / 7 % 3) as i64).collect::<Vec<_>>(),
+        "inventario" => (0..rows).map(|row| (row * 7 % 90) as i64).collect::<Vec<_>>(),
+        "precio_venta" => (0..rows).map(|row| (row * 11 % 97) as f64 + 0.5).collect::<Vec<_>>(),
+        "cantidad" => (0..rows).map(|row| (row * 5 % 9) as i64 + 1).collect::<Vec<_>>(),
+        "importe" => (0..rows).map(|row| (row * 13 % 301) as f64 + 0.25).collect::<Vec<_>>(),
+        "zip" => (0..rows).map(|row| 760 + (row * 17 % 83) as i64).collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let value = report_preview_value(&frame, serde_json::json!({ "template": "summary" }));
+    let design = &value["design"];
+    // Money first, then units; prices and stock are averaged; codes, left out.
+    assert_eq!(
+        design["metric"],
+        serde_json::json!({ "kind": "sum", "column": "importe" })
+    );
+    assert_eq!(
+        design["otherMetrics"],
+        serde_json::json!([
+            { "kind": "sum", "column": "cantidad" },
+            { "kind": "average", "column": "inventario" },
+            { "kind": "average", "column": "precio_venta" },
+        ])
+    );
+    assert_eq!(
+        design["categories"],
+        serde_json::json!(["ciudad", "año_venta"])
+    );
+    assert_eq!(value["leftOut"], serde_json::json!(["folio_venta", "zip"]));
+    assert_eq!(
+        value["visuals"][0]["subtitle"],
+        "Importe por ciudad y año venta"
+    );
+}
+
+#[test]
+fn report_summary_never_compares_a_column_with_itself_nor_hides_an_empty_date() {
+    let rows = 300_usize;
+    let frame = df!(
+        "ciudad" => (0..rows).map(|row| ["Cali", "Lima", "Quito"][row % 3]).collect::<Vec<_>>(),
+        "valoracion" => (0..rows).map(|row| (row * 7 % 5) as i64 + 1).collect::<Vec<_>>(),
+        "entrega" => vec![None::<NaiveDate>; rows],
+    )
+    .unwrap();
+    let value = report_preview_value(
+        &frame,
+        serde_json::json!({
+            "template": "summary", "metric": { "kind": "average", "column": "valoracion" },
+        }),
+    );
+    assert_eq!(value["design"]["categories"], serde_json::json!(["ciudad"]));
+    assert_eq!(value["leftOut"], serde_json::json!(["entrega"]));
+}
+
+#[test]
+fn report_summary_fills_the_page_whatever_columns_there_are() {
+    let frame = sales_frame(400);
+    let categories = ["City", "Channel", "Category", "payment_method"];
+    for dated in [true, false] {
+        for count in 0..=categories.len() {
+            for measures in [&[][..], &["Sales"], &["Sales", "unit_price", "Discount"]] {
+                let mut columns = vec!["order_id"];
+                columns.extend(dated.then_some("OrderDate"));
+                columns.extend(&categories[..count]);
+                columns.extend(measures);
+                let frame = frame.select(columns.iter().copied()).unwrap();
+                let value =
+                    report_preview_value(&frame, serde_json::json!({ "template": "summary" }));
+                let case = format!("{columns:?}");
+                assert!(value["unavailable"].is_null(), "{case}");
+                assert_boxes_fit(&value, &case);
+                // No holes: the charts reach the bottom and the right edge.
+                let visuals = value["visuals"].as_array().unwrap();
+                let edge = |origin: &str, size: &str| {
+                    let ends = visuals[1..]
+                        .iter()
+                        .filter(|visual| visual["content"]["kind"] != "card");
+                    ends.map(|visual| {
+                        visual[origin].as_u64().unwrap() + visual[size].as_u64().unwrap()
+                    })
+                    .max()
+                    .unwrap()
+                };
+                assert_eq!(edge("x", "width"), 1256, "{case}");
+                let last_card = visuals
+                    .iter()
+                    .rfind(|visual| visual["content"]["kind"] == "card");
+                let last_card = last_card.unwrap();
+                assert_eq!(
+                    last_card["x"].as_u64().unwrap() + last_card["width"].as_u64().unwrap(),
+                    1256,
+                    "{case}"
                 );
-                for [left, top, other_width, other_height] in &boxes[index + 1..] {
-                    assert!(
-                        x + width <= *left
-                            || left + other_width <= *x
-                            || y + height <= *top
-                            || top + other_height <= *y,
-                        "{template}: {boxes:?}"
-                    );
-                }
+                assert!(edge("y", "height") >= 694, "{case}");
             }
         }
     }
+}
+
+#[test]
+fn report_summary_project_names_only_fields_of_its_model() {
+    let directory = tempfile::tempdir().unwrap();
+    let frame = sales_frame(300);
+    let export = directory.path().join("ventas.parquet");
+    write_parquet(&frame, &export);
+    let value = report_preview_value(&frame, serde_json::json!({ "template": "summary" }));
+    let project =
+        power_bi_report::write_report_project(&export, &report_design(value["design"].clone()))
+            .expect("proyecto");
+    let folder = project.parent().unwrap();
+    let table =
+        fs::read_to_string(folder.join("Informe.SemanticModel/definition/tables/Datos.tmdl"))
+            .unwrap();
+    let mut fields = 0;
+    for index in 1..=value["visuals"].as_array().unwrap().len() {
+        let path = format!("Informe.Report/definition/pages/pagina1/visuals/visual{index:02}");
+        let text = fs::read_to_string(folder.join(path).join("visual.json")).unwrap();
+        let visual: serde_json::Value = serde_json::from_str(&text).unwrap();
+        for role in visual["visual"]["query"]["queryState"]
+            .as_object()
+            .into_iter()
+            .flat_map(|roles| roles.values())
+        {
+            for projection in role["projections"].as_array().unwrap() {
+                let name = projection["nativeQueryRef"].as_str().unwrap();
+                assert!(
+                    table.contains(&format!("measure '{name}' ="))
+                        || table.contains(&format!("column '{name}'")),
+                    "{name}: {table}"
+                );
+                fields += 1;
+            }
+        }
+    }
+    assert_eq!(fields, 5 + 5 * 2);
 }
 
 #[test]
@@ -26143,6 +26398,14 @@ fn report_projects_to_open_in_power_bi() {
         power_bi_report::write_report_project(&export, &report_design(value["design"].clone()))
             .unwrap();
     }
+    // The whole page with ordinary data, and what the preview draws for it.
+    let sales = sales_frame(24_000);
+    let value = report_preview_value(&sales, serde_json::json!({ "template": "summary" }));
+    fs::write(directory.join("ventas.json"), value.to_string()).unwrap();
+    let export = directory.join("ventas.parquet");
+    write_parquet(&sales, &export);
+    power_bi_report::write_report_project(&export, &report_design(value["design"].clone()))
+        .unwrap();
 }
 
 #[test]

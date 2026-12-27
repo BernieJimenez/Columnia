@@ -3,6 +3,7 @@
 //! data and the project (`.pbip`: PBIR report and TMDL model) is written from
 //! the same plan over the exported Parquet, so both show the same figures.
 
+use super::report_words::{split, words};
 use super::*;
 use chrono::Datelike;
 use std::collections::BTreeMap;
@@ -34,8 +35,13 @@ const CARD_EDGE: &str = "#dbe5e1";
 const INK: &str = "#17272a";
 const INK_SOFT: &str = "#52646a";
 const GRID: &str = "#e1e8e6";
-/// Charts of categories a page holds.
-const MAX_CATEGORIES: usize = 2;
+/// Measures the summary shows beside the main one.
+const MAX_OTHER_METRICS: usize = 3;
+const MAX_CARDS: usize = 5;
+/// Above this width a ring would float in an empty card: bars fill it.
+const MAX_SHARE_WIDTH: u32 = 640;
+/// Longest line that fits beside the name of the page.
+const MAX_HEADER_DETAIL: usize = 110;
 /// Bars the preview draws; Power BI shows the rest by scrolling.
 const PREVIEW_BARS: usize = 8;
 /// The ones that fit in a card lower than this.
@@ -69,6 +75,14 @@ impl ReportTemplate {
         }
     }
 
+    /// Charts of categories the page holds.
+    fn max_categories(self) -> usize {
+        match self {
+            Self::Summary => 4,
+            _ => 2,
+        }
+    }
+
     /// The same in one word, for the band of the page.
     fn heading(self) -> &'static str {
         match self {
@@ -87,6 +101,15 @@ pub enum ReportMetric {
     Rows,
     Sum { column: String },
     Average { column: String },
+}
+
+impl ReportMetric {
+    fn column(&self) -> Option<&String> {
+        match self {
+            Self::Rows => None,
+            Self::Sum { column } | Self::Average { column } => Some(column),
+        }
+    }
 }
 
 /// What the person chose; anything left out is proposed by Columnia.
@@ -110,7 +133,24 @@ pub struct ReportDesign {
     metric: ReportMetric,
     date: Option<String>,
     categories: Vec<String>,
+    /// The rest of the measures, which only the summary shows.
+    #[serde(default)]
+    other_metrics: Vec<ReportMetric>,
     table_columns: Vec<String>,
+}
+
+impl ReportDesign {
+    /// The columns it uses; the date only counts if it is drawn.
+    fn shown_columns(&self, with_date: bool, with_table: bool) -> Vec<&String> {
+        let table = self.table_columns.iter().filter(|_| with_table);
+        std::iter::once(&self.metric)
+            .chain(&self.other_metrics)
+            .filter_map(ReportMetric::column)
+            .chain(self.date.iter().filter(|_| with_date))
+            .chain(&self.categories)
+            .chain(table)
+            .collect()
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -122,6 +162,8 @@ pub struct ReportPreview {
     /// Empty when `unavailable` says what the template lacks.
     visuals: Vec<ReportVisual>,
     unavailable: Option<&'static str>,
+    /// Columns the summary has no place for, so nobody takes it for everything.
+    left_out: Vec<String>,
     options: ReportOptions,
 }
 
@@ -306,8 +348,19 @@ impl Measure {
     fn title(&self) -> String {
         match self {
             Self::Rows => "Filas".to_owned(),
-            Self::Distinct(column) | Self::Sum(column) => sentence_case(column),
+            Self::Distinct(column) => format!("{} (distintos)", sentence_case(column)),
+            Self::Sum(column) => sentence_case(column),
             Self::Average(column) => format!("{} promedio", sentence_case(column)),
+        }
+    }
+
+    /// The name on a figure with no second line: «Total de ventas».
+    fn card_title(&self) -> String {
+        match self {
+            Self::Sum(column) if !words(column).to_lowercase().contains("total") => {
+                format!("Total de {}", in_sentence(column))
+            }
+            _ => self.title(),
         }
     }
 
@@ -318,17 +371,6 @@ impl Measure {
             Self::Sum(_) => "Suma",
             Self::Average(_) => "Promedio",
         }
-    }
-}
-
-/// A column as words: «fecha_venta» reads «fecha venta».
-fn words(column: &str) -> String {
-    let text = column.replace('_', " ");
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if text.is_empty() {
-        column.to_owned()
-    } else {
-        text
     }
 }
 
@@ -409,6 +451,8 @@ struct PlannedVisual {
     y: u32,
     width: u32,
     height: u32,
+    /// The title says it all: no second line, which leaves room for the data.
+    single_title: bool,
     content: PlannedContent,
 }
 
@@ -416,6 +460,7 @@ impl PlannedVisual {
     fn title(&self) -> String {
         match &self.content {
             PlannedContent::Header { title, .. } => (*title).to_owned(),
+            PlannedContent::Card(measure) if self.single_title => measure.card_title(),
             PlannedContent::Card(measure) => measure.title(),
             PlannedContent::Bars { column, measure }
             | PlannedContent::Share { column, measure } => {
@@ -435,13 +480,15 @@ impl PlannedVisual {
     }
 
     fn subtitle(&self) -> Option<String> {
+        if self.single_title {
+            return None;
+        }
         Some(match &self.content {
             PlannedContent::Header { detail, .. } => detail.clone(),
             PlannedContent::Card(measure) => measure.calculation().to_owned(),
             PlannedContent::Bars { measure, .. } => {
                 format!("{}, de mayor a menor", measure.calculation())
             }
-            PlannedContent::Share { .. } => "Parte del total".to_owned(),
             PlannedContent::Columns {
                 period, measure, ..
             }
@@ -449,7 +496,7 @@ impl PlannedVisual {
                 period, measure, ..
             } => format!("{} de cada {}", measure.calculation(), period.label()),
             PlannedContent::Table(_) => "En el orden del archivo".to_owned(),
-            PlannedContent::Slicer(_) => return None,
+            PlannedContent::Slicer(_) | PlannedContent::Share { .. } => return None,
         })
     }
 }
@@ -512,6 +559,7 @@ fn plan_visuals(
             y: BODY_TOP + y,
             width,
             height,
+            single_title: design.template == ReportTemplate::Summary,
             content,
         });
     };
@@ -529,17 +577,6 @@ fn plan_visuals(
         measure: measure.clone(),
     });
     let half = (INNER_WIDTH - GAP) / 2;
-    // A ring where the parts of a whole are few; bars for everything else.
-    let parts = |column: &String| -> Result<PlannedContent, String> {
-        Ok(if is_share(plan, column, &measure)? {
-            PlannedContent::Share {
-                column: column.clone(),
-                measure: measure.clone(),
-            }
-        } else {
-            bars(column)
-        })
-    };
     let covered = {
         let by_date = matches!(
             design.template,
@@ -554,7 +591,7 @@ fn plan_visuals(
         );
         let shown = match design.template {
             ReportTemplate::Evolution => 1,
-            _ => MAX_CATEGORIES,
+            template => template.max_categories(),
         };
         by.extend(
             design
@@ -567,58 +604,31 @@ fn plan_visuals(
     };
     match design.template {
         ReportTemplate::Summary => {
-            let mut cards = vec![Measure::Rows];
-            match &design.metric {
-                ReportMetric::Rows => {
-                    cards.extend(design.categories.iter().cloned().map(Measure::Distinct));
-                }
-                ReportMetric::Sum { column } | ReportMetric::Average { column } => {
-                    cards.push(Measure::Sum(column.clone()));
-                    cards.push(Measure::Average(column.clone()));
-                }
+            const CARD_HEIGHT: u32 = 96;
+            let cards = summary_cards(design);
+            for (x, width, card) in shared_row(vec![1; cards.len()], cards) {
+                place(x, 0, width, CARD_HEIGHT, PlannedContent::Card(card));
             }
-            let count = cards.len() as u32;
-            let width = (INNER_WIDTH - GAP * (count - 1)) / count;
-            const CARD_HEIGHT: u32 = 124;
-            for (index, card) in cards.into_iter().enumerate() {
-                place(
-                    index as u32 * (width + GAP),
-                    0,
-                    width,
-                    CARD_HEIGHT,
-                    PlannedContent::Card(card),
-                );
-            }
+            let rows = summary_charts(design, line, period.as_ref());
             let top = CARD_HEIGHT + GAP;
-            let height = BODY_HEIGHT - top;
-            const SIDE: u32 = 416;
-            let wide = INNER_WIDTH - SIDE - GAP;
-            let first = design.categories.first();
-            let second = design.categories.get(1);
-            match (line, first, second) {
-                (Some(line), Some(first), Some(second)) => {
-                    let upper = (height - GAP) / 2;
-                    place(0, top, wide, upper, line);
-                    place(
-                        0,
-                        top + upper + GAP,
-                        wide,
-                        height - upper - GAP,
-                        bars(first),
-                    );
-                    place(wide + GAP, top, SIDE, height, parts(second)?);
+            let count = rows.len() as u32;
+            let mut ring = false;
+            for (index, (weights, charts)) in rows.into_iter().enumerate() {
+                let height = (BODY_HEIGHT - top - GAP * (count - 1)) / count;
+                let y = top + index as u32 * (height + GAP);
+                for (x, width, mut chart) in shared_row(weights, charts) {
+                    // One ring a page, where the parts of a whole are few.
+                    if let PlannedContent::Bars { column, measure } = &chart {
+                        if !ring && width <= MAX_SHARE_WIDTH && is_share(plan, column, measure)? {
+                            ring = true;
+                            chart = PlannedContent::Share {
+                                column: column.clone(),
+                                measure: measure.clone(),
+                            };
+                        }
+                    }
+                    place(x, y, width, height, chart);
                 }
-                (Some(line), Some(only), None) => {
-                    place(0, top, wide, height, line);
-                    place(wide + GAP, top, SIDE, height, parts(only)?);
-                }
-                (Some(line), None, _) => place(0, top, INNER_WIDTH, height, line),
-                (None, Some(first), Some(second)) => {
-                    place(0, top, wide, height, bars(first));
-                    place(wide + GAP, top, SIDE, height, parts(second)?);
-                }
-                (None, Some(only), None) => place(0, top, INNER_WIDTH, height, bars(only)),
-                (None, None, _) => {}
             }
         }
         ReportTemplate::Evolution => {
@@ -694,8 +704,21 @@ fn plan_visuals(
     }
     let detail = match design.template {
         ReportTemplate::Detail => "Todas las filas, con sus filtros".to_owned(),
-        _ if covered.is_empty() => measure.title(),
-        _ => format!("{} por {}", measure.title(), spoken_list(&covered)),
+        _ => {
+            // A cut that does not fit is left out whole, never half a word.
+            let mut shown = covered.clone();
+            loop {
+                let mut names = shown.clone();
+                if names.len() < covered.len() {
+                    names.push("más".to_owned());
+                }
+                let text = format!("{} por {}", measure.title(), spoken_list(&names));
+                if shown.len() <= 1 || text.chars().count() <= MAX_HEADER_DETAIL {
+                    break text;
+                }
+                shown.pop();
+            }
+        }
     };
     visuals.insert(
         0,
@@ -704,6 +727,7 @@ fn plan_visuals(
             y: 0,
             width: PAGE_WIDTH,
             height: HEADER_HEIGHT,
+            single_title: false,
             content: PlannedContent::Header {
                 title: design.template.heading(),
                 detail,
@@ -711,6 +735,111 @@ fn plan_visuals(
         },
     );
     Ok(Ok(visuals))
+}
+
+/// The boxes of a row: each takes its share of the width, on the same columns.
+fn shared_row<T>(weights: Vec<u32>, contents: Vec<T>) -> Vec<(u32, u32, T)> {
+    let total = weights.iter().sum::<u32>().max(1);
+    let unit = (INNER_WIDTH - GAP * (total - 1)) / total;
+    let mut x = 0;
+    weights
+        .into_iter()
+        .zip(contents)
+        .map(|(weight, content)| {
+            let width = weight * unit + (weight - 1) * GAP;
+            let left = x;
+            x += width + GAP;
+            // The last box takes the pixels the division leaves over.
+            let width = if INNER_WIDTH - left - width < GAP {
+                INNER_WIDTH - left
+            } else {
+                width
+            };
+            (left, width, content)
+        })
+        .collect()
+}
+
+/// The key figures: rows, the main measure and every other one. The second
+/// reading of the main measure, or the distinct values, only fill what is left.
+fn summary_cards(design: &ReportDesign) -> Vec<Measure> {
+    let others = design.other_metrics.iter().map(Measure::from);
+    let room = MAX_CARDS.saturating_sub(1 + others.len());
+    let mut cards = vec![Measure::Rows];
+    match &design.metric {
+        ReportMetric::Rows => {
+            let distinct = design.categories.iter().take(room.min(2)).cloned();
+            cards.extend(distinct.map(Measure::Distinct));
+        }
+        ReportMetric::Sum { column } | ReportMetric::Average { column } if room >= 2 => {
+            cards.push(Measure::Sum(column.clone()));
+            cards.push(Measure::Average(column.clone()));
+        }
+        metric => cards.push(Measure::from(metric)),
+    }
+    cards.extend(others);
+    cards
+}
+
+/// The charts of the summary by rows, with the share of the width of each one.
+///
+/// First the main measure over time and by every category; the other measures
+/// take the places left, so a dataset with few columns still fills the page.
+fn summary_charts(
+    design: &ReportDesign,
+    line: Option<PlannedContent>,
+    period: Option<&(String, Period)>,
+) -> Vec<(Vec<u32>, Vec<PlannedContent>)> {
+    let by = |measure: &Measure| {
+        let measure = measure.clone();
+        design
+            .categories
+            .iter()
+            .map(move |column| PlannedContent::Bars {
+                column: column.clone(),
+                measure: measure.clone(),
+            })
+    };
+    let others = design.other_metrics.iter().map(Measure::from);
+    let others = others.collect::<Vec<_>>();
+    let mut charts = by(&Measure::from(&design.metric)).collect::<Vec<_>>();
+    if let Some((date, period)) = period {
+        charts.extend(others.iter().map(|measure| PlannedContent::Line {
+            date: date.clone(),
+            period: *period,
+            measure: measure.clone(),
+        }));
+    }
+    charts.extend(others.iter().flat_map(by));
+    let dated = line.is_some();
+    // Two rows of three places; the main line takes two of them.
+    charts.truncate(if dated { 4 } else { 6 });
+    let rows: &[&[u32]] = match (dated, charts.len()) {
+        (true, 0) => &[&[1]],
+        (true, 1) => &[&[2, 1]],
+        (true, 2) => &[&[1], &[1, 1]],
+        (true, 3) => &[&[2, 1], &[1, 1]],
+        (true, _) => &[&[2, 1], &[1, 1, 1]],
+        // Without dates or categories the rows themselves are the summary.
+        (false, 0) if design.table_columns.is_empty() => &[],
+        (false, 0) => {
+            charts.push(PlannedContent::Table(design.table_columns.clone()));
+            &[&[1]]
+        }
+        (false, 1) => &[&[1]],
+        (false, 2) => &[&[1, 1]],
+        (false, 3) => &[&[1, 1, 1]],
+        (false, 4) => &[&[1, 1], &[1, 1]],
+        (false, 5) => &[&[1, 1, 1], &[1, 1]],
+        (false, _) => &[&[1, 1, 1], &[1, 1, 1]],
+    };
+    let mut charts = line.into_iter().chain(charts);
+    rows.iter()
+        .map(|weights| {
+            let row = charts.by_ref().take(weights.len()).collect();
+            (weights.to_vec(), row)
+        })
+        .collect()
 }
 
 /// Whether the values of a column are few parts of one whole. An average is not
@@ -898,6 +1027,7 @@ fn preview_content(plan: &LazyFrame, visual: &PlannedVisual) -> Result<VisualCon
         PlannedContent::Header { .. } => VisualContent::Header,
         PlannedContent::Card(measure) => {
             let value = card_value(plan, measure)?;
+            // Whole, to the last digit: a key figure is never shortened.
             VisualContent::Card {
                 value,
                 format: FigureFormat::full(value.into_iter()),
@@ -981,15 +1111,114 @@ fn preview_content(plan: &LazyFrame, visual: &PlannedVisual) -> Result<VisualCon
     })
 }
 
-/// Names that say «add me up»; any other number (an age, a price) is averaged.
-fn adds_up(column: &str) -> bool {
-    let name = column.to_lowercase();
-    [
-        "total", "importe", "monto", "venta", "cantidad", "ingreso", "gasto", "coste", "costo",
-        "unidades", "amount", "sales", "quantity", "revenue",
-    ]
-    .iter()
-    .any(|word| name.contains(word))
+/// How a number is read, by the words of its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum NumberKind {
+    /// Money: what a summary is usually about.
+    Amount,
+    /// Units: also added up.
+    Count,
+    /// An age, a price or a score is averaged.
+    Level,
+    /// A year, a reference or a place: no arithmetic says anything.
+    Label,
+}
+
+fn number_kind(column: &str) -> NumberKind {
+    let names = split(column);
+    let is = |list: &[&str]| names.iter().any(|name| list.contains(&name.as_str()));
+    // By its beginning, so «ventas» and «totalventas» count, but not «inventario».
+    let starts = |list: &[&str]| {
+        names
+            .iter()
+            .any(|name| list.iter().any(|word| name.starts_with(word)))
+    };
+    if is(&[
+        "año",
+        "anio",
+        "ano",
+        "year",
+        "mes",
+        "month",
+        "dia",
+        "día",
+        "day",
+        "semana",
+        "week",
+        "trimestre",
+        "quarter",
+        "id",
+        "folio",
+        "codigo",
+        "código",
+        "code",
+        "zip",
+        "cp",
+        "postal",
+        "lat",
+        "lon",
+        "lng",
+        "latitud",
+        "longitud",
+        "latitude",
+        "longitude",
+    ]) {
+        return NumberKind::Label;
+    }
+    let total = starts(&["total"]);
+    let relative = is(&[
+        "precio",
+        "price",
+        "unitario",
+        "unit",
+        "medio",
+        "media",
+        "promedio",
+        "average",
+        "avg",
+        "tasa",
+        "rate",
+        "porcentaje",
+        "percent",
+        "percentage",
+        "pct",
+        "margen",
+        "margin",
+    ]);
+    if relative && !total {
+        NumberKind::Level
+    } else if starts(&["cantidad", "unidades", "quantity", "units"]) {
+        NumberKind::Count
+    } else if total
+        || starts(&[
+            "importe",
+            "monto",
+            "venta",
+            "ingreso",
+            "gasto",
+            "coste",
+            "costo",
+            "factura",
+            "amount",
+            "sale",
+            "revenue",
+            "profit",
+            "beneficio",
+        ])
+    {
+        NumberKind::Amount
+    } else {
+        NumberKind::Level
+    }
+}
+
+fn natural_metric(column: &str) -> ReportMetric {
+    let column = column.to_owned();
+    if number_kind(&column) < NumberKind::Level {
+        ReportMetric::Sum { column }
+    } else {
+        ReportMetric::Average { column }
+    }
 }
 
 /// The preview of a request over the prepared data, with every choice resolved.
@@ -998,7 +1227,9 @@ pub(super) fn report_preview(
     profile: &DatasetProfile,
     request: ReportRequest,
 ) -> Result<ReportPreview, String> {
-    let offered = explore::report_columns(&plan, profile, MAX_CATEGORIES)?;
+    let most = request.template.max_categories();
+    let summary = request.template == ReportTemplate::Summary;
+    let offered = explore::report_columns(&plan, profile, most + MAX_OTHER_METRICS)?;
     let check = |options: &[String], column: &String| {
         if options.contains(column) {
             Ok(())
@@ -1008,6 +1239,21 @@ pub(super) fn report_preview(
             ))
         }
     };
+    // «Unidades», from 1 to 9, is added up: it is no category.
+    let counted = |column: &String| {
+        offered.numeric_categories.contains(column) && number_kind(column) < NumberKind::Level
+    };
+    let mut measures = offered.automatic_measures.clone();
+    measures.extend(
+        offered
+            .numeric_categories
+            .iter()
+            .filter(|column| counted(column))
+            .cloned(),
+    );
+    measures.retain(|column| number_kind(column) != NumberKind::Label);
+    // What most people look for goes first: money, then units, then the rest.
+    measures.sort_by_key(|column| number_kind(column));
     let metric = match request.metric {
         Some(metric) => {
             if let ReportMetric::Sum { column } | ReportMetric::Average { column } = &metric {
@@ -1015,22 +1261,15 @@ pub(super) fn report_preview(
             }
             metric
         }
-        None => match offered.automatic_measure {
-            Some(column) if adds_up(&column) => ReportMetric::Sum { column },
-            Some(column) => ReportMetric::Average { column },
-            None => ReportMetric::Rows,
-        },
+        None => measures
+            .first()
+            .map_or(ReportMetric::Rows, |column| natural_metric(column)),
     };
     if let Some(date) = request.date.as_ref() {
         check(&offered.dates, date)?;
     }
     let categories = match request.categories {
         Some(chosen) => {
-            if chosen.len() > MAX_CATEGORIES {
-                return Err(format!(
-                    "Elige como máximo {MAX_CATEGORIES} columnas para comparar."
-                ));
-            }
             for column in &chosen {
                 check(&offered.categories, column)?;
             }
@@ -1040,9 +1279,37 @@ pub(super) fn report_preview(
                     unique.push(column);
                 }
             }
+            // The summary compares more columns than the other pages: coming
+            // from it, they keep the first ones.
+            unique.truncate(most);
             unique
         }
-        None => offered.automatic_categories,
+        None => {
+            let mut proposed = offered.automatic_categories;
+            proposed.retain(|column| {
+                let named = split(column);
+                // The line already tells the months; «valoración» by itself tells nothing.
+                let is_period = offered.automatic_date.is_some()
+                    && matches!(
+                        named.as_slice(),
+                        [only] if ["mes", "month", "año", "anio", "year"].contains(&only.as_str())
+                    );
+                !counted(column) && !is_period && Some(column) != metric.column()
+            });
+            proposed.truncate(most);
+            proposed
+        }
+    };
+    let other_metrics = if summary {
+        let measured = metric.column();
+        measures
+            .iter()
+            .filter(|column| Some(*column) != measured && !categories.contains(column))
+            .take(MAX_OTHER_METRICS)
+            .map(|column| natural_metric(column))
+            .collect()
+    } else {
+        Vec::new()
     };
     let table_columns = profile
         .columns
@@ -1060,11 +1327,29 @@ pub(super) fn report_preview(
         metric,
         date: request.date.or(offered.automatic_date),
         categories,
+        other_metrics,
         table_columns,
     };
     let (planned, unavailable) = match plan_visuals(&plan, &design)? {
         Ok(planned) => (planned, None),
         Err(reason) => (Vec::new(), Some(reason)),
+    };
+    let left_out = if summary && unavailable.is_none() {
+        let shows_table = planned
+            .iter()
+            .any(|visual| matches!(visual.content, PlannedContent::Table(_)));
+        let shows_date = planned
+            .iter()
+            .any(|visual| matches!(visual.content, PlannedContent::Line { .. }));
+        let shown = design.shown_columns(shows_date, shows_table);
+        profile
+            .columns
+            .iter()
+            .filter(|column| column.name != "_cambios" && !shown.contains(&&column.name))
+            .map(|column| column.name.clone())
+            .collect()
+    } else {
+        Vec::new()
     };
     let visuals = planned
         .into_iter()
@@ -1083,6 +1368,7 @@ pub(super) fn report_preview(
         })
         .collect::<Result<Vec<_>, String>>()?;
     Ok(ReportPreview {
+        left_out,
         design,
         width: PAGE_WIDTH,
         height: PAGE_HEIGHT,
@@ -1482,12 +1768,15 @@ fn container(visual: &PlannedVisual) -> serde_json::Value {
             "padding": [{ "properties": { "left": literal("20D"), "top": literal("10D") } }],
         });
     }
+    let low_card = visual.single_title && matches!(visual.content, PlannedContent::Card(_));
     let mut container = json!({
         "title": [{ "properties": {
             "show": shown(true),
             "text": text_literal(&visual.title()),
+            // A second line would push the figure out of a low card.
+            "titleWrap": shown(false),
             "fontColor": solid(INK),
-            "fontSize": literal("13D"),
+            "fontSize": literal(if low_card { "12D" } else { "13D" }),
             "bold": shown(true),
         } }],
         "background": [{ "properties": { "show": shown(true), "color": solid(CARD_COLOR), "transparency": literal("0D") } }],
@@ -1513,6 +1802,16 @@ fn figure_properties(format: FigureFormat) -> serde_json::Value {
         "labelDisplayUnits": literal(&format!("{}D", format.unit)),
         "labelPrecision": literal(&format!("{}L", format.decimals)),
     })
+}
+
+/// Points of a key figure: a long one gets smaller so that all of it fits.
+fn card_font_size(value: Option<f64>, format: FigureFormat) -> usize {
+    let digits = value.map_or(0, |value| {
+        format!("{:.*}", usize::from(format.decimals), value.abs()).len()
+    });
+    // One separator every three digits, and the sign.
+    let length = digits + digits.saturating_sub(1) / 3 + 1;
+    (330 / length.max(1)).clamp(12, 30)
 }
 
 /// One visual of the page as a PBIR `visual.json`. `shown` is what the preview
@@ -1599,10 +1898,10 @@ fn visual_document(
                 ] }] } }] },
             })
         }
-        (PlannedContent::Card(measure), VisualContent::Card { format, .. }) => {
+        (PlannedContent::Card(measure), VisualContent::Card { value, format }) => {
             let mut labels = figure_properties(*format);
             labels["color"] = solid(BAR_HIGH);
-            labels["fontSize"] = literal("30D");
+            labels["fontSize"] = literal(&format!("{}D", card_font_size(*value, *format)));
             json!({
                 "visualType": "card",
                 "query": { "queryState": { "Values": {
@@ -1651,7 +1950,9 @@ fn visual_document(
             sorted("Measure", model.measure_name(measure), "Descending"),
             json!({
                 "legend": [{ "properties": {
-                    "show": on(), "position": text_literal("Bottom"), "showTitle": off(),
+                    "show": on(), "showTitle": off(),
+                    // Below the ring there is no room for it in a low card.
+                    "position": text_literal(if visual.height < LOW_CARD { "RightCenter" } else { "Bottom" }),
                     "labelColor": solid(INK), "fontSize": literal("10D"),
                 } }],
                 "labels": [{ "properties": {
@@ -1820,14 +2121,13 @@ fn project_files(
     let schema = plan
         .collect_schema()
         .map_err(|error| format!("No se pudo leer la copia exportada: {error}"))?;
-    if design.categories.len() > MAX_CATEGORIES || design.table_columns.len() > MAX_TABLE_COLUMNS {
+    if design.categories.len() > design.template.max_categories()
+        || design.other_metrics.len() > MAX_OTHER_METRICS
+        || design.table_columns.len() > MAX_TABLE_COLUMNS
+    {
         return Err("El diseño del informe no es válido.".to_owned());
     }
-    let measured = match &design.metric {
-        ReportMetric::Rows => None,
-        ReportMetric::Sum { column } | ReportMetric::Average { column } => Some(column),
-    };
-    for column in design.categories.iter().chain(&design.date).chain(measured) {
+    for column in design.shown_columns(true, false) {
         if !schema.contains(column) {
             return Err(format!(
                 "La columna '{column}' no está en la copia exportada. Vuelve a diseñar el informe."

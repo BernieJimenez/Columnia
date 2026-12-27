@@ -35,7 +35,7 @@ test("diseña un informe de Power BI, accesible y sin recortes en cada variante"
   const dialog = page.getByRole("dialog", { name: "Diseñar el informe" });
   const violations: string[] = [];
 
-  for (const [width, height] of [[1280, 800], [1920, 1032], [320, 720]] as const) {
+  for (const [width, height] of [[1280, 800], [1920, 1032], [900, 640], [320, 720]] as const) {
     await page.setViewportSize({ width, height });
     for (const variant of VARIANTS) {
       const label = `${variant} · ${width} px`;
@@ -49,6 +49,14 @@ test("diseña un informe de Power BI, accesible y sin recortes en cada variante"
         for (const figure of root.querySelectorAll<HTMLElement>(".report-visual")) {
           if (figure.scrollHeight > figure.clientHeight + 1) problems.push(`«${figure.querySelector("figcaption strong")?.textContent}» se recorta`);
         }
+        // A key figure that lost a digit would read as another number.
+        for (const figure of root.querySelectorAll<HTMLElement>(".report-card")) {
+          const text = document.createRange();
+          text.selectNodeContents(figure);
+          const card = figure.getBoundingClientRect();
+          const { left, right } = text.getBoundingClientRect();
+          if (left < card.left - 1 || right > card.right + 1) problems.push(`«${figure.textContent}» no cabe a lo ancho`);
+        }
         return problems;
       });
       expect(clipped, label).toEqual([]);
@@ -60,6 +68,7 @@ test("diseña un informe de Power BI, accesible y sin recortes en cada variante"
   await page.setViewportSize({ width: 1280, height: 800 });
   await dialog.getByRole("radio", { name: /^Resumen/ }).check();
   await expect(dialog.getByRole("region", { name: "Vista previa" })).toHaveAttribute("aria-busy", "false");
+  await expect(dialog.getByText("No salen en la página")).toBeVisible();
   await dialog.getByRole("button", { name: "Usar este diseño" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText("Resumen · Suma de total")).toBeVisible();

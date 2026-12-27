@@ -59,6 +59,12 @@ Producto
   dice cómo se calcula. El tiempo es un área desde cero; las categorías, barras
   con su valor, de claro a oscuro; un anillo solo si un total tiene de 3 a 6
   partes, nunca con un promedio.
+  «Resumen» enseña todo lo importante en una sola página: hasta cinco cifras
+  arriba y dos filas de gráficos, con hasta cuatro categorías. Sus títulos van
+  en una línea, sin subtítulo (solo la cabecera lo tiene), y hay como mucho un
+  anillo. Si una columna no cabe, el diálogo la nombra.
+  En los títulos de las cuatro variantes, los nombres de columna frecuentes en
+  inglés salen en español y con tildes («region», «región»).
 - La barra superior es la única que nombra el dataset activo; las etapas no
   repiten el archivo en su cabecera, salvo Cargar, donde es lo que se elige.
 - Los estados de la barra superior (motor, guardado) son texto con un punto de

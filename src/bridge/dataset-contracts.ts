@@ -721,6 +721,8 @@ export interface ReportDesign {
   metric: ReportMetric;
   date: string | null;
   categories: string[];
+  /** The rest of the measures, which only the summary shows. */
+  otherMetrics: ReportMetric[];
   tableColumns: string[];
 }
 
@@ -766,6 +768,8 @@ export interface ReportPreview {
   /** Empty when `unavailable` says what the template lacks. */
   visuals: ReportVisual[];
   unavailable: string | null;
+  /** Columns the summary has no place for. */
+  leftOut: string[];
   options: ReportOptions;
 }
 

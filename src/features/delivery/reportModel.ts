@@ -2,7 +2,7 @@ import type { FigureFormat, ReportDesign, ReportMetric, ReportPoint, ReportTempl
 import { formatNumber } from "../explore/exploreModel";
 
 export const REPORT_TEMPLATES: ReadonlyArray<{ id: ReportTemplate; label: string; description: string }> = [
-  { id: "summary", label: "Resumen", description: "Cifras clave arriba y los gráficos debajo." },
+  { id: "summary", label: "Resumen", description: "Todo lo importante en una sola página." },
   { id: "evolution", label: "Evolución en el tiempo", description: "Una línea grande por fecha y comparación entre periodos." },
   { id: "categories", label: "Comparar categorías", description: "Barras de mayor a menor, con filtros al lado." },
   { id: "detail", label: "Tabla de detalle", description: "Filtros arriba y todas las filas en una tabla." },

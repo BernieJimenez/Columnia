@@ -201,6 +201,7 @@ mod explore;
 mod export_io;
 #[path = "dataset/power_bi_report.rs"]
 mod power_bi_report;
+mod report_words;
 pub(crate) use explore::validate_explore_filters;
 pub use explore::{ExploreFilter, ExploreLayout, ExplorePanel};
 pub use power_bi_report::{PowerBiReport, ReportDesign, ReportPreview, ReportRequest};

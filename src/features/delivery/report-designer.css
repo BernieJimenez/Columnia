@@ -23,6 +23,7 @@
 .report-designer__stage { min-width: 0; min-height: 0; padding: 20px 28px 20px 0; overflow: auto; }
 .report-designer__stage[aria-busy="true"] .report-page { opacity: .6; }
 .report-designer__waiting { color: var(--text-secondary); }
+.report-designer__left-out { margin: 12px auto 0; color: var(--text-secondary); font-size: .875rem; overflow-wrap: anywhere; }
 
 /* The page is the one Power BI shows: always light, with the colours that
    `power_bi_report.rs` writes, and its text follows its width («Ajustar a la página»). */
@@ -30,12 +31,13 @@
   --report-ink: #17272a; --report-soft: #52646a; --report-grid: #e1e8e6; --report-edge: #dbe5e1; --report-desk: #eef3f1;
   --report-low: #7fc0b3; --report-high: #0b6b5d;
   --series-1: #008672; --series-2: #d97b16; --series-3: #3b74c9; --series-4: #c0508f; --series-5: #6f9a1f; --series-6: #6a4fb5;
-  container-type: inline-size; max-width: calc((100dvh - 240px) * 16 / 9); margin: 0 auto;
+  container-type: inline-size; max-width: calc((100dvh - 290px) * 16 / 9); margin: 0 auto;
 }
 /* `:root` repeated outranks the theme rules: these colours belong to the page. */
 :root:root:root:root:root .report-page :is(p, li, strong, td, th) { color: inherit; }
 :root:root:root:root:root .report-page small { color: var(--report-soft); }
 :root:root:root:root:root .report-page .report-visual--header small { color: inherit; }
+/* A key figure is written whole: a long one gets smaller. */
 :root:root:root:root:root .report-page .report-card { color: var(--report-high); }
 .report-page__canvas { position: relative; overflow: hidden; border: 1px solid var(--border-subtle); border-radius: var(--radius-control); background: var(--report-desk); color: var(--report-ink); font-size: max(.6875rem, 1.04cqi); line-height: 1.3; }
 .report-visual { --left: 0; --top: 0; --width: 100%; --height: 100%; position: absolute; top: var(--top); left: var(--left); display: flex; flex-direction: column; gap: .5em; box-sizing: border-box; width: var(--width); height: var(--height); margin: 0; padding: .8cqi 1.1cqi; overflow: hidden; border: 1px solid var(--report-edge); border-radius: .95cqi; background: #fff; }
@@ -49,13 +51,15 @@
 .report-visual__more { flex: 0 0 auto; margin: 0; color: var(--report-soft); }
 .report-visual--card { gap: 0; }
 .report-visual--card figcaption { line-height: 1.15; }
-.report-card { display: grid; flex: 1 1 auto; place-items: center; min-height: 0; margin: 0; font-family: var(--font-display); font-size: 2.5em; font-variant-numeric: tabular-nums; font-weight: 650; line-height: 1; white-space: nowrap; }
+.report-page .report-visual--card[data-narrow] figcaption strong { font-size: 1.08em; }
+.report-card { --length: 1; display: grid; flex: 1 1 auto; place-items: center; min-height: 0; margin: 0; font-family: var(--font-display); font-size: min(2.5em, 28cqi / var(--length)); font-variant-numeric: tabular-nums; font-weight: 650; line-height: 1; white-space: nowrap; }
 
-.report-bars { display: flex; flex: 1 1 auto; flex-direction: column; justify-content: space-evenly; min-height: 0; margin: 0; padding: 0; list-style: none; }
+.report-bars { --room: 6em; display: flex; flex: 1 1 auto; flex-direction: column; justify-content: space-evenly; min-height: 0; margin: 0; padding: 0; list-style: none; }
 .report-bars li { display: grid; grid-template-columns: minmax(4.5em, 22%) minmax(0, 1fr); align-items: center; gap: .7em; line-height: 1.15; }
 .report-bars__label { overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.report-visual[data-narrow] .report-bars li { grid-template-columns: 32% minmax(0, 1fr); }
 .report-bars__track { display: flex; align-items: center; gap: .5em; min-width: 0; }
-.report-bars__track > span[aria-hidden] { --size: 0; --level: 100%; flex: 0 1 auto; width: calc(var(--size) - var(--size) * .24); height: 1.1em; min-width: 2px; border-radius: 0 4px 4px 0; background: color-mix(in srgb, var(--report-high) var(--level), var(--report-low)); }
+.report-bars__track > span[aria-hidden] { --size: 0; --level: 100%; flex: 0 0 auto; width: calc((100% - var(--room) - .5em) * var(--size)); height: 1.1em; min-width: 2px; border-radius: 0 4px 4px 0; background: color-mix(in srgb, var(--report-high) var(--level), var(--report-low)); }
 .report-bars__value { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
 
 .report-plot { display: grid; flex: 1 1 auto; grid-template-columns: auto minmax(0, 1fr); gap: .7em; min-height: 0; padding-top: .6em; }
@@ -71,6 +75,9 @@
 .report-plot rect { fill: transparent; }
 .report-plot rect:hover { fill: color-mix(in srgb, var(--series-1) 14%, transparent); }
 .report-plot__periods { display: flex; flex: 0 0 auto; justify-content: space-between; margin: 0 0 0 3.8em; color: var(--report-soft); }
+.report-plot__periods span { white-space: nowrap; }
+/* Five periods do not fit on one line of a narrow card: both ends and the middle one stay. */
+.report-visual[data-narrow] .report-plot__periods span:nth-child(even):nth-last-child(even) { display: none; }
 
 .report-columns { display: flex; flex: 1 1 auto; gap: 2%; min-height: 0; margin: 0; padding: 0; list-style: none; }
 .report-columns li { display: flex; flex: 1 1 0; flex-direction: column; gap: .3em; min-width: 0; text-align: center; }
@@ -82,6 +89,8 @@
 
 .report-share { display: flex; flex: 1 1 auto; flex-direction: column; gap: 1em; min-height: 0; }
 .report-share svg { flex: 1 1 0; min-height: 0; }
+.report-visual[data-low] .report-share { flex-direction: row; align-items: center; }
+.report-visual[data-low] .report-share :is(svg, ul) { flex: 1 1 50%; min-width: 0; max-height: 100%; }
 .report-share circle { fill: none; stroke-width: 6; stroke: var(--series-1); }
 .report-share li::before { flex: 0 0 .8em; height: .8em; border-radius: 50%; background: var(--series-1); content: ""; }
 .report-share circle:nth-child(2) { stroke: var(--series-2); } .report-share li:nth-child(2)::before { background: var(--series-2); }
@@ -89,7 +98,7 @@
 .report-share circle:nth-child(4) { stroke: var(--series-4); } .report-share li:nth-child(4)::before { background: var(--series-4); }
 .report-share circle:nth-child(5) { stroke: var(--series-5); } .report-share li:nth-child(5)::before { background: var(--series-5); }
 .report-share circle:nth-child(6) { stroke: var(--series-6); } .report-share li:nth-child(6)::before { background: var(--series-6); }
-.report-share ul { display: grid; flex: 0 0 auto; gap: .35em; margin: 0; padding: 0; list-style: none; }
+.report-share ul { display: grid; grid-template-columns: minmax(0, 1fr); flex: 0 0 auto; gap: .35em; margin: 0; padding: 0; list-style: none; }
 .report-share li { display: flex; align-items: center; gap: .6em; }
 .report-share li span { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .report-share li strong { font-variant-numeric: tabular-nums; }
@@ -112,6 +121,11 @@
   .report-visual { border-color: CanvasText; }
 }
 
+/* The text stops shrinking at 11 px: a smaller page would cut its figures, so it scrolls. */
+@media (min-width: 861px) {
+  .report-page { min-width: 900px; }
+}
+
 /* A narrow window: one column that scrolls, with the visuals one under another. */
 @media (max-width: 860px) {
   .report-designer { display: block; height: auto; }
@@ -123,10 +137,12 @@
   .report-visual { position: static; width: auto; height: auto; padding: 14px; border-radius: 12px; }
   .report-visual figcaption :is(strong, small) { white-space: normal; overflow-wrap: anywhere; }
   .report-visual--header figcaption { flex-wrap: wrap; gap: 0 14px; }
-  .report-card { place-items: start; padding-top: 8px; }
+  .report-card { place-items: start; padding-top: 8px; font-size: min(2.5em, 150cqi / var(--length)); }
   .report-bars { gap: 8px; }
   .report-plot, .report-columns { height: 200px; flex: 0 0 200px; }
   .report-columns__value { display: none; }
   .report-share svg { flex: 0 0 180px; }
+  .report-visual[data-low] .report-share { flex-direction: column; align-items: stretch; }
+  .report-visual[data-low] .report-share svg { flex: 0 0 180px; }
   .report-designer__footer { flex-wrap: wrap; padding: 16px; }
 }
