@@ -24,6 +24,9 @@ Producto
 ```
 
 - La marca orienta, pero no domina el trabajo.
+- El logo es una tabla con su columna central en ámbar, igual en el icono del
+  sistema y en la barra lateral. El icono sale de `app-icon.svg` con
+  `npx tauri icon app-icon.svg`; en la barra lateral las celdas usan `--accent`.
 - El espacio responde “¿en qué área estoy?”.
 - La etapa responde “¿qué estoy haciendo ahora y qué sigue?”.
 - Cada vista de contenido tiene una sola acción primaria visible.

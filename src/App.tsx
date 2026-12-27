@@ -1467,7 +1467,7 @@ export function App() {
           </p>
         )}
         <div className="app-brand">
-          <h1 id="app-title"><svg className="app-brand__mark" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x="2" y="4" width="7" height="24" rx="2" fill="currentColor" /><rect x="12" y="10" width="7" height="18" rx="2" fill="currentColor" opacity=".7" /><rect x="22" y="16" width="7" height="12" rx="2" fill="currentColor" opacity=".45" /></svg>Columnia</h1>
+          <h1 id="app-title"><svg className="app-brand__mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h4v2H2zM18 5h4v2h-4z" /><path opacity=".5" d="M2 11h4v2H2zM18 11h4v2h-4zM2 17h4v2H2zM18 17h4v2h-4z" /><rect x="9" y="2" width="6" height="20" rx="1.5" /></svg>Columnia</h1>
         </div>
 
         <div className="flow-nav">

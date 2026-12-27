@@ -391,6 +391,8 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Cambiado
 
+- Logo nuevo: una tabla con su columna central en ámbar. El icono de Windows y
+  la barra lateral usan ahora el mismo dibujo; antes eran dos distintos.
 - Limpiar reconoce más formas de decir «sin dato»: «sin información», «no aplica»,
   «no informado», «no especificado», «n.d.», «s.d.» y los errores de Excel como
   «#N/D», «#¡VALOR!» o «#¡DIV/0!».

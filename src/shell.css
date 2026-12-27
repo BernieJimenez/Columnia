@@ -50,7 +50,9 @@
   letter-spacing: -.02em;
   line-height: 1.1;
 }
-.app-brand__mark { flex: 0 0 24px; width: 24px; height: 24px; color: var(--accent); }
+.app-brand__mark { flex: 0 0 24px; width: 24px; height: 24px; fill: var(--accent); }
+.app-brand__mark path { stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.app-brand__mark rect { fill: #e09a35; }
 
 .flow-nav { display: grid; gap: 6px; min-width: 0; }
 .flow-nav__list { display: grid; gap: 4px; min-width: 0; }
