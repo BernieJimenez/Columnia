@@ -18,16 +18,18 @@ const design: ReportDesign = {
   categories: ["ciudad"],
   otherMetrics: [],
   tableColumns: ["ciudad", "total"],
+  title: null,
+  palette: "green",
 };
 
-const box = { x: 0, y: 0, width: 400, height: 300, subtitle: null };
+const box = { x: 0, y: 0, width: 400, height: 300, subtitle: null, column: null, edits: [] };
 const exact = { unit: 1, decimals: 0 };
 const visuals: ReportVisual[] = [
-  { ...box, id: "v0", title: "Resumen", subtitle: "Total por mes y ciudad", content: { kind: "header" } },
-  { ...box, id: "v1", title: "Filas", subtitle: "Número de filas", content: { kind: "card", value: 12000, format: exact } },
-  { ...box, id: "v2", title: "Total por ciudad", subtitle: "Suma, de mayor a menor", content: { kind: "bars", items: [{ label: "Cali", value: 30 }, { label: null, value: -15 }], moreCount: 4, lowest: -60, format: exact } },
+  { ...box, id: "v0", edits: ["title"], title: "Resumen", subtitle: "Total por mes y ciudad", content: { kind: "header" } },
+  { ...box, id: "v1", title: "Filas", subtitle: "Número de filas", content: { kind: "card", value: 12000, format: exact, change: "dic 2025: +12 % vs nov" } },
+  { ...box, id: "v2", column: "ciudad", edits: ["category", "metric"], title: "Total por ciudad", subtitle: "Suma, de mayor a menor", content: { kind: "bars", items: [{ label: "Cali", value: 30 }, { label: null, value: -15 }], moreCount: 4, lowest: -60, format: exact } },
   { ...box, id: "v3", title: "Total por trimestre", content: { kind: "columns", items: [{ label: "2025 T1", value: 7.5 }], format: { unit: 1, decimals: 2 } } },
-  { ...box, id: "v4", title: "Total por mes", content: { kind: "line", items: [{ label: "2025-01", value: 10 }, { label: "2025-02", value: 40 }, { label: "2025-03", value: 20 }], format: exact } },
+  { ...box, id: "v4", edits: ["date", "metric"], title: "Total por mes", content: { kind: "line", items: [{ label: "2025-01", value: 10 }, { label: "2025-02", value: 40 }, { label: "2025-03", value: 20 }], format: exact } },
   { ...box, id: "v5", title: "Ciudad", content: { kind: "slicer", values: [null, "Cali"], moreCount: 1 } },
   { ...box, id: "v6", title: "Zona", height: 88, content: { kind: "slicer", values: ["A"], moreCount: 0 } },
   { ...box, id: "v7", title: "Detalle", content: { kind: "table", columns: ["ciudad", "total"], numeric: [false, true], rows: [["Cali", "30"], [null, "2"]] } },
@@ -36,7 +38,11 @@ const visuals: ReportVisual[] = [
   { ...box, id: "v10", title: "Total por año", content: { kind: "columns", items: Array.from({ length: 12 }, (_, index) => ({ label: `${2010 + index}`, value: 20_000 + index })), format: { unit: 1_000, decimals: 0 } } },
 ];
 
-const options = { measures: ["total", "edad"], dates: ["fecha", "alta"], categories: ["ciudad", "zona", "canal"], textDates: [], textNumbers: [] };
+const palettes: ReportPreview["options"]["palettes"] = [
+  { id: "green", high: "#0b6b5d", low: "#7fc0b3", main: "#008672", desk: "#eef3f1", edge: "#dbe5e1", series: ["#008672"] },
+  { id: "blue", high: "#1f4e8c", low: "#9dbce4", main: "#3b74c9", desk: "#eef2f8", edge: "#d9e2ee", series: ["#3b74c9"] },
+];
+const options = { measures: ["total", "edad"], dates: ["fecha", "alta"], categories: ["ciudad", "zona", "canal"], textDates: [], textNumbers: [], palettes };
 
 /** Answers like the engine: the choices made, over the automatic ones. */
 function answer(request: ReportRequest): ReportPreview {
@@ -158,6 +164,65 @@ describe("ReportDesigner", () => {
     expect(onUse).not.toHaveBeenCalled();
   });
 
+  it("pone el título y el color en la página sin volver a calcularla", async () => {
+    const preview = vi.spyOn(bridge, "getReportPreview").mockImplementation(async (request) => answer(request));
+    const { onUse, onClose } = open();
+    expect(await findFigure("Filas")).toHaveTextContent("dic 2025: +12 % vs nov");
+    fireEvent.click(screen.getByRole("button", { name: "Cambiar «Resumen»" }));
+    const field = screen.getByLabelText("Título del informe");
+    expect(field).toHaveFocus();
+    fireEvent.change(field, { target: { value: "  Ventas   2026 " } });
+    fireEvent.submit(field);
+    expect(screen.queryByLabelText("Título del informe")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cambiar «Ventas 2026»" })).toHaveFocus();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Azul" }));
+    expect(figure("Filas").closest(".report-page")).toHaveStyle({ "--report-high": "#1f4e8c" });
+    expect(preview).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Usar este diseño" }));
+    expect(onUse).toHaveBeenCalledWith({ ...design, title: "Ventas 2026", palette: "blue" });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("cambia y quita un gráfico pulsándolo, y Escape solo cierra sus opciones", async () => {
+    const preview = vi.spyOn(bridge, "getReportPreview").mockImplementation(async (request) => {
+      const next = answer(request);
+      // The engine draws the chart of the category asked for.
+      return { ...next, visuals: visuals.map((visual) => visual.column === null ? visual : { ...visual, column: next.design.categories[0] ?? null, edits: next.design.categories.length ? visual.edits : [] }) };
+    });
+    const { onClose } = open();
+    fireEvent.click(await findFigure("Total por ciudad"));
+    const editor = () => screen.getByRole("form", { name: "Cambiar «Total por ciudad»" });
+    fireEvent.change(within(editor()).getByLabelText("Columna"), { target: { value: "zona" } });
+    await waitFor(() => expect(within(editor()).getByLabelText("Columna")).toHaveValue("zona"));
+    expect(screen.getByLabelText("Comparar por")).toHaveValue("zona");
+    fireEvent.change(within(editor()).getByLabelText("Medida de la página"), { target: { value: JSON.stringify({ kind: "average", column: "edad" }) } });
+    await waitFor(() => expect(preview).toHaveBeenLastCalledWith({ template: "summary", categories: ["zona"], metric: { kind: "average", column: "edad" } }));
+
+    fireEvent.keyDown(within(editor()).getByLabelText("Columna"), { key: "Escape" });
+    expect(screen.queryByRole("form", { name: /^Cambiar/ })).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    // A press elsewhere closes it too.
+    fireEvent.click(figure("Total por mes"));
+    expect(screen.getByLabelText("Columna de fecha")).toHaveValue("fecha");
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByLabelText("Columna de fecha")).not.toBeInTheDocument();
+    // Nothing to choose on a figure of the page's own.
+    fireEvent.click(figure("Filas"));
+    expect(screen.queryByRole("form", { name: /^Cambiar/ })).not.toBeInTheDocument();
+
+    fireEvent.click(figure("Total por ciudad"));
+    fireEvent.click(within(editor()).getByRole("button", { name: "Quitar" }));
+    await waitFor(() => expect(preview).toHaveBeenLastCalledWith(expect.objectContaining({ categories: [] })));
+    expect(screen.getByRole("region", { name: "Vista previa" })).toHaveFocus();
+  });
+
+  it("habla en singular de una sola columna guardada como texto", async () => {
+    vi.spyOn(bridge, "getReportPreview").mockImplementation(async (request) => ({ ...answer(request), options: { ...options, textDates: ["alta"] } }));
+    open();
+    expect(await screen.findByText("alta está guardada como texto. Para usarla como fecha o número, cambia su tipo en Limpiar.")).toBeInTheDocument();
+  });
+
   it("deja reintentar tras un error e ignora una respuesta atrasada", async () => {
     let late: (value: ReportPreview) => void = () => undefined;
     const preview = vi.spyOn(bridge, "getReportPreview")
@@ -180,6 +245,7 @@ describe("reportModel", () => {
     expect(designLabel(design)).toBe("Resumen · Suma de total");
     expect(designLabel({ ...design, metric: { kind: "rows" } })).toBe("Resumen · Número de filas");
     expect(designLabel({ ...design, template: "detail" })).toBe("Tabla de detalle");
+    expect(designLabel({ ...design, title: "Ventas 2026" })).toBe("Ventas 2026 · Suma de total");
     expect(pointLabel("2025-01", false)).toBe("2025-01");
     expect(pointLabel("2025-01-08", true)).toBe("2025-01-08");
     expect(reportNumber(null)).toBe("(En blanco)");

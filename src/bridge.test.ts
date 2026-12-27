@@ -752,8 +752,8 @@ describe("desktop bridge", () => {
     ["get_explore_panel", () => getExplorePanel([{ column: "estado", values: ["FL"] }]),
       { filters: [{ column: "estado", values: ["FL"] }], layout: {} }],
     ["get_report_preview", () => getReportPreview({ template: "summary" }), { request: { template: "summary" } }],
-    ["create_power_bi_report", () => createPowerBiReport({ template: "summary", metric: { kind: "rows" }, date: null, categories: [], otherMetrics: [], tableColumns: [] }),
-      { design: { template: "summary", metric: { kind: "rows" }, date: null, categories: [], otherMetrics: [], tableColumns: [] } }],
+    ["create_power_bi_report", () => createPowerBiReport({ template: "summary", metric: { kind: "rows" }, date: null, categories: [], otherMetrics: [], tableColumns: [], title: null, palette: "green" }),
+      { design: { template: "summary", metric: { kind: "rows" }, date: null, categories: [], otherMetrics: [], tableColumns: [], title: null, palette: "green" } }],
   ] as const)("envía %s con sus argumentos", async (command, call, args) => {
     vi.mocked(invoke).mockResolvedValue([]);
     await call();

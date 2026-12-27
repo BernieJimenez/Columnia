@@ -26238,6 +26238,140 @@ fn report_design(value: serde_json::Value) -> ReportDesign {
     serde_json::from_value(value).expect("diseño de informe")
 }
 
+/// One row a day from `first` to `last`, each worth `value(day)`.
+fn daily_frame(first: &str, last: &str, value: impl Fn(NaiveDate) -> f64) -> DataFrame {
+    let day = |text: &str| NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap();
+    let days = day(first)
+        .iter_days()
+        .take_while(|date| *date <= day(last))
+        .collect::<Vec<_>>();
+    df!(
+        // A trace of difference: a column with one value is no measure.
+        "ventas" => days.iter().enumerate().map(|(row, date)| value(*date) + row as f64 * 1e-7).collect::<Vec<_>>(),
+        "fecha" => days,
+    )
+    .unwrap()
+}
+
+fn report_changes(frame: &DataFrame) -> Vec<serde_json::Value> {
+    let value = report_preview_value(
+        frame,
+        serde_json::json!({
+            "template": "summary", "date": "fecha",
+            "metric": { "kind": "sum", "column": "ventas" },
+        }),
+    );
+    assert_boxes_fit(&value, "comparación");
+    let visuals = value["visuals"].as_array().unwrap().iter();
+    visuals
+        .filter(|visual| visual["content"]["kind"] == "card")
+        .map(|visual| visual["content"]["change"].clone())
+        .collect()
+}
+
+#[test]
+fn report_key_figures_compare_the_last_two_whole_periods() {
+    use chrono::Datelike;
+    // February sells 10 a day, January 5; the ten days of March do not count.
+    let sales = |date: NaiveDate| if date.month() == 2 { 10.0 } else { 5.0 };
+    assert_eq!(
+        report_changes(&daily_frame("2025-01-01", "2025-03-10", sales)),
+        [
+            "feb 2025: -10 % vs ene",
+            "feb 2025: +81 % vs ene",
+            "feb 2025: +100 % vs ene"
+        ]
+    );
+    // A month that ends with the data is whole.
+    assert_eq!(
+        report_changes(&daily_frame("2024-12-01", "2025-01-31", |_| 1.0))[1],
+        "ene 2025: 0 % vs dic"
+    );
+    // January has no first half: there is nothing to compare February with.
+    assert!(
+        report_changes(&daily_frame("2025-01-15", "2025-03-10", sales))
+            .iter()
+            .all(serde_json::Value::is_null)
+    );
+    // Many years are drawn by year, and compared by year.
+    assert_eq!(
+        report_changes(&daily_frame("2018-01-01", "2025-06-30", |date| {
+            f64::from(date.year() - 2000)
+        }))[2],
+        "2024: +4 % vs 2023"
+    );
+    // From nothing, or from a loss, no percentage says anything.
+    let from_loss = |date: NaiveDate| if date.month() == 1 { -1.0 } else { 5.0 };
+    assert!(report_changes(&daily_frame("2025-01-01", "2025-02-28", from_loss))[1].is_null());
+}
+
+#[test]
+fn report_months_dated_on_their_first_day_are_whole() {
+    let month = |month| NaiveDate::from_ymd_opt(2025, month, 1).unwrap();
+    let frame = df!(
+        "ventas" => [100.0, 200.0, 250.0],
+        "fecha" => [month(1), month(2), month(3)],
+    )
+    .unwrap();
+    assert_eq!(report_changes(&frame)[1], "mar 2025: +25 % vs feb");
+}
+
+#[test]
+fn report_project_carries_the_title_the_colours_and_the_comparison() {
+    let directory = tempfile::tempdir().unwrap();
+    let frame = sales_frame(600);
+    let export = directory.path().join("ventas.parquet");
+    write_parquet(&frame, &export);
+    let long = "Ventas de todas las tiendas de la región norte y sur";
+    let value = report_preview_value(&frame, serde_json::json!({ "template": "summary" }));
+    let title = "Ventas de todas las tiendas de la región";
+    assert_eq!(value["visuals"][0]["edits"], serde_json::json!(["title"]));
+    // What each visual lets change: its column, and the main measure.
+    let edits = |title: &str| {
+        let visuals = value["visuals"].as_array().unwrap();
+        let visual = visuals.iter().find(|visual| visual["title"] == title);
+        visual.unwrap()["edits"].clone()
+    };
+    assert_eq!(
+        edits("Ventas por ciudad"),
+        serde_json::json!(["category", "metric"])
+    );
+    assert_eq!(
+        edits("Ventas por mes"),
+        serde_json::json!(["date", "metric"])
+    );
+    assert_eq!(edits("Total de ventas"), serde_json::json!(["metric"]));
+    assert_eq!(edits("Descuento promedio"), serde_json::json!([]));
+    let palettes = value["options"]["palettes"].as_array().unwrap();
+    let blue = palettes.iter().find(|palette| palette["id"] == "blue");
+    let blue = blue.unwrap()["high"].as_str().unwrap();
+
+    let mut design = value["design"].clone();
+    design["title"] = format!("  {long}\n").into();
+    design["palette"] = "blue".into();
+    let project = power_bi_report::write_report_project(&export, &report_design(design)).unwrap();
+    let read = |path: &str| fs::read_to_string(project.parent().unwrap().join(path)).unwrap();
+    let page = "Informe.Report/definition/pages/pagina1";
+    assert!(read(&format!("{page}/page.json")).contains(title));
+    let header = read(&format!("{page}/visuals/visual01/visual.json"));
+    assert!(header.contains(title) && header.contains(blue), "{header}");
+    // The second line of a key figure is a measure of the model.
+    let card: serde_json::Value =
+        serde_json::from_str(&read(&format!("{page}/visuals/visual03/visual.json"))).unwrap();
+    let name = card["visual"]["visualContainerObjects"]["subTitle"][0]["properties"]["text"]
+        ["expr"]["Measure"]["Property"]
+        .as_str()
+        .unwrap();
+    assert_eq!(name, "Cambio de Suma de Sales");
+    let table = read("Informe.SemanticModel/definition/tables/Datos.tmdl");
+    assert!(
+        table.contains(&format!(
+            "measure '{name}' = VAR Actual = CALCULATE([Suma de Sales], Datos[OrderDate] >= DATE("
+        )),
+        "{table}"
+    );
+}
+
 #[test]
 fn report_project_escapes_names_and_never_replaces_a_folder() {
     let directory = tempfile::tempdir().unwrap();
@@ -26402,10 +26536,12 @@ fn report_projects_to_open_in_power_bi() {
     let sales = sales_frame(24_000);
     let value = report_preview_value(&sales, serde_json::json!({ "template": "summary" }));
     fs::write(directory.join("ventas.json"), value.to_string()).unwrap();
+    let mut design = value["design"].clone();
+    design["title"] = "Ventas 2024".into();
+    design["palette"] = "blue".into();
     let export = directory.join("ventas.parquet");
     write_parquet(&sales, &export);
-    power_bi_report::write_report_project(&export, &report_design(value["design"].clone()))
-        .unwrap();
+    power_bi_report::write_report_project(&export, &report_design(design)).unwrap();
 }
 
 #[test]

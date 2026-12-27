@@ -1,4 +1,4 @@
-import type { FigureFormat, ReportDesign, ReportMetric, ReportPoint, ReportTemplate } from "../../bridge";
+import type { FigureFormat, ReportDesign, ReportMetric, ReportPalette, ReportPoint, ReportTemplate } from "../../bridge";
 import { formatNumber } from "../explore/exploreModel";
 
 export const REPORT_TEMPLATES: ReadonlyArray<{ id: ReportTemplate; label: string; description: string }> = [
@@ -8,6 +8,16 @@ export const REPORT_TEMPLATES: ReadonlyArray<{ id: ReportTemplate; label: string
   { id: "detail", label: "Tabla de detalle", description: "Filtros arriba y todas las filas en una tabla." },
 ];
 
+export const PALETTE_LABELS: Record<ReportPalette, string> = { green: "Verde", blue: "Azul", graphite: "Grafito", warm: "Cálido" };
+
+/** The longest title the page holds beside its summary, as the engine cuts it. */
+export const MAX_REPORT_TITLE = 40;
+
+/** A title in one line; `null` when nothing was written. */
+export function cleanTitle(text: string): string | null {
+  return text.replace(/\s+/g, " ").trim().slice(0, MAX_REPORT_TITLE).trimEnd() || null;
+}
+
 export function metricLabel(metric: ReportMetric): string {
   if (metric.kind === "rows") return "Número de filas";
   return metric.kind === "sum" ? `Suma de ${metric.column}` : `Promedio de ${metric.column}`;
@@ -15,7 +25,7 @@ export function metricLabel(metric: ReportMetric): string {
 
 /** «Resumen · Suma de total», as Entregar names the chosen design. */
 export function designLabel(design: ReportDesign): string {
-  const template = REPORT_TEMPLATES.find((item) => item.id === design.template)?.label ?? "";
+  const template = design.title ?? REPORT_TEMPLATES.find((item) => item.id === design.template)?.label ?? "";
   // The detail page is a table: it measures nothing.
   return design.template === "detail" ? template : `${template} · ${metricLabel(design.metric)}`;
 }

@@ -65,7 +65,8 @@ El menú **Más**, arriba a la derecha, abre el resto:
 
 1. En **Destino**, elige **Power BI** y pulsa **Diseñar el informe**.
 2. Elige una variante y, si quieres, cambia qué medir, la fecha o las columnas.
-   La vista previa usa todas tus filas.
+   La vista previa usa todas tus filas. También puedes pulsar el título o un
+   gráfico para cambiarlo ahí mismo, y elegir el color arriba.
 3. Pulsa **Usar este diseño** y después **Exportar y crear el informe**.
 4. En Power BI, pulsa **Actualizar ahora** para cargar los datos.
 

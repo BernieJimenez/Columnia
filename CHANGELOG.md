@@ -33,6 +33,11 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
   aparecen al pulsar «Actualizar ahora» en Power BI. Las columnas con datos
   personales no se ofrecen para los gráficos, y una carpeta que ya existe no se
   toca.
+  Cada variante se elige por la miniatura de su página, y todos los controles
+  se ven a la vez en un portátil. El título y los gráficos se cambian
+  pulsándolos en la propia página, y el informe puede ser verde, azul, grafito
+  o cálido. Las cifras del resumen dicen cuánto cambian entre los dos últimos
+  periodos completos («nov 2025: +12 % vs oct»).
 - Entregar avisa si la clave elegida para «Actualizar por clave» no sirve:
   al marcar una columna con nulos dice cuántos tiene, y con una sola columna
   clave, cuántas filas repiten un valor. El script se detendría sin tocar la

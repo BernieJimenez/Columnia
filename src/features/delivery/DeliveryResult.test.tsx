@@ -38,7 +38,7 @@ function renderResult(
 
 describe("DeliveryResult", () => {
   it("dice dónde quedó el informe sin Power BI instalado y muestra el error si no se crea", async () => {
-    const design: ReportDesign = { template: "detail", metric: { kind: "rows" }, date: null, categories: [], otherMetrics: [], tableColumns: ["total"] };
+    const design: ReportDesign = { template: "detail", metric: { kind: "rows" }, date: null, categories: [], otherMetrics: [], tableColumns: ["total"], title: null, palette: "green" };
     const create = vi.spyOn(bridge, "createPowerBiReport")
       .mockResolvedValueOnce({ folderName: "ventas-informe-2", fileName: "ventas.pbip", opened: false })
       .mockRejectedValueOnce(new Error("No se pudo guardar el informe."));

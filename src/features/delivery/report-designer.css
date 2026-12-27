@@ -1,37 +1,63 @@
 /* «Diseñar el informe»: controls on the left, the Power BI page on the right. */
-.report-designer { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(250px, 310px) minmax(0, 1fr); gap: 0 24px; height: 100%; }
+.report-designer { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(250px, 320px) minmax(0, 1fr); height: 100%; }
 .report-designer__header,
-.report-designer__footer { display: flex; grid-column: 1 / -1; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 16px 28px; }
+.report-designer__footer { display: flex; grid-column: 1 / -1; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 12px 24px; }
 .report-designer__header { border-bottom: 1px solid var(--border-subtle); }
 .report-designer__header h2 { margin: 0; font-family: var(--font-display); font-size: 1.35rem; }
 .report-designer__header p,
 .report-designer__footer p { margin: 2px 0 0; color: var(--text-secondary); font-size: .9rem; }
 .report-designer__header button { flex: 0 0 auto; }
+.report-designer__palettes { display: flex; align-items: center; margin: 0 0 0 auto; padding: 0; border: 0; }
+.report-designer__palettes legend { float: left; margin-right: 8px; padding: 0; color: var(--text-secondary); font-size: .875rem; font-weight: 650; }
+.sheet-dialog__panel .report-designer__palettes label { display: grid; position: relative; place-items: center; width: 44px; height: 44px; margin: 0; border-radius: var(--radius-control); cursor: pointer; }
+.sheet-dialog__panel .report-designer__palettes label:has(input:focus-visible) { outline: 3px solid var(--focus-ring); outline-offset: -2px; }
+.report-designer__swatch { display: grid; place-items: center; width: 28px; height: 28px; border: 2px solid var(--surface); border-radius: 50%; box-shadow: 0 0 0 1px var(--control-border); color: #fff; forced-color-adjust: none; }
+.report-designer__palettes input:checked + .report-designer__swatch { box-shadow: 0 0 0 2px var(--accent); }
 .report-designer__footer { border-top: 1px solid var(--border-subtle); }
-.report-designer__controls { display: grid; align-content: start; gap: 16px; min-height: 0; padding: 20px 0 20px 28px; overflow-y: auto; }
-.report-designer__templates { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.report-designer__controls { display: grid; align-content: start; gap: 8px; min-height: 0; padding: 16px 20px 16px 24px; overflow-y: auto; }
+.report-designer__templates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-width: 0; margin: 0 0 8px; padding: 0; border: 0; }
 .report-designer__templates legend { margin-bottom: 8px; padding: 0; font-size: .875rem; font-weight: 650; }
-.sheet-dialog__panel .report-designer__templates label { display: flex; align-items: start; gap: 10px; margin: 0; padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-card); cursor: pointer; }
-.sheet-dialog__panel .report-designer__templates label:has(input:checked) { border-color: var(--accent); background: var(--surface-subtle); }
-.report-designer__templates input { flex: 0 0 auto; margin-top: 4px; }
-.report-designer__templates strong,
-.report-designer__templates small { display: block; }
-.report-designer__templates small { color: var(--text-secondary); font-size: .8125rem; font-weight: 400; }
-.sheet-dialog__panel .report-designer__field { display: grid; gap: 6px; margin: 0; }
-.sheet-dialog__panel .report-designer__field select { min-width: 0; border-radius: var(--radius-control); background: var(--surface-raised); }
-.report-designer__hint { margin: 0; color: var(--text-secondary); font-size: .875rem; overflow-wrap: anywhere; }
-.report-designer__stage { min-width: 0; min-height: 0; padding: 20px 28px 20px 0; overflow: auto; }
+.sheet-dialog__panel .report-designer__templates label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; gap: 8px 6px; margin: 0; padding: 8px; border: 1px solid var(--border-subtle); border-radius: var(--radius-card); background: var(--surface-raised); box-shadow: var(--shadow-control); cursor: pointer; }
+/* The ring is drawn inside: the tile does not move when it is chosen. */
+.sheet-dialog__panel .report-designer__templates label:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent), var(--shadow-control); }
+.sheet-dialog__panel .report-designer__templates label:has(input:focus-visible) { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.report-designer__templates input { margin: 0; }
+.report-designer__templates input:focus-visible { outline: 0; }
+.report-designer__templates strong { align-self: center; font-size: .8125rem; line-height: 1.25; }
+.report-thumbnail { display: block; grid-column: 1 / -1; width: 100%; height: 50px; border-radius: var(--radius-control); background: var(--surface-subtle); }
+.report-thumbnail :is(rect, polygon) { fill: var(--accent); opacity: .22; }
+.report-thumbnail rect[data-band] { opacity: .9; }
+.report-thumbnail rect[data-ink] { opacity: .6; }
+.report-thumbnail polygon { opacity: .45; }
+.sheet-dialog__panel .report-designer__field { display: grid; grid-template-columns: 6.9rem minmax(0, 1fr); align-items: center; gap: 4px 8px; margin: 0; }
+/* A measure names its column last: it needs the whole width to be read. */
+.sheet-dialog__panel .report-designer__field--wide { grid-template-columns: minmax(0, 1fr); }
+.sheet-dialog__panel .report-designer__field select { min-width: 0; border-radius: var(--radius-control); background: var(--surface-raised); text-overflow: ellipsis; }
+/* The desk under the page. */
+.report-designer__stage { min-width: 0; min-height: 0; padding: 20px 28px; overflow: auto; border-left: 1px solid var(--border-subtle); background: var(--surface-subtle); }
 .report-designer__stage[aria-busy="true"] .report-page { opacity: .6; }
-.report-designer__waiting { color: var(--text-secondary); }
-.report-designer__left-out { margin: 12px auto 0; color: var(--text-secondary); font-size: .875rem; overflow-wrap: anywhere; }
+.report-designer__stage :is(.report-designer__blank, .report-designer__note) { box-sizing: border-box; max-width: calc((100dvh - 290px) * 16 / 9); margin-inline: auto; }
+/* The place of the page while there is none. */
+.report-designer__blank { display: grid; place-items: center; aspect-ratio: 16 / 9; padding: 24px; border: 1px dashed var(--control-border); border-radius: var(--radius-control); background: var(--surface); text-align: center; }
+.report-designer__blank p { max-width: 44ch; margin: 0; color: var(--text-secondary); }
+.report-designer__note { margin-block: 12px 0; color: var(--text-secondary); font-size: .875rem; overflow-wrap: anywhere; }
+.report-designer__note + .report-designer__note { margin-top: 4px; }
+
+.report-desk { position: relative; max-width: calc((100dvh - 290px) * 16 / 9); margin: 0 auto; }
+/* The choices of a visual, beside it: it belongs to the app, not to the page. */
+.report-editor { position: absolute; z-index: 2; display: grid; gap: 12px; box-sizing: border-box; width: 288px; margin: 6px 0; padding: 14px; border: 1px solid var(--border-subtle); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-overlay); }
+.sheet-dialog__panel .report-editor label { display: grid; gap: 6px; margin: 0; }
+.sheet-dialog__panel .report-editor :is(input, select) { box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; padding: 8px 12px; border: 1px solid var(--control-border); border-radius: var(--radius-control); color: var(--text-primary); background: var(--surface-raised); font: inherit; }
+.report-editor__actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* The page is the one Power BI shows: always light, with the colours that
-   `power_bi_report.rs` writes, and its text follows its width («Ajustar a la página»). */
+   `power_bi_report.rs` sends (`pageColors`), and its text follows its width («Ajustar a la página»). */
 .report-page {
-  --report-ink: #17272a; --report-soft: #52646a; --report-grid: #e1e8e6; --report-edge: #dbe5e1; --report-desk: #eef3f1;
-  --report-low: #7fc0b3; --report-high: #0b6b5d;
+  --report-ink: #17272a; --report-soft: #52646a; --report-grid: #e1e8e6;
+  /* Until the engine's colours arrive (`pageColors`). */
+  --report-high: #0b6b5d; --report-low: #7fc0b3; --report-main: #008672; --report-desk: #eef3f1; --report-edge: #dbe5e1;
   --series-1: #008672; --series-2: #d97b16; --series-3: #3b74c9; --series-4: #c0508f; --series-5: #6f9a1f; --series-6: #6a4fb5;
-  container-type: inline-size; max-width: calc((100dvh - 290px) * 16 / 9); margin: 0 auto;
+  container-type: inline-size;
 }
 /* `:root` repeated outranks the theme rules: these colours belong to the page. */
 :root:root:root:root:root .report-page :is(p, li, strong, td, th) { color: inherit; }
@@ -39,7 +65,7 @@
 :root:root:root:root:root .report-page .report-visual--header small { color: inherit; }
 /* A key figure is written whole: a long one gets smaller. */
 :root:root:root:root:root .report-page .report-card { color: var(--report-high); }
-.report-page__canvas { position: relative; overflow: hidden; border: 1px solid var(--border-subtle); border-radius: var(--radius-control); background: var(--report-desk); color: var(--report-ink); font-size: max(.6875rem, 1.04cqi); line-height: 1.3; }
+.report-page__canvas { position: relative; overflow: hidden; border: 1px solid var(--border-subtle); border-radius: var(--radius-control); background: var(--report-desk); box-shadow: var(--shadow-card); color: var(--report-ink); font-size: max(.6875rem, 1.04cqi); line-height: 1.3; }
 .report-visual { --left: 0; --top: 0; --width: 100%; --height: 100%; position: absolute; top: var(--top); left: var(--left); display: flex; flex-direction: column; gap: .5em; box-sizing: border-box; width: var(--width); height: var(--height); margin: 0; padding: .8cqi 1.1cqi; overflow: hidden; border: 1px solid var(--report-edge); border-radius: .95cqi; background: #fff; }
 .report-visual figcaption { display: grid; flex: 0 0 auto; }
 .report-visual figcaption :is(strong, small) { overflow: hidden; font-size: 1em; text-overflow: ellipsis; white-space: nowrap; }
@@ -48,10 +74,23 @@
 .report-visual--header figcaption { display: flex; align-items: baseline; gap: 1.4em; }
 .report-page .report-visual--header figcaption strong { flex: 0 0 auto; font-size: 1.8em; }
 .report-page .report-visual--header figcaption small { font-size: 1.2em; }
+.report-visual[data-editable] { cursor: pointer; }
+.report-visual[data-editable]:is(:hover, :focus-within, [data-expanded]) { box-shadow: inset 0 0 0 2px var(--report-main); }
+.report-visual--header[data-editable]:is(:hover, :focus-within, [data-expanded]) { box-shadow: inset 0 0 0 2px rgb(255 255 255 / .75); }
+/* Out of the way until the card is pointed at: it would cover its title. */
+.sheet-dialog__panel .report-visual__edit { position: absolute; top: 5px; right: 5px; display: grid; place-items: center; width: 26px; height: 26px; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: var(--report-high); box-shadow: none; color: #fff; opacity: 0; cursor: pointer; }
+.report-visual:is(:hover, :focus-within, [data-expanded]) .report-visual__edit { opacity: 1; }
+.sheet-dialog__panel .report-visual__edit:focus-visible { outline: 3px solid var(--report-main); outline-offset: 1px; }
+.sheet-dialog__panel .report-visual--header .report-visual__edit { top: calc(50% - 13px); right: 14px; background: #fff; color: var(--report-high); opacity: 1; }
+.sheet-dialog__panel .report-visual--header .report-visual__edit:focus-visible { outline-color: #fff; }
+@media (hover: none) { .report-visual .report-visual__edit { opacity: 1; } }
 .report-visual__more { flex: 0 0 auto; margin: 0; color: var(--report-soft); }
 .report-visual--card { gap: 0; }
 .report-visual--card figcaption { line-height: 1.15; }
 .report-page .report-visual--card[data-narrow] figcaption strong { font-size: 1.08em; }
+:root:root:root:root:root .report-page .report-card__change { color: var(--report-soft); }
+.report-card__change { flex: 0 0 auto; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.report-card__change + .report-card { font-size: min(2.2em, 28cqi / var(--length)); }
 .report-card { --length: 1; display: grid; flex: 1 1 auto; place-items: center; min-height: 0; margin: 0; font-family: var(--font-display); font-size: min(2.5em, 28cqi / var(--length)); font-variant-numeric: tabular-nums; font-weight: 650; line-height: 1; white-space: nowrap; }
 
 .report-bars { --room: 6em; display: flex; flex: 1 1 auto; flex-direction: column; justify-content: space-evenly; min-height: 0; margin: 0; padding: 0; list-style: none; }
@@ -70,10 +109,10 @@
 .report-plot__grid i { height: 1px; background: var(--report-grid); }
 .report-plot__grid i[data-zero] { background: #9fb0ab; }
 .report-plot svg { overflow: visible; }
-.report-plot polygon { fill: var(--series-1); opacity: .4; }
-.report-plot polyline { fill: none; stroke: var(--series-1); stroke-width: 2.5; stroke-linejoin: round; }
+.report-plot polygon { fill: var(--report-main); opacity: .4; }
+.report-plot polyline { fill: none; stroke: var(--report-main); stroke-width: 2.5; stroke-linejoin: round; }
 .report-plot rect { fill: transparent; }
-.report-plot rect:hover { fill: color-mix(in srgb, var(--series-1) 14%, transparent); }
+.report-plot rect:hover { fill: color-mix(in srgb, var(--report-main) 14%, transparent); }
 .report-plot__periods { display: flex; flex: 0 0 auto; justify-content: space-between; margin: 0 0 0 3.8em; color: var(--report-soft); }
 .report-plot__periods span { white-space: nowrap; }
 /* Five periods do not fit on one line of a narrow card: both ends and the middle one stay. */
@@ -82,7 +121,7 @@
 .report-columns { display: flex; flex: 1 1 auto; gap: 2%; min-height: 0; margin: 0; padding: 0; list-style: none; }
 .report-columns li { display: flex; flex: 1 1 0; flex-direction: column; gap: .3em; min-width: 0; text-align: center; }
 .report-columns__track { display: flex; flex: 1 1 0; flex-direction: column; align-items: center; justify-content: end; gap: .2em; min-height: 0; }
-.report-columns__track > span[aria-hidden] { --size: 0; --caption: 0em; flex: 0 0 auto; height: calc((100% - var(--caption)) * var(--size)); width: 82%; max-width: 6em; min-height: 2px; border-radius: 4px 4px 0 0; background: var(--series-1); }
+.report-columns__track > span[aria-hidden] { --size: 0; --caption: 0em; flex: 0 0 auto; height: calc((100% - var(--caption)) * var(--size)); width: 82%; max-width: 6em; min-height: 2px; border-radius: 4px 4px 0 0; background: var(--report-main); }
 .report-columns__track > .report-columns__value + span[aria-hidden] { --caption: 1.6em; }
 .report-columns__value { flex: 0 0 auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .report-columns__label { overflow: hidden; color: var(--report-soft); text-overflow: ellipsis; white-space: nowrap; }
@@ -119,11 +158,16 @@
 @media (forced-colors: active) {
   .report-page :is(circle, rect, polygon, polyline), .report-page [style], .report-share li::before { forced-color-adjust: none; }
   .report-visual { border-color: CanvasText; }
+  .sheet-dialog__panel .report-designer__templates label:has(input:checked) { border-color: Highlight; outline: 2px solid Highlight; }
 }
 
 /* The text stops shrinking at 11 px: a smaller page would cut its figures, so it scrolls. */
 @media (min-width: 861px) {
-  .report-page { min-width: 900px; }
+  .report-desk { min-width: 900px; }
+}
+
+@media (max-width: 520px) {
+  .report-plot__periods span:nth-child(even):nth-last-child(even) { display: none; }
 }
 
 /* A narrow window: one column that scrolls, with the visuals one under another. */
@@ -131,10 +175,17 @@
   .report-designer { display: block; height: auto; }
   .report-designer__header { padding: 16px; }
   .report-designer__controls { padding: 16px; overflow: visible; }
-  .report-designer__stage { padding: 0 16px 16px; overflow: visible; }
-  .report-page { max-width: none; }
+  .report-designer__templates { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+  .report-designer__stage { padding: 16px; overflow: visible; border: 0; }
+  .report-designer__stage :is(.report-designer__blank, .report-designer__note) { max-width: none; }
+  .report-desk { max-width: none; }
+  .report-designer__header { flex-wrap: wrap; }
+  .report-designer__header > div { flex: 1 1 0; }
+  .report-designer__palettes { order: 1; flex: 1 0 100%; }
+  /* The cards are one under another: the choices stay at the foot of the window. */
+  .report-editor { position: fixed; inset: auto 12px 12px !important; width: auto; margin: 0; }
   .report-page__canvas { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 12px; aspect-ratio: auto !important; font-size: .875rem; }
-  .report-visual { position: static; width: auto; height: auto; padding: 14px; border-radius: 12px; }
+  .report-visual { position: relative; top: auto; left: auto; width: auto; height: auto; padding: 14px; border-radius: 12px; }
   .report-visual figcaption :is(strong, small) { white-space: normal; overflow-wrap: anywhere; }
   .report-visual--header figcaption { flex-wrap: wrap; gap: 0 14px; }
   .report-card { place-items: start; padding-top: 8px; font-size: min(2.5em, 150cqi / var(--length)); }

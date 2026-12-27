@@ -702,6 +702,19 @@ interface ExplorePoint {
 /** «Diseñar el informe»: the pages Columnia can draw for Power BI. */
 export type ReportTemplate = "summary" | "evolution" | "categories" | "detail";
 
+/** The colours of the page; the engine says which ones each holds. */
+export type ReportPalette = "green" | "blue" | "graphite" | "warm";
+
+export interface ReportPaletteColors {
+  id: ReportPalette;
+  high: string;
+  low: string;
+  main: string;
+  desk: string;
+  edge: string;
+  series: string[];
+}
+
 export type ReportMetric =
   | { kind: "rows" }
   | { kind: "sum"; column: string }
@@ -724,6 +737,9 @@ export interface ReportDesign {
   /** The rest of the measures, which only the summary shows. */
   otherMetrics: ReportMetric[];
   tableColumns: string[];
+  /** The name the person gave the report; `null` uses the one of the page. */
+  title: string | null;
+  palette: ReportPalette;
 }
 
 export interface ReportPoint {
@@ -740,13 +756,17 @@ export interface FigureFormat {
 
 type ReportVisualContent =
   | { kind: "header" }
-  | { kind: "card"; value: number | null; format: FigureFormat }
+  /** `change` compares the last two whole periods: «dic 2025: +12 % vs nov». */
+  | { kind: "card"; value: number | null; format: FigureFormat; change: string | null }
   /** `lowest` is the smallest value of every bar, also of those left out. */
   | { kind: "bars"; items: ReportPoint[]; moreCount: number; lowest: number; format: FigureFormat }
   | { kind: "share"; items: ReportPoint[] }
   | { kind: "columns" | "line"; items: ReportPoint[]; format: FigureFormat }
   | { kind: "slicer"; values: (string | null)[]; moreCount: number }
   | { kind: "table"; columns: string[]; numeric: boolean[]; rows: (string | null)[][] };
+
+/** What of the design a visual shows, so it can be changed on it. */
+export type ReportEdit = "title" | "category" | "date" | "metric";
 
 export interface ReportVisual {
   id: string;
@@ -758,6 +778,9 @@ export interface ReportVisual {
   y: number;
   width: number;
   height: number;
+  /** The category it compares or filters by. */
+  column: string | null;
+  edits: ReportEdit[];
   content: ReportVisualContent;
 }
 
@@ -781,6 +804,7 @@ interface ReportOptions {
   textDates: string[];
   /** Text columns that hold numbers: as text, Power BI cannot add them up. */
   textNumbers: string[];
+  palettes: ReportPaletteColors[];
 }
 
 export interface PowerBiReport {

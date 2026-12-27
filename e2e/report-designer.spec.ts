@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import type { DatasetPreview, ExportResult } from "../src/bridge";
 import { axeViolations } from "./support/axe";
@@ -25,14 +25,18 @@ const exportResult = {
 
 const VARIANTS = ["Resumen", "Evolución en el tiempo", "Comparar categorías", "Tabla de detalle"];
 
-test("diseña un informe de Power BI, accesible y sin recortes en cada variante", async ({ page }, testInfo) => {
+async function openDesigner(page: Page) {
   await installTauriMock(page, { dataset, exportResult, reports: REPORTS });
   await page.goto("/");
   await page.getByRole("button", { name: "Elegir archivo" }).click();
   await page.getByRole("button", { name: "Continuar a Entregar" }).click();
   await page.getByRole("radio", { name: "Power BI" }).check();
   await page.getByRole("button", { name: "Diseñar el informe" }).click();
-  const dialog = page.getByRole("dialog", { name: "Diseñar el informe" });
+  return page.getByRole("dialog", { name: "Diseñar el informe" });
+}
+
+test("diseña un informe de Power BI, accesible y sin recortes en cada variante", async ({ page }, testInfo) => {
+  const dialog = await openDesigner(page);
   const violations: string[] = [];
 
   for (const [width, height] of [[1280, 800], [1920, 1032], [900, 640], [320, 720]] as const) {
@@ -60,23 +64,48 @@ test("diseña un informe de Power BI, accesible y sin recortes en cada variante"
         return problems;
       });
       expect(clipped, label).toEqual([]);
+      // Every choice is in sight on a laptop: a cut list hides that there are more.
+      if (width === 1280) {
+        const hidden = await dialog.locator(".report-designer__controls").evaluate((controls) => controls.scrollHeight - controls.clientHeight);
+        expect(hidden, `${label}: controles fuera de la vista`).toBe(0);
+      }
       await testInfo.attach(label, { body: await page.screenshot(), contentType: "image/png" });
     }
   }
   expect(violations, violations.join("\n")).toEqual([]);
+});
 
+test("cambia el informe sobre la propia página y lo crea con su título y su color", async ({ page }, testInfo) => {
+  const violations: string[] = [];
   await page.setViewportSize({ width: 1280, height: 800 });
-  await dialog.getByRole("radio", { name: /^Resumen/ }).check();
+  const dialog = await openDesigner(page);
   await expect(dialog.getByRole("region", { name: "Vista previa" })).toHaveAttribute("aria-busy", "false");
   await expect(dialog.getByText("No salen en la página")).toBeVisible();
+  // The page itself is changed by pressing it: its title, its colour and a chart.
+  await dialog.locator(".report-visual--header").click();
+  await dialog.getByLabel("Título del informe").fill("Ventas 2026");
+  violations.push(...await axeViolations(page, "opciones del título"));
+  await page.keyboard.press("Escape");
+  await expect(dialog.getByRole("button", { name: "Cambiar «Ventas 2026»" })).toBeFocused();
+  await dialog.locator(".report-visual", { hasText: "Total por método de pago" }).click();
+  await expect(dialog.getByRole("form", { name: "Cambiar «Total por método de pago»" })).toBeInViewport({ ratio: 1 });
+  violations.push(...await axeViolations(page, "opciones de un gráfico"));
+  await dialog.getByRole("button", { name: "Listo" }).click();
+  for (const color of ["Azul", "Grafito", "Cálido"]) {
+    await dialog.getByRole("radio", { name: color }).check({ force: true });
+    violations.push(...await axeViolations(page, `color ${color}`));
+  }
+  expect(violations, violations.join("\n")).toEqual([]);
   await dialog.getByRole("button", { name: "Usar este diseño" }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText("Resumen · Suma de total")).toBeVisible();
+  await expect(page.getByText("Ventas 2026 · Suma de total")).toBeVisible();
   await page.getByRole("checkbox", { name: "Confirmo que quiero exportar sin validar la calidad" }).check();
   await testInfo.attach("Entregar", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
   await page.getByRole("button", { name: "Exportar y crear el informe" }).click();
   await expect(page.getByText("Informe creado")).toBeVisible();
   const calls = await recordedCalls(page);
-  expect(calls.filter((call) => call.command === "create_power_bi_report")).toHaveLength(1);
+  const created = calls.filter((call) => call.command === "create_power_bi_report");
+  expect(created).toHaveLength(1);
+  expect(created[0]!.args).toMatchObject({ design: { title: "Ventas 2026", palette: "warm" } });
   expect(calls.some((call) => call.command === "open_last_export_in_power_bi")).toBe(false);
 });

@@ -21,17 +21,93 @@ const BODY_HEIGHT: u32 = PAGE_HEIGHT - BODY_TOP - MARGIN;
 /// Parts a ring can show and still be read at a glance.
 const SHARE_PARTS: std::ops::RangeInclusive<usize> = 3..=6;
 
-/// Colours of the page, the same ones `report-designer.css` paints. The parts
-/// of a ring follow a fixed order checked for colour-blind readers; bars go
-/// from light to dark with their value.
-const SERIES: [&str; 6] = [
-    "#008672", "#d97b16", "#3b74c9", "#c0508f", "#6f9a1f", "#6a4fb5",
+/// The colours a report can take. The preview receives them from here, so the
+/// project and the page on screen cannot differ.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReportPalette {
+    #[default]
+    Green,
+    Blue,
+    Graphite,
+    Warm,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReportPaletteColors {
+    id: ReportPalette,
+    /// The band, the key figures and the longest bar.
+    high: &'static str,
+    /// The shortest bar: bars go from light to dark with their value.
+    low: &'static str,
+    /// Lines and columns over time.
+    main: &'static str,
+    /// Behind the cards.
+    desk: &'static str,
+    edge: &'static str,
+    /// Parts of a ring, in an order whose neighbours a colour-blind reader
+    /// tells apart (CVD difference of 8 or more between adjacent ones).
+    series: [&'static str; 6],
+}
+
+static PALETTES: [ReportPaletteColors; 4] = [
+    ReportPaletteColors {
+        id: ReportPalette::Green,
+        high: "#0b6b5d",
+        low: "#7fc0b3",
+        main: "#008672",
+        desk: "#eef3f1",
+        edge: "#dbe5e1",
+        series: [
+            "#008672", "#d97b16", "#3b74c9", "#c0508f", "#6f9a1f", "#6a4fb5",
+        ],
+    },
+    ReportPaletteColors {
+        id: ReportPalette::Blue,
+        high: "#1f4e8c",
+        low: "#9dbce4",
+        main: "#3b74c9",
+        desk: "#eef2f8",
+        edge: "#d9e2ee",
+        series: [
+            "#3b74c9", "#d97b16", "#c0508f", "#6f9a1f", "#6a4fb5", "#008672",
+        ],
+    },
+    ReportPaletteColors {
+        id: ReportPalette::Graphite,
+        high: "#37474f",
+        low: "#aab7bd",
+        main: "#546e7a",
+        desk: "#f0f2f3",
+        edge: "#dde2e4",
+        series: [
+            "#3b74c9", "#d97b16", "#c0508f", "#6f9a1f", "#6a4fb5", "#008672",
+        ],
+    },
+    ReportPaletteColors {
+        id: ReportPalette::Warm,
+        high: "#9a3f1d",
+        low: "#eeb08f",
+        main: "#c2571f",
+        desk: "#f8f2ec",
+        edge: "#eaded2",
+        series: [
+            "#c2571f", "#3b74c9", "#008672", "#6a4fb5", "#6f9a1f", "#c0508f",
+        ],
+    },
 ];
-const BAR_LOW: &str = "#7fc0b3";
-const BAR_HIGH: &str = "#0b6b5d";
-const PAGE_COLOR: &str = "#eef3f1";
+
+impl ReportPalette {
+    fn colors(self) -> &'static ReportPaletteColors {
+        PALETTES
+            .iter()
+            .find(|palette| palette.id == self)
+            .unwrap_or(&PALETTES[0])
+    }
+}
+
 const CARD_COLOR: &str = "#ffffff";
-const CARD_EDGE: &str = "#dbe5e1";
 const INK: &str = "#17272a";
 const INK_SOFT: &str = "#52646a";
 const GRID: &str = "#e1e8e6";
@@ -42,6 +118,10 @@ const MAX_CARDS: usize = 5;
 const MAX_SHARE_WIDTH: u32 = 640;
 /// Longest line that fits beside the name of the page.
 const MAX_HEADER_DETAIL: usize = 110;
+/// Letters of the person's own title that leave room for the line beside it.
+const MAX_TITLE: usize = 40;
+/// Longest of the names Columnia gives a page («Comparación»).
+const USUAL_TITLE: usize = 11;
 /// Bars the preview draws; Power BI shows the rest by scrolling.
 const PREVIEW_BARS: usize = 8;
 /// The ones that fit in a card lower than this.
@@ -125,6 +205,18 @@ pub struct ReportRequest {
     categories: Option<Vec<String>>,
 }
 
+/// The person's title in one line, or `None` to use the name of the page.
+fn clean_title(title: Option<&str>) -> Option<String> {
+    let words = title?
+        .split(|letter: char| letter.is_whitespace() || letter.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let short = words.chars().take(MAX_TITLE).collect::<String>();
+    let short = short.trim_end();
+    (!short.is_empty()).then(|| short.to_owned())
+}
+
 /// A complete design: what the preview drew and what the project will hold.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -137,9 +229,18 @@ pub struct ReportDesign {
     #[serde(default)]
     other_metrics: Vec<ReportMetric>,
     table_columns: Vec<String>,
+    /// The name the person gave the report; without it, the one of the page.
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    palette: ReportPalette,
 }
 
 impl ReportDesign {
+    fn heading(&self) -> String {
+        clean_title(self.title.as_deref()).unwrap_or_else(|| self.template.heading().to_owned())
+    }
+
     /// The columns it uses; the date only counts if it is drawn.
     fn shown_columns(&self, with_date: bool, with_table: bool) -> Vec<&String> {
         let table = self.table_columns.iter().filter(|_| with_table);
@@ -177,6 +278,17 @@ struct ReportOptions {
     text_dates: Vec<String>,
     /// Text columns that hold numbers: as text, Power BI cannot add them up.
     text_numbers: Vec<String>,
+    palettes: Vec<ReportPaletteColors>,
+}
+
+/// What of the design a visual shows, so it can be changed on the visual itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum ReportEdit {
+    Title,
+    Category,
+    Date,
+    Metric,
 }
 
 #[derive(Debug, Serialize)]
@@ -191,6 +303,9 @@ struct ReportVisual {
     y: u32,
     width: u32,
     height: u32,
+    /// The category it compares or filters by.
+    column: Option<String>,
+    edits: Vec<ReportEdit>,
     content: VisualContent,
 }
 
@@ -205,6 +320,8 @@ enum VisualContent {
     Card {
         value: Option<f64>,
         format: FigureFormat,
+        /// «dic 2025: +12 % vs nov», when two whole periods can be compared.
+        change: Option<String>,
     },
     Bars {
         items: Vec<ReportPoint>,
@@ -413,14 +530,154 @@ impl From<&ReportMetric> for Measure {
     }
 }
 
+/// The last whole period of a date and the one before. A month still running
+/// would always look like a fall, so it is never compared.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Change {
+    date: String,
+    previous: NaiveDate,
+    start: NaiveDate,
+    /// First day after the period.
+    end: NaiveDate,
+    yearly: bool,
+}
+
+const MONTHS: [&str; 12] = [
+    "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic",
+];
+
+impl Change {
+    /// The words around the percentage: «dic 2025: » and « vs nov».
+    fn words(&self) -> (String, String) {
+        let month = |date: NaiveDate| MONTHS[date.month0() as usize];
+        if self.yearly {
+            (
+                format!("{}: ", self.start.year()),
+                format!(" vs {}", self.previous.year()),
+            )
+        } else {
+            (
+                format!("{} {}: ", month(self.start), self.start.year()),
+                format!(" vs {}", month(self.previous)),
+            )
+        }
+    }
+
+    /// The comparison as the card writes it. `None` when a percentage would say
+    /// nothing: no figure, a base that is not positive or a jump of ten times.
+    fn text(&self, plan: &LazyFrame, measure: &Measure) -> Result<Option<String>, String> {
+        let between = |from: NaiveDate, to: NaiveDate| {
+            let day = days(&self.date);
+            let rows = plan.clone().filter(
+                day.clone()
+                    .gt_eq(lit(day_number(from)))
+                    .and(day.lt(lit(day_number(to)))),
+            );
+            card_value(&rows, measure)
+        };
+        let current = between(self.start, self.end)?;
+        let base = between(self.previous, self.start)?;
+        let (Some(current), Some(base)) = (current, base) else {
+            return Ok(None);
+        };
+        // Power BI counts no rows as a blank.
+        if base <= 0.0 || (*measure == Measure::Rows && current == 0.0) {
+            return Ok(None);
+        }
+        let percent = ((current / base - 1.0) * 100.0).round();
+        if percent.abs() >= 1_000.0 {
+            return Ok(None);
+        }
+        let (before, after) = self.words();
+        let percent = match percent as i64 {
+            0 => "0".to_owned(),
+            percent => format!("{percent:+}"),
+        };
+        Ok(Some(format!("{before}{percent} %{after}")))
+    }
+
+    /// The same text as a DAX measure, so it follows the filters of the page.
+    fn dax(&self, measure: &str, date: &str) -> String {
+        let measure = format!("[{}]", measure.replace(']', "]]"));
+        let day =
+            |date: NaiveDate| format!("DATE({}, {}, {})", date.year(), date.month(), date.day());
+        let between = |from: NaiveDate, to: NaiveDate| {
+            format!(
+                "CALCULATE({measure}, {date} >= {} && {date} < {})",
+                day(from),
+                day(to)
+            )
+        };
+        let (before, after) = self.words();
+        format!(
+            "VAR Actual = {} VAR Base = {} VAR Cambio = ROUND(DIVIDE(Actual, Base) - 1, 2) RETURN IF(NOT ISBLANK(Actual) && Base > 0 && ABS(Cambio) < 10, \"{before}\" & FORMAT(Cambio, \"+0 %;-0 %;0 %\") & \"{after}\")",
+            between(self.start, self.end),
+            between(self.previous, self.start),
+        )
+    }
+}
+
+fn day_number(date: NaiveDate) -> i32 {
+    date.signed_duration_since(NaiveDate::default()).num_days() as i32
+}
+
+/// The last two whole periods with dates, if the data reach that far back.
+fn last_change(plan: &LazyFrame, date: &str, period: Period) -> Result<Option<Change>, String> {
+    let frame = collect(plan.clone().select([days(date).unique().alias("day")]))?;
+    let dates = frame
+        .column("day")
+        .and_then(|column| column.i32().cloned())
+        .map_err(|error| format!("No se pudo leer la columna '{date}': {error}"))?
+        .iter()
+        .flatten()
+        .filter_map(date_of)
+        .collect::<Vec<_>>();
+    let (Some(first), Some(last)) = (dates.iter().min(), dates.iter().max()) else {
+        return Ok(None);
+    };
+    let yearly = period == Period::Year;
+    let step = chrono::Months::new(if yearly { 12 } else { 1 });
+    let start_of = |date: NaiveDate| {
+        let month = if yearly { 1 } else { date.month() };
+        NaiveDate::from_ymd_opt(date.year(), month, 1)
+    };
+    // A figure a month, dated on the first day, stands for the whole month.
+    let covered = if dates.iter().all(|date| date.day() == 1) {
+        let yearly = dates.iter().all(|date| date.month() == 1);
+        last.checked_add_months(chrono::Months::new(if yearly { 12 } else { 1 }))
+    } else {
+        last.succ_opt()
+    };
+    let change = || {
+        let mut start = start_of(*last)?;
+        let mut end = start.checked_add_months(step)?;
+        if covered? < end {
+            end = start;
+            start = start.checked_sub_months(step)?;
+        }
+        let previous = start.checked_sub_months(step)?;
+        (*first <= previous).then(|| Change {
+            date: date.to_owned(),
+            previous,
+            start,
+            end,
+            yearly,
+        })
+    };
+    Ok(change())
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum PlannedContent {
     /// The name of the page and what it covers.
     Header {
-        title: &'static str,
+        title: String,
         detail: String,
     },
-    Card(Measure),
+    Card {
+        measure: Measure,
+        change: Option<Change>,
+    },
     Bars {
         column: String,
         measure: Measure,
@@ -459,9 +716,9 @@ struct PlannedVisual {
 impl PlannedVisual {
     fn title(&self) -> String {
         match &self.content {
-            PlannedContent::Header { title, .. } => (*title).to_owned(),
-            PlannedContent::Card(measure) if self.single_title => measure.card_title(),
-            PlannedContent::Card(measure) => measure.title(),
+            PlannedContent::Header { title, .. } => title.clone(),
+            PlannedContent::Card { measure, .. } if self.single_title => measure.card_title(),
+            PlannedContent::Card { measure, .. } => measure.title(),
             PlannedContent::Bars { column, measure }
             | PlannedContent::Share { column, measure } => {
                 format!("{} por {}", measure.title(), in_sentence(column))
@@ -485,7 +742,7 @@ impl PlannedVisual {
         }
         Some(match &self.content {
             PlannedContent::Header { detail, .. } => detail.clone(),
-            PlannedContent::Card(measure) => measure.calculation().to_owned(),
+            PlannedContent::Card { measure, .. } => measure.calculation().to_owned(),
             PlannedContent::Bars { measure, .. } => {
                 format!("{}, de mayor a menor", measure.calculation())
             }
@@ -498,6 +755,41 @@ impl PlannedVisual {
             PlannedContent::Table(_) => "En el orden del archivo".to_owned(),
             PlannedContent::Slicer(_) | PlannedContent::Share { .. } => return None,
         })
+    }
+
+    fn column(&self) -> Option<&String> {
+        match &self.content {
+            PlannedContent::Bars { column, .. }
+            | PlannedContent::Share { column, .. }
+            | PlannedContent::Slicer(column) => Some(column),
+            _ => None,
+        }
+    }
+
+    /// What can be changed on it. A figure of another measure is Columnia's own.
+    fn edits(&self, metric: &ReportMetric) -> Vec<ReportEdit> {
+        let (place, measure) = match &self.content {
+            PlannedContent::Header { .. } => return vec![ReportEdit::Title],
+            PlannedContent::Table(_) => return Vec::new(),
+            PlannedContent::Slicer(_) => return vec![ReportEdit::Category],
+            PlannedContent::Card { measure, .. } => (None, measure),
+            PlannedContent::Bars { measure, .. } | PlannedContent::Share { measure, .. } => {
+                (Some(ReportEdit::Category), measure)
+            }
+            PlannedContent::Columns { measure, .. } | PlannedContent::Line { measure, .. } => {
+                (Some(ReportEdit::Date), measure)
+            }
+        };
+        // The total and the average of the main measure are both its own.
+        let main = match measure {
+            Measure::Rows => *metric == ReportMetric::Rows,
+            Measure::Sum(column) | Measure::Average(column) => metric.column() == Some(column),
+            Measure::Distinct(_) => false,
+        };
+        place
+            .into_iter()
+            .chain(main.then_some(ReportEdit::Metric))
+            .collect()
     }
 }
 
@@ -604,13 +896,22 @@ fn plan_visuals(
     };
     match design.template {
         ReportTemplate::Summary => {
-            const CARD_HEIGHT: u32 = 96;
+            let change = match &period {
+                Some((date, period)) => last_change(plan, date, *period)?,
+                None => None,
+            };
+            // The comparison takes a line of its own.
+            let card_height = if change.is_some() { 108 } else { 96 };
             let cards = summary_cards(design);
-            for (x, width, card) in shared_row(vec![1; cards.len()], cards) {
-                place(x, 0, width, CARD_HEIGHT, PlannedContent::Card(card));
+            for (x, width, measure) in shared_row(vec![1; cards.len()], cards) {
+                let change = change
+                    .clone()
+                    .filter(|_| !matches!(measure, Measure::Distinct(_)));
+                let card = PlannedContent::Card { measure, change };
+                place(x, 0, width, card_height, card);
             }
             let rows = summary_charts(design, line, period.as_ref());
-            let top = CARD_HEIGHT + GAP;
+            let top = card_height + GAP;
             let count = rows.len() as u32;
             let mut ring = false;
             for (index, (weights, charts)) in rows.into_iter().enumerate() {
@@ -702,6 +1003,9 @@ fn plan_visuals(
             place(0, top, INNER_WIDTH, BODY_HEIGHT - top, table);
         }
     }
+    let heading = design.heading();
+    // The title is written half again as large as the line beside it.
+    let most = MAX_HEADER_DETAIL - heading.chars().count().saturating_sub(USUAL_TITLE) * 3 / 2;
     let detail = match design.template {
         ReportTemplate::Detail => "Todas las filas, con sus filtros".to_owned(),
         _ => {
@@ -713,7 +1017,7 @@ fn plan_visuals(
                     names.push("más".to_owned());
                 }
                 let text = format!("{} por {}", measure.title(), spoken_list(&names));
-                if shown.len() <= 1 || text.chars().count() <= MAX_HEADER_DETAIL {
+                if shown.len() <= 1 || text.chars().count() <= most {
                     break text;
                 }
                 shown.pop();
@@ -729,7 +1033,7 @@ fn plan_visuals(
             height: HEADER_HEIGHT,
             single_title: false,
             content: PlannedContent::Header {
-                title: design.template.heading(),
+                title: heading,
                 detail,
             },
         },
@@ -1025,12 +1329,16 @@ fn table_rows(plan: &LazyFrame, columns: &[String]) -> Result<Vec<Vec<Option<Str
 fn preview_content(plan: &LazyFrame, visual: &PlannedVisual) -> Result<VisualContent, String> {
     Ok(match &visual.content {
         PlannedContent::Header { .. } => VisualContent::Header,
-        PlannedContent::Card(measure) => {
+        PlannedContent::Card { measure, change } => {
             let value = card_value(plan, measure)?;
             // Whole, to the last digit: a key figure is never shortened.
             VisualContent::Card {
                 value,
                 format: FigureFormat::full(value.into_iter()),
+                change: match change {
+                    Some(change) => change.text(plan, measure)?,
+                    None => None,
+                },
             }
         }
         PlannedContent::Bars { column, measure } => {
@@ -1329,6 +1637,9 @@ pub(super) fn report_preview(
         categories,
         other_metrics,
         table_columns,
+        // Neither changes a figure: the dialog puts them on the page by itself.
+        title: None,
+        palette: ReportPalette::default(),
     };
     let (planned, unavailable) = match plan_visuals(&plan, &design)? {
         Ok(planned) => (planned, None),
@@ -1363,6 +1674,8 @@ pub(super) fn report_preview(
                 y: visual.y,
                 width: visual.width,
                 height: visual.height,
+                column: visual.column().cloned(),
+                edits: visual.edits(&design.metric),
                 content: preview_content(&plan, &visual)?,
             })
         })
@@ -1380,6 +1693,7 @@ pub(super) fn report_preview(
             categories: offered.categories,
             text_dates: offered.text_dates,
             text_numbers: offered.text_numbers,
+            palettes: PALETTES.to_vec(),
         },
     })
 }
@@ -1488,6 +1802,8 @@ fn windows_path(path: &Path) -> String {
 struct Model {
     columns: Vec<ModelColumn>,
     measures: Vec<(Measure, String)>,
+    /// The comparison under a key figure: its measure, its periods and its name.
+    changes: Vec<(Measure, Change, String)>,
     periods: Vec<(String, Period, String)>,
     /// Row number: without it Power BI's table joins identical rows.
     row_number: Option<String>,
@@ -1512,14 +1828,20 @@ impl Model {
         let mut model = Self {
             columns,
             measures: Vec::new(),
+            changes: Vec::new(),
             periods: Vec::new(),
             row_number: None,
         };
         for visual in visuals {
             match &visual.content {
-                PlannedContent::Card(measure)
-                | PlannedContent::Bars { measure, .. }
-                | PlannedContent::Share { measure, .. } => {
+                PlannedContent::Card { measure, change } => {
+                    model.add_measure(&mut names, measure);
+                    if let Some(change) = change {
+                        let name = names.claim(&format!("Cambio de {}", measure.model_name()));
+                        model.changes.push((measure.clone(), change.clone(), name));
+                    }
+                }
+                PlannedContent::Bars { measure, .. } | PlannedContent::Share { measure, .. } => {
                     model.add_measure(&mut names, measure);
                 }
                 PlannedContent::Columns {
@@ -1570,6 +1892,13 @@ impl Model {
             .map_or("", |(_, name)| name)
     }
 
+    fn change_name(&self, measure: &Measure) -> Option<&str> {
+        self.changes
+            .iter()
+            .find(|(known, _, _)| known == measure)
+            .map(|(_, _, name)| name.as_str())
+    }
+
     fn period_name(&self, date: &str, period: Period) -> &str {
         self.periods
             .iter()
@@ -1609,6 +1938,21 @@ impl Model {
                 text,
                 "\tmeasure {} = {expression}\n\t\tformatString: {format}\n\n",
                 tmdl_name(name)
+            );
+        }
+        for (measure, change, name) in &self.changes {
+            let column = self.column(&change.date)?;
+            if column.tmdl_type != "dateTime" {
+                return Err(format!(
+                    "La columna '{}' no es una fecha en la copia exportada.",
+                    change.date
+                ));
+            }
+            let _ = write!(
+                text,
+                "\tmeasure {} = {}\n\n",
+                tmdl_name(name),
+                change.dax(self.measure_name(measure), &dax_column(&column.name))
             );
         }
         if let Some(name) = &self.row_number {
@@ -1757,18 +2101,22 @@ fn report_schema(name: &str) -> String {
 }
 
 /// The card every visual sits on: its name, how it is calculated and its edges.
-fn container(visual: &PlannedVisual) -> serde_json::Value {
+fn container(
+    visual: &PlannedVisual,
+    model: &Model,
+    colors: &ReportPaletteColors,
+) -> serde_json::Value {
     use serde_json::json;
     let shown = |value: bool| literal(if value { "true" } else { "false" });
     if matches!(visual.content, PlannedContent::Header { .. }) {
         return json!({
             "title": [{ "properties": { "show": shown(false) } }],
-            "background": [{ "properties": { "show": shown(true), "color": solid(BAR_HIGH), "transparency": literal("0D") } }],
+            "background": [{ "properties": { "show": shown(true), "color": solid(colors.high), "transparency": literal("0D") } }],
             "border": [{ "properties": { "show": shown(false) } }],
             "padding": [{ "properties": { "left": literal("20D"), "top": literal("10D") } }],
         });
     }
-    let low_card = visual.single_title && matches!(visual.content, PlannedContent::Card(_));
+    let low_card = visual.single_title && matches!(visual.content, PlannedContent::Card { .. });
     let mut container = json!({
         "title": [{ "properties": {
             "show": shown(true),
@@ -1780,7 +2128,7 @@ fn container(visual: &PlannedVisual) -> serde_json::Value {
             "bold": shown(true),
         } }],
         "background": [{ "properties": { "show": shown(true), "color": solid(CARD_COLOR), "transparency": literal("0D") } }],
-        "border": [{ "properties": { "show": shown(true), "color": solid(CARD_EDGE), "radius": literal("12D") } }],
+        "border": [{ "properties": { "show": shown(true), "color": solid(colors.edge), "radius": literal("12D") } }],
         "padding": [{ "properties": {
             "top": literal("10D"), "bottom": literal("10D"), "left": literal("14D"), "right": literal("14D"),
         } }],
@@ -1792,6 +2140,20 @@ fn container(visual: &PlannedVisual) -> serde_json::Value {
             "fontColor": solid(INK_SOFT),
             "fontSize": literal("10D"),
         } }]);
+    }
+    if let PlannedContent::Card { measure, .. } = &visual.content {
+        if let Some(name) = model.change_name(measure) {
+            // The second line is a measure: it changes with the filters.
+            container["subTitle"] = json!([{ "properties": {
+                "show": shown(true),
+                "text": { "expr": { "Measure": {
+                    "Expression": { "SourceRef": { "Entity": TABLE } }, "Property": name,
+                } } },
+                "titleWrap": shown(false),
+                "fontColor": solid(INK_SOFT),
+                "fontSize": literal("10D"),
+            } }]);
+        }
     }
     container
 }
@@ -1805,13 +2167,13 @@ fn figure_properties(format: FigureFormat) -> serde_json::Value {
 }
 
 /// Points of a key figure: a long one gets smaller so that all of it fits.
-fn card_font_size(value: Option<f64>, format: FigureFormat) -> usize {
+fn card_font_size(value: Option<f64>, format: FigureFormat, compared: bool) -> usize {
     let digits = value.map_or(0, |value| {
         format!("{:.*}", usize::from(format.decimals), value.abs()).len()
     });
     // One separator every three digits, and the sign.
     let length = digits + digits.saturating_sub(1) / 3 + 1;
-    (330 / length.max(1)).clamp(12, 30)
+    (330 / length.max(1)).clamp(12, if compared { 24 } else { 30 })
 }
 
 /// One visual of the page as a PBIR `visual.json`. `shown` is what the preview
@@ -1821,6 +2183,7 @@ fn visual_document(
     visual: &PlannedVisual,
     shown: &VisualContent,
     model: &Model,
+    colors: &ReportPaletteColors,
 ) -> Result<serde_json::Value, String> {
     use serde_json::json;
     let field = |kind: &str, name: &str| json!({ kind: { "Expression": { "SourceRef": { "Entity": TABLE } }, "Property": name } });
@@ -1898,10 +2261,13 @@ fn visual_document(
                 ] }] } }] },
             })
         }
-        (PlannedContent::Card(measure), VisualContent::Card { value, format }) => {
+        (PlannedContent::Card { measure, change }, VisualContent::Card { value, format, .. }) => {
             let mut labels = figure_properties(*format);
-            labels["color"] = solid(BAR_HIGH);
-            labels["fontSize"] = literal(&format!("{}D", card_font_size(*value, *format)));
+            labels["color"] = solid(colors.high);
+            labels["fontSize"] = literal(&format!(
+                "{}D",
+                card_font_size(*value, *format, change.is_some())
+            ));
             json!({
                 "visualType": "card",
                 "query": { "queryState": { "Values": {
@@ -1933,8 +2299,8 @@ fn visual_document(
                         "properties": { "fill": { "solid": { "color": { "expr": { "FillRule": {
                             "Input": field("Measure", name),
                             "FillRule": { "linearGradient2": {
-                                "min": { "color": text_literal(BAR_LOW)["expr"] },
-                                "max": { "color": text_literal(BAR_HIGH)["expr"] },
+                                "min": { "color": text_literal(colors.low)["expr"] },
+                                "max": { "color": text_literal(colors.high)["expr"] },
                                 "nullColoringStrategy": { "strategy": text_literal("asZero")["expr"] },
                             } },
                         } } } } } },
@@ -1977,7 +2343,7 @@ fn visual_document(
             let mut objects = json!({
                 "categoryAxis": categorical(),
                 "valueAxis": if labelled { hidden_axis() } else { value_axis(*format, None) },
-                "dataPoint": [{ "properties": { "defaultColor": solid(SERIES[0]) } }],
+                "dataPoint": [{ "properties": { "defaultColor": solid(colors.main) } }],
             });
             if labelled {
                 objects["labels"] = outside(figures(*format));
@@ -2007,7 +2373,7 @@ fn visual_document(
                 json!({
                     "categoryAxis": axis_text(json!({ "gridlineShow": off() })),
                     "valueAxis": value_axis(*format, zero_edge(items)),
-                    "dataPoint": [{ "properties": { "defaultColor": solid(SERIES[0]) } }],
+                    "dataPoint": [{ "properties": { "defaultColor": solid(colors.main) } }],
                     "lineStyles": [{ "properties": { "strokeWidth": literal("3L") } }],
                 }),
             )
@@ -2050,7 +2416,7 @@ fn visual_document(
                         "gridHorizontalColor": solid(GRID), "rowPadding": literal("4D"),
                     } }],
                     "columnHeaders": [{ "properties": {
-                        "backColor": solid(PAGE_COLOR), "fontColor": solid(INK), "bold": on(),
+                        "backColor": solid(colors.desk), "fontColor": solid(INK), "bold": on(),
                         // The columns share the whole width, as in the preview.
                         "columnAdjustment": text_literal("growToFit"),
                     } }],
@@ -2064,7 +2430,7 @@ fn visual_document(
         }
         _ => return Err("No se pudo preparar el informe.".to_owned()),
     };
-    body["visualContainerObjects"] = container(visual);
+    body["visualContainerObjects"] = container(visual, model, colors);
     body["drillFilterOtherVisuals"] = json!(true);
     Ok(json!({
         "$schema": report_schema("visualContainer/2.0.0"),
@@ -2136,6 +2502,7 @@ fn project_files(
     }
     let visuals = plan_visuals(&plan, design)??;
     let model = Model::new(&schema, &visuals);
+    let colors = design.palette.colors();
 
     let mut files = Vec::new();
     let mut add = |path: String, value: serde_json::Value| -> Result<(), String> {
@@ -2204,10 +2571,10 @@ fn project_files(
         format!("Informe.Report/StaticResources/RegisteredResources/{THEME_FILE}"),
         json!({
             "name": "Columnia",
-            "dataColors": SERIES,
+            "dataColors": colors.series,
             "foreground": INK,
             "background": CARD_COLOR,
-            "tableAccent": SERIES[0],
+            "tableAccent": colors.main,
         }),
     )?;
     add(
@@ -2223,18 +2590,19 @@ fn project_files(
         json!({
             "$schema": report_schema("page/2.0.0"),
             "name": "pagina1",
-            "displayName": design.template.title(),
+            "displayName": clean_title(design.title.as_deref())
+                .unwrap_or_else(|| design.template.title().to_owned()),
             "displayOption": "FitToPage",
             "height": PAGE_HEIGHT,
             "width": PAGE_WIDTH,
             "objects": {
-                "background": [{ "properties": { "color": solid(PAGE_COLOR), "transparency": literal("0D") } }],
+                "background": [{ "properties": { "color": solid(colors.desk), "transparency": literal("0D") } }],
             },
         }),
     )?;
     for (index, visual) in visuals.iter().enumerate() {
         let shown = preview_content(&plan, visual)?;
-        let document = visual_document(index, visual, &shown, &model)?;
+        let document = visual_document(index, visual, &shown, &model, colors)?;
         add(
             format!(
                 "Informe.Report/definition/pages/pagina1/visuals/{}/visual.json",

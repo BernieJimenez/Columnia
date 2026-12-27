@@ -53,8 +53,22 @@ Producto
   único diálogo a pantalla completa (`variant="fullscreen"`): controles a la
   izquierda y la página del informe a escala a la derecha; por debajo de 860 px,
   una sola columna con los gráficos uno debajo de otro.
-  La página es siempre clara, como en Power BI, y sus colores están en
-  `power_bi_report.rs` y `report-designer.css`: si cambia uno, cambia el otro.
+  Cada variante es una tarjeta con la miniatura de su página, sin descripción a
+  la vista. A 1280 × 800 todos los controles caben sin desplazarse; los avisos
+  sobre columnas van bajo la página, no entre los controles. Mientras no hay
+  página, un marco con su misma forma dice por qué.
+  La página es siempre clara, como en Power BI. Tiene cuatro paletas (verde,
+  azul, grafito y cálida), que se eligen en la cabecera y salen todas de
+  `PALETTES`, en `power_bi_report.rs`; la vista previa las recibe de ahí.
+  Una paleta nueva pasa antes por una comprobación de contraste y daltonismo
+  entre colores vecinos.
+  El título y los gráficos se cambian pulsándolos: las opciones se abren al
+  lado, sin tapar el gráfico, y Escape solo cierra esas opciones. El panel de
+  la izquierda ofrece lo mismo. El lápiz sale al señalar una tarjeta; el del
+  título está siempre a la vista.
+  Una cifra se compara con el periodo anterior solo si los dos están completos,
+  y dice cuáles son («nov 2025: +12 % vs oct»). Subir o bajar no lleva color:
+  no siempre es bueno o malo.
   Un título dice qué se ve («Total por ciudad»), sin «Suma de», y el subtítulo
   dice cómo se calcula. El tiempo es un área desde cero; las categorías, barras
   con su valor, de claro a oscuro; un anillo solo si un total tiene de 3 a 6

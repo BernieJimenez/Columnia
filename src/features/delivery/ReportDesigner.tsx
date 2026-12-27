@@ -1,10 +1,12 @@
-import { useEffect, useEffectEvent, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 
 import {
   getReportPreview,
   type FigureFormat,
   type ReportDesign,
   type ReportMetric,
+  type ReportPalette,
+  type ReportPaletteColors,
   type ReportPoint,
   type ReportPreview,
   type ReportRequest,
@@ -12,10 +14,12 @@ import {
   type ReportVisual,
 } from "../../bridge";
 import { errorMessage } from "../../bridge/errors";
+import { Icon } from "../../components/Icon";
 import { ModalDialog } from "../../components/ModalDialog";
 import {
   axisTicks,
   chartFigure,
+  cleanTitle,
   intensity,
   linePoints,
   lineSummary,
@@ -24,6 +28,8 @@ import {
   reportNumber,
   shares,
   spreadIndexes,
+  MAX_REPORT_TITLE,
+  PALETTE_LABELS,
   REPORT_TEMPLATES,
 } from "./reportModel";
 import "./report-designer.css";
@@ -64,6 +70,12 @@ function initialRequest(design: ReportDesign | null): ReportRequest {
 export function ReportDesigner({ design, onUse, onClose }: ReportDesignerProps) {
   const [request, setRequest] = useState(() => initialRequest(design));
   const [preview, setPreview] = useState<ReportPreview | null>(null);
+  // Neither changes a figure, so they are put on the page without asking again.
+  const [palette, setPalette] = useState<ReportPalette>(design?.palette ?? "green");
+  const [title, setTitle] = useState(design?.title ?? null);
+  /** The visual being changed on the page. */
+  const [editing, setEditing] = useState<string | null>(null);
+  const stageRef = useRef<HTMLElement>(null);
   const [status, setStatus] = useState<{ kind: "loading" } | { kind: "ready" } | { kind: "error"; message: string }>({
     kind: "loading",
   });
@@ -74,6 +86,9 @@ export function ReportDesigner({ design, onUse, onClose }: ReportDesignerProps) 
       (next) => {
         if (!isCurrent()) return;
         setPreview(next);
+        // The page changed so much that the visual no longer offers a change.
+        const edited = next.visuals.find((visual) => visual.id === editing);
+        if (editing !== null && !(edited && editable(edited, next))) closeEditor(null);
         setStatus({ kind: "ready" });
       },
       (error: unknown) => {
@@ -106,7 +121,16 @@ export function ReportDesigner({ design, onUse, onClose }: ReportDesignerProps) 
   const categorySlots = CATEGORY_SLOTS[request.template];
   const categories = chosen.slice(0, categorySlots);
   const leftOut = preview?.leftOut ?? [];
+  const edited = preview?.visuals.find((visual) => visual.id === editing);
+  const colors = preview?.options.palettes.find((option) => option.id === palette);
   const canUse = status.kind === "ready" && preview !== null && preview.unavailable === null;
+
+  /** Focus goes back to the visual, or to the page when that visual is gone. */
+  function closeEditor(visual: string | null) {
+    setEditing(null);
+    const button = visual === null ? null : document.getElementById(`edit-${visual}`);
+    (button ?? stageRef.current)?.focus();
+  }
 
   function chooseCategory(slot: number, column: string) {
     const next = column === ""
@@ -122,8 +146,28 @@ export function ReportDesigner({ design, onUse, onClose }: ReportDesignerProps) 
         <header className="report-designer__header">
           <div>
             <h2 id="report-designer-title">Diseñar el informe</h2>
-            <p id="report-designer-intro">Elige una variante. Se rellena con todas tus filas, y en Power BI podrás retocarla.</p>
+            <p id="report-designer-intro">Pulsa el título o un gráfico para cambiarlo.</p>
           </div>
+          {preview && (
+            <fieldset className="report-designer__palettes">
+              <legend>Color</legend>
+              {preview.options.palettes.map((option) => (
+                <label key={option.id} title={PALETTE_LABELS[option.id]}>
+                  <input
+                    type="radio"
+                    name="report-palette"
+                    className="visually-hidden"
+                    checked={palette === option.id}
+                    onChange={() => setPalette(option.id)}
+                  />
+                  <span className="report-designer__swatch" style={{ background: option.high }}>
+                    {palette === option.id && <Icon name="check" size={16} />}
+                  </span>
+                  <span className="visually-hidden">{PALETTE_LABELS[option.id]}</span>
+                </label>
+              ))}
+            </fieldset>
+          )}
           <button type="button" className="secondary-action" onClick={onClose}>Cerrar</button>
         </header>
         <form className="report-designer__controls" onSubmit={(event) => event.preventDefault()}>
@@ -131,30 +175,23 @@ export function ReportDesigner({ design, onUse, onClose }: ReportDesignerProps) 
             <legend>Variante</legend>
             {REPORT_TEMPLATES.map((template) => (
               <label key={template.id}>
+                <TemplateThumbnail template={template.id} />
                 <input
                   type="radio"
                   name="report-template"
                   checked={request.template === template.id}
                   onChange={() => setRequest({ ...request, template: template.id })}
                 />
-                <span>
-                  <strong>{template.label}</strong>
-                  <small>{template.description}</small>
-                </span>
+                <strong>{template.label}</strong>
+                {/* The drawing says it to whoever sees it. */}
+                <span className="visually-hidden">{template.description}</span>
               </label>
             ))}
           </fieldset>
           {preview && usesMetric && (
-            <label className="report-designer__field">
+            <label className="report-designer__field report-designer__field--wide">
               Qué medir
-              <select
-                value={JSON.stringify(preview.design.metric)}
-                onChange={(event) => setRequest({ ...request, metric: JSON.parse(event.target.value) as ReportMetric })}
-              >
-                {metrics.map((metric) => (
-                  <option key={JSON.stringify(metric)} value={JSON.stringify(metric)}>{metricLabel(metric)}</option>
-                ))}
-              </select>
+              <MetricSelect metrics={metrics} value={preview.design.metric} onChange={(metric) => setRequest({ ...request, metric })} />
             </label>
           )}
           {preview && usesDate && preview.options.dates.length > 0 && (
@@ -176,23 +213,15 @@ export function ReportDesigner({ design, onUse, onClose }: ReportDesignerProps) 
             return (
               <label key={slot} className="report-designer__field">
                 {slot === 0 && filters ? "Filtrar por" : CATEGORY_LABELS[slot]}
-                <select value={categories[slot] ?? ""} onChange={(event) => chooseCategory(slot, event.target.value)}>
+                <select value={categories[slot] ?? ""} title={categories[slot]} onChange={(event) => chooseCategory(slot, event.target.value)}>
                   <option value="">Ninguna</option>
                   {offered.map((column) => <option key={column} value={column}>{column}</option>)}
                 </select>
               </label>
             );
           })}
-          {textColumns.length > 0 && (
-            <p className="report-designer__hint">
-              {textColumns.length === 1
-                ? `${textColumns[0]} está guardada como texto.`
-                : `${textColumns.slice(0, -1).join(", ")} y ${textColumns.at(-1)} están guardadas como texto.`}
-              {" "}Para usarlas como fecha o número, cambia su tipo en Limpiar.
-            </p>
-          )}
         </form>
-        <section className="report-designer__stage" aria-labelledby="report-preview-title" aria-busy={status.kind === "loading"} tabIndex={0}>
+        <section ref={stageRef} className="report-designer__stage" aria-labelledby="report-preview-title" aria-busy={status.kind === "loading"} tabIndex={0}>
           <h3 id="report-preview-title" className="visually-hidden">Vista previa</h3>
           <p className="visually-hidden" role="status">
             {status.kind === "loading" ? "Calculando la vista previa…" : status.kind === "ready" ? "Vista previa lista." : ""}
@@ -203,24 +232,61 @@ export function ReportDesigner({ design, onUse, onClose }: ReportDesignerProps) 
               <button type="button" className="secondary-action" onClick={() => setRequest({ ...request })}>Reintentar</button>
             </div>
           )}
-          {status.kind !== "error" && !preview && <p className="report-designer__waiting">Calculando la vista previa…</p>}
+          {status.kind !== "error" && !preview && <div className="report-designer__blank"><p>Calculando la vista previa…</p></div>}
           {status.kind !== "error" && preview?.unavailable && (
-            <div className="notice"><p>{preview.unavailable}</p></div>
+            <div className="report-designer__blank"><p>{preview.unavailable}</p></div>
           )}
           {status.kind !== "error" && preview && preview.visuals.length > 0 && (
-            <div className="report-page">
-              <div className="report-page__canvas" style={{ aspectRatio: `${preview.width} / ${preview.height}` }}>
-                {preview.visuals.map((visual) => (
-                  <Visual key={visual.id} visual={visual} pageWidth={preview.width} pageHeight={preview.height} />
-                ))}
+            <div className="report-desk">
+              <div className="report-page" style={colors && pageColors(colors)}>
+                <div className="report-page__canvas" style={{ aspectRatio: `${preview.width} / ${preview.height}` }}>
+                  {preview.visuals.map((visual) => (
+                    <Visual
+                      key={visual.id}
+                      visual={visual.content.kind === "header" && title !== null ? { ...visual, title } : visual}
+                      pageWidth={preview.width}
+                      pageHeight={preview.height}
+                      expanded={visual.id === editing}
+                      onEdit={editable(visual, preview) ? () => setEditing(visual.id === editing ? null : visual.id) : undefined}
+                    />
+                  ))}
+                </div>
               </div>
+              {edited && editable(edited, preview) && (
+                <VisualEditor
+                  key={edited.id}
+                  visual={edited}
+                  preview={preview}
+                  metrics={metrics}
+                  title={title}
+                  taken={categories.filter((column) => column !== edited.column)}
+                  onTitle={setTitle}
+                  onMetric={(metric) => setRequest({ ...request, metric })}
+                  onDate={(date) => setRequest({ ...request, date })}
+                  onCategory={(column) => chooseCategory(categories.indexOf(edited.column ?? ""), column)}
+                  // «Comparar categorías» is nothing without its last one.
+                  onRemove={request.template === "categories" && categories.length < 2 ? undefined : () => {
+                    closeEditor(null);
+                    chooseCategory(categories.indexOf(edited.column ?? ""), "");
+                  }}
+                  onClose={(refocus) => refocus ? closeEditor(edited.id) : setEditing(null)}
+                />
+              )}
             </div>
           )}
           {status.kind !== "error" && leftOut.length > 0 && (
-            <p className="report-designer__left-out">
+            <p className="report-designer__note">
               {leftOut.length === 1 ? "No sale" : "No salen"} en la página: {leftOut.slice(0, NAMED_COLUMNS).join(", ")}
               {leftOut.length > NAMED_COLUMNS && ` y ${leftOut.length - NAMED_COLUMNS} más`}.
               {leftOut.length === 1 ? " La tienes" : " Las tienes"} en los datos de Power BI.
+            </p>
+          )}
+          {status.kind !== "error" && textColumns.length > 0 && (
+            <p className="report-designer__note">
+              {textColumns.length === 1
+                ? `${textColumns[0]} está guardada como texto. Para usarla`
+                : `${textColumns.slice(0, -1).join(", ")} y ${textColumns.at(-1)} están guardadas como texto. Para usarlas`}
+              {" "}como fecha o número, cambia su tipo en Limpiar.
             </p>
           )}
         </section>
@@ -231,7 +297,7 @@ export function ReportDesigner({ design, onUse, onClose }: ReportDesignerProps) 
             className="primary-action"
             aria-disabled={!canUse || undefined}
             onClick={() => {
-              if (canUse) onUse(preview.design);
+              if (canUse) onUse({ ...preview.design, title, palette });
             }}
           >
             Usar este diseño
@@ -242,26 +308,215 @@ export function ReportDesigner({ design, onUse, onClose }: ReportDesignerProps) 
   );
 }
 
-function Visual({ visual, pageWidth, pageHeight }: { visual: ReportVisual; pageWidth: number; pageHeight: number }) {
-  const percent = (value: number, total: number) => `${(value / total) * 100}%`;
+/** Boxes of each page in a 64 by 36 drawing: x, y, width, height and whether it holds the data. */
+const THUMBNAILS: Record<ReportTemplate, ReadonlyArray<readonly [number, number, number, number, boolean?]>> = {
+  summary: [
+    [4, 8, 12, 5], [18.7, 8, 12, 5], [33.3, 8, 12, 5], [48, 8, 12, 5],
+    [43, 16, 14, 2, true], [43, 19.5, 9, 2, true], [4, 25, 16, 2, true], [4, 28.5, 11, 2, true], [4, 32, 6, 2, true],
+    [32, 30, 3, 4, true], [37, 27, 3, 7, true], [42, 25, 3, 9, true], [47, 28, 3, 6, true], [52, 26, 3, 8, true],
+  ],
+  evolution: [[4, 28, 5, 5, true], [11, 26, 5, 7, true], [18, 24, 5, 9, true], [36, 24, 24, 2, true], [36, 27.5, 16, 2, true], [36, 31, 9, 2, true]],
+  categories: [
+    [4, 8, 12, 11], [4, 22, 12, 11],
+    [20, 8, 40, 2.6, true], [20, 12.2, 28, 2.6, true], [20, 16.4, 16, 2.6, true],
+    [20, 22, 36, 2.6, true], [20, 26.2, 24, 2.6, true], [20, 30.4, 10, 2.6, true],
+  ],
+  detail: [[4, 8, 27, 4], [33, 8, 27, 4], [4, 15, 56, 3, true], [4, 20, 56, 2], [4, 24, 56, 2], [4, 28, 56, 2], [4, 32, 56, 2]],
+};
+
+/** The area over time of the pages that have one. */
+const THUMBNAIL_AREAS: Partial<Record<ReportTemplate, string>> = {
+  summary: "4,23 4,19 13,16 22,18 31,15 39,17 39,23",
+  evolution: "4,21 4,15 18,9 32,14 46,8 60,12 60,21",
+};
+
+/** The page of a variant in miniature, so it is chosen by its shape. */
+function TemplateThumbnail({ template }: { template: ReportTemplate }) {
+  const area = THUMBNAIL_AREAS[template];
+  return (
+    <svg className="report-thumbnail" viewBox="0 0 64 36" preserveAspectRatio="none" aria-hidden="true">
+      <rect data-band="" width="64" height="5" />
+      {THUMBNAILS[template].map(([x, y, width, height, data]) => (
+        <rect key={`${x} ${y}`} x={x} y={y} width={width} height={height} rx=".8" data-ink={data || undefined} />
+      ))}
+      {area && <polygon points={area} />}
+    </svg>
+  );
+}
+
+const ofPage = (value: number, total: number) => `${(value / total) * 100}%`;
+
+/** Whether something can be chosen on the visual: a single date is no choice. */
+function editable({ edits }: ReportVisual, { options }: ReportPreview): boolean {
+  return edits.some((edit) => edit !== "date" || options.dates.length > 1);
+}
+
+function pageColors({ high, low, main, desk, edge, series }: ReportPaletteColors): CSSProperties {
+  return {
+    "--report-high": high,
+    "--report-low": low,
+    "--report-main": main,
+    "--report-desk": desk,
+    "--report-edge": edge,
+    ...Object.fromEntries(series.map((color, index) => [`--series-${index + 1}`, color])),
+  } as CSSProperties;
+}
+
+interface VisualEditorProps {
+  visual: ReportVisual;
+  preview: ReportPreview;
+  metrics: ReportMetric[];
+  title: string | null;
+  /** Categories other visuals already show. */
+  taken: string[];
+  onTitle: (title: string | null) => void;
+  onMetric: (metric: ReportMetric) => void;
+  onDate: (date: string) => void;
+  onCategory: (column: string) => void;
+  onRemove: (() => void) | undefined;
+  /** `refocus` when it was closed from the keyboard or its own button. */
+  onClose: (refocus: boolean) => void;
+}
+
+/** The choices of one visual, beside it so the change is seen as it happens. */
+function VisualEditor({ visual, preview, metrics, title, taken, onTitle, onMetric, onDate, onCategory, onRemove, onClose }: VisualEditorProps) {
+  const ref = useRef<HTMLFormElement>(null);
+  const [draft, setDraft] = useState(title ?? "");
+  const { width, height, options, design } = preview;
+  const edits = (edit: ReportVisual["edits"][number]) => visual.edits.includes(edit);
+
+  const pointed = useEffectEvent((event: PointerEvent) => {
+    const target = event.target as Element | null;
+    // Its own visual closes it with the same press that opened it.
+    if (ref.current?.contains(target) || target?.closest("[data-editable]")) return;
+    onClose(false);
+  });
+  useEffect(() => {
+    ref.current?.querySelector<HTMLElement>("input, select")?.focus();
+    const listen = (event: PointerEvent) => pointed(event);
+    document.addEventListener("pointerdown", listen);
+    return () => document.removeEventListener("pointerdown", listen);
+  }, []);
+
+  function keyDown(event: KeyboardEvent) {
+    if (event.key !== "Escape") return;
+    // Only this closes, not the whole dialog.
+    event.preventDefault();
+    event.stopPropagation();
+    onClose(true);
+  }
+
+  const tall = visual.height > height * 0.6;
+  const above = !tall && visual.y + visual.height / 2 > height / 2;
+  const right = visual.x + visual.width / 2 > width / 2;
+  const style: CSSProperties = {
+    ...(right ? { right: ofPage(width - visual.x - visual.width, width) } : { left: ofPage(visual.x, width) }),
+    ...(tall
+      ? { bottom: ofPage(height - visual.y - visual.height, height) }
+      : above ? { bottom: ofPage(height - visual.y, height) } : { top: ofPage(visual.y + visual.height, height) }),
+  };
+  return (
+    <form
+      ref={ref}
+      className="report-editor"
+      aria-label={`Cambiar «${visual.title}»`}
+      style={style}
+      onKeyDown={keyDown}
+      onSubmit={(event) => {
+        event.preventDefault();
+        onClose(true);
+      }}
+    >
+      {edits("title") && (
+        <label>
+          Título del informe
+          <input
+            type="text"
+            value={draft}
+            maxLength={MAX_REPORT_TITLE}
+            placeholder={visual.title}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              onTitle(cleanTitle(event.target.value));
+            }}
+          />
+        </label>
+      )}
+      {edits("category") && (
+        <label>
+          Columna
+          <select value={visual.column ?? ""} onChange={(event) => onCategory(event.target.value)}>
+            {options.categories.filter((column) => !taken.includes(column)).map((column) => <option key={column} value={column}>{column}</option>)}
+          </select>
+        </label>
+      )}
+      {edits("date") && options.dates.length > 1 && (
+        <label>
+          Columna de fecha
+          <select value={design.date ?? ""} onChange={(event) => onDate(event.target.value)}>
+            {options.dates.map((column) => <option key={column} value={column}>{column}</option>)}
+          </select>
+        </label>
+      )}
+      {edits("metric") && (
+        <label>
+          Medida de la página
+          <MetricSelect metrics={metrics} value={design.metric} onChange={onMetric} />
+        </label>
+      )}
+      <div className="report-editor__actions">
+        {edits("category") && onRemove && <button type="button" className="secondary-action" onClick={onRemove}>Quitar</button>}
+        <button type="submit" className="secondary-action">Listo</button>
+      </div>
+    </form>
+  );
+}
+
+function MetricSelect({ metrics, value, onChange }: { metrics: ReportMetric[]; value: ReportMetric; onChange: (metric: ReportMetric) => void }) {
+  return (
+    <select value={JSON.stringify(value)} onChange={(event) => onChange(JSON.parse(event.target.value) as ReportMetric)}>
+      {metrics.map((metric) => <option key={JSON.stringify(metric)} value={JSON.stringify(metric)}>{metricLabel(metric)}</option>)}
+    </select>
+  );
+}
+
+interface VisualProps {
+  visual: ReportVisual;
+  pageWidth: number;
+  pageHeight: number;
+  expanded: boolean;
+  /** Absent when the visual has nothing to choose. */
+  onEdit: (() => void) | undefined;
+}
+
+function Visual({ visual, pageWidth, pageHeight, expanded, onEdit }: VisualProps) {
   const style = {
-    "--left": percent(visual.x, pageWidth),
-    "--top": percent(visual.y, pageHeight),
-    "--width": percent(visual.width, pageWidth),
-    "--height": percent(visual.height, pageHeight),
+    "--left": ofPage(visual.x, pageWidth),
+    "--top": ofPage(visual.y, pageHeight),
+    "--width": ofPage(visual.width, pageWidth),
+    "--height": ofPage(visual.height, pageHeight),
   } as CSSProperties;
   return (
     <figure
       className={`report-visual report-visual--${visual.content.kind}`}
       data-narrow={visual.width < NARROW_CARD || undefined}
       data-low={visual.height < LOW_CARD || undefined}
+      data-editable={onEdit ? "" : undefined}
+      data-expanded={expanded || undefined}
       style={style}
+      // The whole card answers to the pointer; the button inside, to the keyboard.
+      onClick={onEdit}
     >
       <figcaption>
         <strong title={visual.title}>{visual.title}</strong>
         {visual.subtitle && <small>{visual.subtitle}</small>}
       </figcaption>
       <VisualContent visual={visual} />
+      {onEdit && (
+        <button type="button" id={`edit-${visual.id}`} className="report-visual__edit" aria-label={`Cambiar «${visual.title}»`} aria-expanded={expanded}>
+          <Icon name="edit" size={14} />
+        </button>
+      )}
     </figure>
   );
 }
@@ -273,7 +528,12 @@ function VisualContent({ visual }: { visual: ReportVisual }) {
       return null;
     case "card": {
       const figure = chartFigure(content.value, content.format);
-      return <p className="report-card" style={{ "--length": figure.length } as CSSProperties}>{figure}</p>;
+      return (
+        <>
+          {content.change && <p className="report-card__change">{content.change}</p>}
+          <p className="report-card" style={{ "--length": figure.length } as CSSProperties}>{figure}</p>
+        </>
+      );
     }
     case "bars": {
       const values = content.items.map((item) => item.value);
