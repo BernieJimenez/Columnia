@@ -1,12 +1,33 @@
-import { configure } from "@testing-library/react";
+import { configure, getConfig } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
+import { vi } from "vitest";
+
+// Long App flows take ~2 s alone but passed 5 s in the pre-push hook, which
+// runs them while Rust compiles; one global cap replaces per-test ones. It is
+// set here because bunfig.toml has no key for it and Vitest (coverage) shares
+// this file.
+vi.setConfig({ testTimeout: 15_000 });
 
 // App.test renders the whole shell; with every worker busy a findBy can
 // need more than the default 1 s (long load-then-phases flows reached 5 s
 // under the pre-push hook) and fail intermittently.
 configure({ asyncUtilTimeout: 5_000 });
 
-// QA-05: `COLUMNIA_TEST_LOCALE=es-ES npx vitest run` runs the suite as on a
+// findBy and waitFor could return before React ran the effects of that render
+// (React queues them with setImmediate). Under `bun test` on a loaded machine a
+// focus test failed 35 of 480 times; with one more setImmediate turn, 0 of 480
+// (2026-12-27). The real one is kept: a test with fake timers must not hang.
+const realSetImmediate = globalThis.setImmediate;
+const { asyncWrapper } = getConfig();
+configure({
+  asyncWrapper: async (callback) => {
+    const result = await asyncWrapper(callback);
+    await new Promise<void>((resolve) => { realSetImmediate(resolve); });
+    return result;
+  },
+});
+
+// QA-05: `npm run test:locale` runs the suite as on a
 // machine with that regional setting, so assertions cannot depend on the
 // separators of the machine that runs them.
 const forcedLocale = process.env.COLUMNIA_TEST_LOCALE;

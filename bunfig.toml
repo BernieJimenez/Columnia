@@ -1,0 +1,11 @@
+# `bun test`, `bun lint` and `bun fmt`. `bun lint` reads its rules from
+# .oxlintrc.json. Vitest only measures coverage (vitest.config.ts).
+[test]
+root = "src"
+environment = "jsdom"
+preload = ["./src/test/setup.ts"] # also sets the 15 s cap per test
+
+[fmt]
+printWidth = 120
+# Text that gates compare exactly, evidence, and what cargo fmt owns.
+ignorePatterns = ["*.md", "*.json", "docs/", "fixtures/", "src-tauri/"]

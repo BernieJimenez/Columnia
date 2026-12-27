@@ -572,6 +572,170 @@ mod tests {
         assert_ne!(fingerprints[0], fingerprints[1]);
     }
 
+    fn exact_value(value: &AnyValue<'_>) -> u128 {
+        let mut hasher = Xxh3::with_seed(0);
+        write_exact_value_fingerprint(&mut hasher, value);
+        hasher.digest128()
+    }
+
+    fn normalized_value(value: AnyValue<'_>) -> u128 {
+        let mut hasher = Xxh3::with_seed(0);
+        write_normalized_value_fingerprint(&mut hasher, value);
+        hasher.digest128()
+    }
+
+    fn time_zone(name: &str) -> TimeZone {
+        TimeZone::opt_try_new(Some(name)).unwrap().unwrap()
+    }
+
+    #[test]
+    fn exact_fingerprint_separates_every_type_and_its_values() {
+        // Most integer pairs differ only in their high bits, so a truncated
+        // write, or two types sharing a tag, makes two entries collide.
+        let nanos = TimeUnit::Nanoseconds;
+        let values = [
+            AnyValue::Boolean(true),
+            AnyValue::Boolean(false),
+            AnyValue::UInt8(1),
+            AnyValue::UInt8(u8::MAX),
+            AnyValue::UInt16(1),
+            AnyValue::UInt16(1 + (1 << 8)),
+            AnyValue::UInt32(1),
+            AnyValue::UInt32(1 + (1 << 16)),
+            AnyValue::UInt64(1),
+            AnyValue::UInt64(1 + (1 << 32)),
+            AnyValue::UInt128(1),
+            AnyValue::UInt128(1 + (1 << 64)),
+            AnyValue::Int8(1),
+            AnyValue::Int8(-1),
+            AnyValue::Int16(1),
+            AnyValue::Int16(1 + (1 << 8)),
+            AnyValue::Int32(1),
+            AnyValue::Int32(1 + (1 << 16)),
+            AnyValue::Int64(1),
+            AnyValue::Int64(1 + (1 << 32)),
+            AnyValue::Int128(1),
+            AnyValue::Int128(1 + (1 << 64)),
+            AnyValue::Float32(1.0),
+            AnyValue::Float32(1.0 + f32::EPSILON),
+            AnyValue::Float64(1.0),
+            AnyValue::Float64(1.0 + f64::EPSILON),
+            AnyValue::Date(1),
+            AnyValue::Date(1 + (1 << 16)),
+            AnyValue::Time(1),
+            AnyValue::Time(1 + (1 << 32)),
+            AnyValue::Duration(1, nanos),
+            AnyValue::Duration(1 + (1 << 32), nanos),
+            AnyValue::Datetime(1, nanos, None),
+            AnyValue::Datetime(1 + (1 << 32), nanos, None),
+            AnyValue::Binary(&[1]),
+            AnyValue::Binary(&[1, 0]),
+        ];
+        for (index, left) in values.iter().enumerate() {
+            assert_eq!(exact_value(left), exact_value(&left.clone()), "{left:?}");
+            for right in &values[index + 1..] {
+                assert_ne!(
+                    exact_value(left),
+                    exact_value(right),
+                    "{left:?} y {right:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn exact_fingerprint_treats_every_f32_nan_as_one_value() {
+        let nan = exact_value(&AnyValue::Float32(f32::NAN));
+        assert_eq!(nan, exact_value(&AnyValue::Float32(-f32::NAN)));
+        assert_eq!(
+            nan,
+            exact_value(&AnyValue::Float32(f32::from_bits(0x7fc0_0001)))
+        );
+        assert_ne!(
+            exact_value(&AnyValue::Float32(0.0)),
+            exact_value(&AnyValue::Float32(-0.0))
+        );
+    }
+
+    #[test]
+    fn exact_fingerprint_keeps_the_unit_and_zone_of_dates() {
+        let (utc, madrid) = (time_zone("UTC"), time_zone("Europe/Madrid"));
+        let (milli, micro) = (TimeUnit::Milliseconds, TimeUnit::Microseconds);
+        let distinct = [
+            AnyValue::Datetime(5, milli, None),
+            AnyValue::Datetime(5, micro, None),
+            AnyValue::Datetime(5, milli, Some(&utc)),
+            AnyValue::Datetime(5, milli, Some(&madrid)),
+        ]
+        .map(|value| exact_value(&value));
+        for (index, left) in distinct.iter().enumerate() {
+            assert!(!distinct[index + 1..].contains(left), "fecha {index}");
+        }
+        assert_ne!(
+            exact_value(&AnyValue::Duration(5, milli)),
+            exact_value(&AnyValue::Duration(5, micro))
+        );
+
+        // Owned and borrowed values are the same value.
+        assert_eq!(
+            exact_value(&AnyValue::DatetimeOwned(5, milli, None)),
+            distinct[0]
+        );
+        assert_eq!(
+            exact_value(&AnyValue::DatetimeOwned(
+                5,
+                milli,
+                Some(std::sync::Arc::new(madrid.clone()))
+            )),
+            distinct[3]
+        );
+        assert_eq!(
+            exact_value(&AnyValue::BinaryOwned(vec![1, 2])),
+            exact_value(&AnyValue::Binary(&[1, 2]))
+        );
+    }
+
+    #[test]
+    fn exact_fingerprint_compares_lists_by_content() {
+        let list = |values: &[i64]| exact_value(&AnyValue::List(Series::new("x".into(), values)));
+        assert_eq!(list(&[1, 2]), list(&[1, 2]));
+        assert_ne!(list(&[1, 2]), list(&[2, 1]));
+    }
+
+    #[test]
+    fn normalized_values_ignore_case_accents_and_ownership() {
+        let expected = normalized_value(AnyValue::String("ana perez"));
+        assert_eq!(
+            normalized_value(AnyValue::StringOwned("  ANA  Pérez ".into())),
+            expected
+        );
+        assert_ne!(normalized_value(AnyValue::Null), expected);
+        // Without a string column, a number reads like its text.
+        assert_eq!(
+            normalized_value(AnyValue::Int64(12)),
+            normalized_value(AnyValue::String("12"))
+        );
+    }
+
+    #[test]
+    fn a_row_outside_the_table_is_an_error_and_an_empty_range_is_not() {
+        let frame = df!("numero" => [1_i64]).unwrap();
+        let columns = normalized_fingerprint_columns(frame.columns()).unwrap();
+        for error in [
+            normalized_row_fingerprint(&columns, 1).unwrap_err(),
+            exact_row_fingerprint(&columns, 1).unwrap_err(),
+            row_fingerprint(frame.columns(), 1, false).unwrap_err(),
+        ] {
+            assert!(error.contains("para detectar duplicados"), "{error}");
+        }
+        // An empty range does not even ask whether it was cancelled.
+        assert!(
+            normalized_row_fingerprints_range(frame.columns(), 0, 0, &|| true)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     #[test]
     #[ignore = "medición manual: cargo test --lib exact_fingerprint_speed -- --ignored --nocapture"]
     fn exact_fingerprint_speed() {

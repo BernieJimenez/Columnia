@@ -144,6 +144,15 @@ async function openToolWhenIdle(name: string) {
   openTool(name);
 }
 
+/**
+ * Opens the file picker once Columnia accepts it: while the app starts or
+ * finishes an operation the button is aria-disabled and ignores the click.
+ */
+async function chooseFile(name: "Elegir archivo" | "Elegir otro archivo") {
+  await waitFor(() => expect(screen.getByRole("button", { name })).not.toHaveAttribute("aria-disabled"));
+  fireEvent.click(screen.getByRole("button", { name }));
+}
+
 function openHistory() {
   openTool("Historial");
   return screen.getByRole("complementary", { name: "Historial de cambios" });
@@ -263,7 +272,7 @@ async function prepareReusableTaskBeforeImport(task: ReusableTask, summary: Reus
   fireEvent.click(screen.getByRole("button", { name: "Usar en la próxima importación" }));
   expect(await screen.findByText(/La tarea “Cierre recurrente” se usará en la próxima importación/)).toBeInTheDocument();
   expect(screen.getByText(/la receta quedará como borrador/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Elegir archivo" }));
+  await chooseFile("Elegir archivo");
 }
 
 function applyProposalWithColumnNames() {
@@ -301,7 +310,7 @@ describe("App", () => {
     });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     // The action appears after the quality analysis; under a loaded suite it can take over 1 s.
     await findProposal();
 
@@ -340,7 +349,7 @@ describe("App", () => {
     });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await findProposal();
     expect(screen.getByRole("button", { name: "Limpiar" })).not.toHaveAttribute("aria-description", "Completada");
 
@@ -377,7 +386,7 @@ describe("App", () => {
     const validate = vi.spyOn(bridge, "validateQualityRules").mockRejectedValue(new Error("fin de la prueba"));
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await findProposal();
     await switchPhase("Limpiar");
     fireEvent.click(screen.getByRole("button", { name: /^Aplicar \d+ cambios?$/ }));
@@ -416,7 +425,7 @@ describe("App", () => {
     });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await findProposal();
     await switchPhase("Limpiar");
     fireEvent.click(screen.getByRole("button", { name: /^Aplicar \d+ cambios?$/ }));
@@ -426,19 +435,19 @@ describe("App", () => {
     const pick = vi.mocked(bridge.pickDatasetSource);
     const picks = pick.mock.calls.length;
     await switchPhase("Cargar");
-    fireEvent.click(screen.getByRole("button", { name: "Elegir otro archivo" }));
+    await chooseFile("Elegir otro archivo");
     const dialog = await screen.findByRole("alertdialog", { name: "Cambios sin guardar" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(pick.mock.calls.length).toBe(picks);
 
     // Esc also leaves the work as it was.
-    fireEvent.click(screen.getByRole("button", { name: "Elegir otro archivo" }));
+    await chooseFile("Elegir otro archivo");
     fireEvent.keyDown(await screen.findByRole("alertdialog", { name: "Cambios sin guardar" }), { key: "Escape" });
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(pick.mock.calls.length).toBe(picks);
 
-    fireEvent.click(screen.getByRole("button", { name: "Elegir otro archivo" }));
+    await chooseFile("Elegir otro archivo");
     fireEvent.click(screen.getByRole("button", { name: "Continuar sin guardar" }));
     await waitFor(() => expect(pick.mock.calls.length).toBe(picks + 1));
   });
@@ -483,7 +492,7 @@ describe("App", () => {
       const saveStatus = () => document.querySelector(".dataset-save__status")!;
 
       renderAppWithHeaderConfirmation();
-      fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+      await chooseFile("Elegir archivo");
       await findProposal();
       await switchPhase("Limpiar");
       const save = screen.getByRole("button", { name: "Guardar proyecto" });
@@ -566,7 +575,7 @@ describe("App", () => {
       columns: [{ name: "city", dataType: "String" }], rows: [["Moca"]],
     });
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await screen.findByRole("heading", { name: "Limpia tus datos" });
 
     prepareFailure.throwOnRender = true;
@@ -619,7 +628,7 @@ describe("App", () => {
     });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await findProposal();
     expect(screen.getByRole("button", { name: "Cargar" })).toHaveAttribute("aria-description", "Completada");
 
@@ -715,7 +724,7 @@ describe("App", () => {
     vi.spyOn(bridge, "saveReusableTask").mockResolvedValue(taskSummary);
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await screen.findByText("entrada.csv", { selector: ".dataset-bar__name" });
     fireEvent.click(screen.getByRole("button", { name: "Cargar" }));
     fireEvent.click(screen.getByText("Reutilizar una tarea"));
@@ -866,7 +875,7 @@ describe("App", () => {
       });
 
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     const importDialog = await screen.findByRole("dialog", { name: "Revisar encabezados de reintento.csv" });
     // The schema is reviewed on its own once the headers are read (UX-01).
 
@@ -907,7 +916,7 @@ describe("App", () => {
     });
 
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     expect(await screen.findByText("ventas.parquet", { selector: ".dataset-bar__name" })).toBeInTheDocument();
     expect(bridge.previewDatasetSelection).toHaveBeenCalledOnce();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -938,7 +947,7 @@ describe("App", () => {
 
     it("sin dudas se abre sin preguntar, y «Corregir la lectura» vuelve a abrirlo con el diálogo", async () => {
       const load = openCsv(["id", "ciudad"]);
-      fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+      await chooseFile("Elegir archivo");
       expect(await screen.findByText("Se abrió «clientes.csv» con la primera fila como encabezados.")).toBeInTheDocument();
       expect(load).toHaveBeenCalledOnce();
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -950,7 +959,7 @@ describe("App", () => {
 
     it("con un encabezado que parece un dato, pregunta antes de abrir", async () => {
       const load = openCsv(["1024", "ciudad"]);
-      fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+      await chooseFile("Elegir archivo");
       expect(await screen.findByRole("dialog", { name: "Revisar encabezados de clientes.csv" })).toBeInTheDocument();
       expect(load).not.toHaveBeenCalled();
     });
@@ -985,7 +994,7 @@ describe("App", () => {
       .mockResolvedValueOnce(defaultDelimitedHeaderReview());
 
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     const importDialog = await screen.findByRole("dialog", { name: "Revisar encabezados de encabezados.csv" });
     expect(await within(importDialog).findByRole("alert")).toHaveTextContent("muestra temporal fallida");
 
@@ -1019,7 +1028,7 @@ describe("App", () => {
     });
 
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     const importDialog = await screen.findByRole("dialog", { name: "Revisar encabezados de excel_es_ansi.csv" });
     const proposal = await within(importDialog).findByRole("region", { name: "Leer como Excel para Windows" });
     expect(proposal).toHaveTextContent("Provincia;Población;Año");
@@ -1055,7 +1064,7 @@ describe("App", () => {
     );
 
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     const importDialog = await screen.findByRole("dialog", { name: "Revisar encabezados de ventas.csv" });
     const proposal = await within(importDialog).findByRole("region", { name: "Leer como Excel para Windows" });
     expect(importDialog).not.toHaveTextContent("__columnia");
@@ -1131,7 +1140,7 @@ describe("App", () => {
     }).mockRejectedValueOnce("lectura nativa fallida");
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
 
     await waitFor(() => expect(loadSpy).toHaveBeenCalledOnce());
     await waitFor(() => expect(screen.getByRole("button", { name: "Elegir archivo" })).toBeEnabled());
@@ -1342,7 +1351,7 @@ describe("App", () => {
     expect(profileSpy).not.toHaveBeenCalled();
 
     await switchPhase("Cargar");
-    fireEvent.click(screen.getByRole("button", { name: "Elegir otro archivo" }));
+    await chooseFile("Elegir otro archivo");
     expect(await screen.findByText("externo.csv", { selector: ".dataset-bar__name" })).toBeInTheDocument();
     expect(await findProposal()).toBeInTheDocument();
     fireEvent.click(screen.getByText("Preferencias y recursos"));
@@ -1422,7 +1431,7 @@ describe("App", () => {
 
     // Another dataset (a file) is not that table: the notice goes away.
     fireEvent.click(screen.getByRole("radio", { name: /^Archivo/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir otro archivo" }));
+    await chooseFile("Elegir otro archivo");
     await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByText(/^Parte de la tabla:/)).not.toBeInTheDocument());
     await switchPhase("Entregar");
@@ -1496,7 +1505,7 @@ describe("App", () => {
     mockDatasetLoad(dataset);
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     expect(await screen.findByText("ventas.csv", { selector: ".dataset-bar__name" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cargar" }));
     fireEvent.click(await screen.findByRole("radio", { name: /^Proyecto/ }));
@@ -1559,7 +1568,7 @@ describe("App", () => {
     mockDatasetLoad(dataset);
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await screen.findByRole("heading", { name: "Limpia tus datos" });
     await switchPhase("Cargar");
     fireEvent.click(screen.getByRole("radio", { name: /^Proyecto/ }));
@@ -1659,7 +1668,7 @@ describe("App", () => {
     mockDatasetLoad(dataset);
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
 
     // In Limpiar the retry lives in the error notice; the footer does not repeat it.
     expect(await screen.findAllByRole("button", { name: "Reintentar análisis" })).toHaveLength(1);
@@ -1704,7 +1713,7 @@ describe("App", () => {
       .mockResolvedValueOnce({ dataset: afterSecondChange, affectedRowCount: 1 });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await findProposal();
     await switchPhase("Limpiar");
     openTool("Limpiar texto y filas");
@@ -1887,7 +1896,7 @@ describe("App", () => {
     });
 
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     const dialog = await screen.findByRole("dialog", { name: "Revisar encabezados de clientes-grande.csv" });
     expect(within(dialog).getByText(/Por bloques, desde el disco/)).toBeInTheDocument();
     expect(loadSpy).not.toHaveBeenCalled();
@@ -1921,7 +1930,7 @@ describe("App", () => {
     });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Datos y análisis");
 
     expect(screen.getByRole("columnheader", { name: /identificador/ })).toBeInTheDocument();
@@ -1956,7 +1965,7 @@ describe("App", () => {
     });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Datos y análisis");
     fireEvent.click(await screen.findByRole("button", { name: "Siguiente" }));
 
@@ -2002,7 +2011,7 @@ describe("App", () => {
     });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
 
     expect(
       await screen.findByRole("progressbar", { name: "Progreso: Leyendo y detectando columnas" }),
@@ -2055,7 +2064,7 @@ describe("App", () => {
       preview.mock.calls.filter((call) => call[0] === selectionId).at(-1)?.[3];
 
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     const first = await screen.findByRole("dialog", { name: "Revisar encabezados de activo.csv" });
     fireEvent.click(await within(first).findByRole("button", { name: "Cargar archivo" }));
     await screen.findByText("activo.csv", { selector: ".dataset-bar__name" });
@@ -2114,12 +2123,12 @@ describe("App", () => {
       .mockResolvedValue(undefined);
 
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     const activeHeaderDialog = await screen.findByRole("dialog", { name: "Revisar encabezados de activo.csv" });
     fireEvent.click(await within(activeHeaderDialog).findByRole("button", { name: "Cargar archivo" }));
     await screen.findByText("activo.csv", { selector: ".dataset-bar__name" });
     fireEvent.click(screen.getByRole("button", { name: "Cargar" }));
-    fireEvent.click(screen.getByRole("button", { name: "Elegir otro archivo" }));
+    await chooseFile("Elegir otro archivo");
     const replacementHeaderDialog = await screen.findByRole("dialog", { name: "Revisar encabezados de nuevo.csv" });
     fireEvent.click(await within(replacementHeaderDialog).findByRole("button", { name: "Cargar archivo" }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancelar" }));
@@ -2170,7 +2179,7 @@ describe("App", () => {
     );
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await screen.findByText("ventas.csv", { selector: ".dataset-bar__name" });
     expect(screen.queryByRole("button", { name: "Exportar Parquet" })).not.toBeInTheDocument();
     await switchPhase("Entregar");
@@ -2203,7 +2212,7 @@ describe("App", () => {
     const exportSpy = vi.spyOn(bridge, "exportDataset").mockReturnValue(exportPromise);
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await screen.findByText("ventas.csv", { selector: ".dataset-bar__name" });
     await switchPhase("Entregar");
     fireEvent.click(screen.getByRole("checkbox", { name: "Confirmo que quiero exportar sin validar la calidad" }));
@@ -2232,7 +2241,7 @@ describe("App", () => {
     const exportSpy = vi.spyOn(bridge, "exportDataset").mockResolvedValue(null);
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await screen.findByRole("heading", { name: "Limpia tus datos" });
     await openQualityAndAnalyze();
     await switchPhase("Entregar");
@@ -2273,7 +2282,7 @@ describe("App", () => {
     const exportSpy = vi.spyOn(bridge, "exportDataset").mockResolvedValue(null);
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await openQualityAndAnalyze();
     await switchPhase("Entregar");
     fireEvent.click(screen.getByRole("radio", { name: /^Validar calidad/ }));
@@ -2326,7 +2335,7 @@ describe("App", () => {
     });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Limpiar");
     applyProposalWithColumnNames();
 
@@ -2381,7 +2390,7 @@ describe("App", () => {
     });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Limpiar");
     fireEvent.click(screen.getByRole("button", { name: /^Aplicar \d+ cambios?$/ }));
 
@@ -2432,7 +2441,7 @@ describe("App", () => {
     });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Limpiar");
     applyProposalWithColumnNames();
 
@@ -2543,7 +2552,7 @@ describe("App", () => {
     });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await openQualityAndAnalyze();
 
     const generalProfile = await screen.findByRole("region", {
@@ -2630,7 +2639,7 @@ describe("App", () => {
     });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await openQualityAndAnalyze();
 
     expect(await screen.findByRole("region", { name: "Perfil de columnas de texto" })).toBeInTheDocument();
@@ -2694,7 +2703,7 @@ describe("App", () => {
     });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await openQualityAndAnalyze();
 
     expect(await screen.findByRole("cell", { name: "Fecha" })).toBeInTheDocument();
@@ -2758,7 +2767,7 @@ describe("App", () => {
     });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await openQualityAndAnalyze();
 
     expect(await screen.findByRole("region", { name: "Perfil de columnas numéricas" })).toBeInTheDocument();
@@ -2860,7 +2869,7 @@ describe("App", () => {
     });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Limpiar");
 
     expect(screen.queryByRole("tab", { name: "Transformaciones" })).not.toBeInTheDocument();
@@ -2921,7 +2930,7 @@ describe("App", () => {
     });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Limpiar");
     openTool("Transformar columnas");
     expect(screen.getByRole("button", { name: "Guardar receta" })).toHaveAttribute("aria-disabled", "true");
@@ -2968,7 +2977,7 @@ describe("App", () => {
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Limpiar");
     openTool("Transformar columnas");
     fireEvent.click(screen.getByRole("button", { name: "Cargar receta" }));
@@ -2995,7 +3004,7 @@ describe("App", () => {
     mockDatasetLoad({ fileName: "datos.csv", fileSizeBytes: 10, rowCount: 1, columnCount: 1, columns: [{ name: "dato", dataType: "String" }], rows: [["a"]] });
     vi.spyOn(bridge, "pickTransformRecipe").mockRejectedValue(new Error("JSON inválido"));
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Limpiar");
     openTool("Transformar columnas");
     fireEvent.click(screen.getByRole("button", { name: "Cargar receta" }));
@@ -3023,7 +3032,7 @@ describe("App", () => {
       normalizedContactCellCount: 0, normalizedContactColumnCount: 0, extractedColumnCount: 0,
     });
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Limpiar");
     openTool("Transformar columnas");
     expect(screen.getByText(/comparaciones numéricas estrictas/)).toHaveTextContent(/literales ISO 8601/);
@@ -3091,7 +3100,7 @@ describe("App", () => {
     mockDatasetLoad(original);
     const applySpy = vi.spyOn(bridge, "applyTransformRecipe");
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Limpiar");
     openTool("Transformar columnas");
 
@@ -3127,7 +3136,7 @@ describe("App", () => {
     mockDatasetLoad(original);
     const applySpy = vi.spyOn(bridge, "applyTransformRecipe");
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Limpiar");
     openTool("Transformar columnas");
     fireEvent.change(screen.getByLabelText("Columna para convertir 1"), { target: { value: "importe" } });
@@ -3176,7 +3185,7 @@ describe("App", () => {
       normalizedContactCellCount: 0, normalizedContactColumnCount: 0, extractedColumnCount: 0,
     });
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Limpiar");
     openTool("Transformar columnas");
     fireEvent.click(screen.getByRole("button", { name: "+ Añadir regla" }));
@@ -3208,7 +3217,7 @@ describe("App", () => {
       normalizedContactCellCount: 0, normalizedContactColumnCount: 0, extractedColumnCount: 0,
     });
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Limpiar");
     openTool("Transformar columnas");
     fireEvent.change(screen.getByLabelText("Columna para convertir 1"), { target: { value: "importe" } });
@@ -3250,7 +3259,7 @@ describe("App", () => {
       normalizedContactCellCount: 1, normalizedContactColumnCount: 1, extractedColumnCount: 1,
     });
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Limpiar");
     openTool("Transformar columnas");
     fireEvent.change(screen.getByLabelText("Columna para convertir 1"), { target: { value: "codigo" } });
@@ -3285,7 +3294,7 @@ describe("App", () => {
       entryCount: 1, entries: [{ id: null, index: 0, label: "Dataset cargado", isCurrent: true }],
     }));
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Limpiar");
     expect(screen.getByRole("note")).toHaveTextContent("No hay espacio disponible para snapshots.");
     expect(within(openHistory()).getByRole("button", { name: "Deshacer" })).toHaveAttribute("aria-disabled", "true");
@@ -3310,7 +3319,7 @@ describe("App", () => {
       replacedControlCellCount: 0,
     });
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Entregar");
     fireEvent.click(screen.getByRole("checkbox", {
       name: "Confirmo que quiero exportar sin validar la calidad",
@@ -3444,7 +3453,7 @@ describe("App", () => {
     const cancelSpy = vi.spyOn(bridge, "cancelOperation").mockResolvedValue(undefined);
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     const combine = await compareAndCombineInPrepare();
     const startLabel = mutation === "join" ? "Unir con nuevo.csv" : "Añadir 0 filas nuevas";
     fireEvent.click(within(combine).getByRole("button", { name: startLabel }));
@@ -3533,7 +3542,7 @@ describe("App", () => {
     const cancelSpy = vi.spyOn(bridge, "cancelOperation").mockResolvedValue(undefined);
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     const combine = await compareAndCombineInPrepare();
     const useCompared = () => within(within(combine).getByRole("radiogroup", { name: "valor" })).getByRole("radio", { name: /Otro archivo/ });
     fireEvent.click(useCompared());
@@ -3619,7 +3628,7 @@ describe("App", () => {
     const cancelSpy = vi.spyOn(bridge, "cancelOperation").mockReturnValue(cancellationPromise);
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     const combine = await compareAndCombineInPrepare();
     await waitFor(() => expect(compareSpy).toHaveBeenCalledOnce());
 
@@ -3701,7 +3710,7 @@ describe("App", () => {
       replacedControlCellCount: 0,
     });
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await findProposal();
     await switchPhase("Entregar");
     fireEvent.click(screen.getByRole("checkbox", { name: "Confirmo que quiero exportar sin validar la calidad" }));
@@ -3765,7 +3774,7 @@ describe("App", () => {
       });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Datos y análisis");
     const combine = await compareAndCombineInPrepare();
     expect(within(combine).getByText(/^Comparado con/)).toHaveTextContent("1 fila nueva");
@@ -3823,7 +3832,7 @@ describe("App", () => {
     });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Limpiar");
     openTool("Transformar columnas");
     fireEvent.change(screen.getByLabelText("Columna para renombrar 1"), { target: { value: "valor" } });
@@ -3936,7 +3945,7 @@ describe("App", () => {
     });
 
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await waitFor(() => expect(pick).toHaveBeenCalledOnce());
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
@@ -3945,7 +3954,7 @@ describe("App", () => {
       format: "csv", sheets: [], defaultSheetId: null, isCompressedContainer: false,
       resourceEstimate: resourceEstimate(32),
     });
-    fireEvent.click(screen.getByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     const dialog = await screen.findByRole("dialog", { name: "Revisar encabezados de muestra.csv" });
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("muestra ilegible");
     fireEvent.click(within(dialog).getByRole("button", { name: "Reintentar muestra" }));
@@ -3969,7 +3978,7 @@ describe("App", () => {
     const discard = vi.spyOn(bridge, "discardDatasetSelection").mockResolvedValue(undefined);
 
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     const cancelButton = await screen.findByRole("button", { name: "Cancelar inspección" });
     fireEvent.click(cancelButton);
     await waitFor(() => expect(cancel).toHaveBeenCalledWith("load"));
@@ -3999,7 +4008,7 @@ describe("App", () => {
     });
 
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     const dialog = await screen.findByRole("dialog", { name: "Revisar importación de ventas.json" });
     expect(within(dialog).getByText(/Por bloques, desde el disco/)).toBeInTheDocument();
     // UX-08: the schema is reviewed on its own; one click loads it.
@@ -4020,7 +4029,7 @@ describe("App", () => {
     const page = vi.spyOn(bridge, "getDatasetPage").mockReturnValue(new Promise((resolve) => { resolvePage = resolve; }));
     const cancel = vi.spyOn(bridge, "cancelOperation").mockResolvedValue(undefined);
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Datos y análisis");
     fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancelar carga" }));
@@ -4050,7 +4059,7 @@ describe("App", () => {
       fileName: "remoto", fileSizeBytes: 1, format: "PostgreSQL", protectedColumnCount: 0, protectedColumns: [], replacedControlCellCount: 0,
     });
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Entregar");
     fireEvent.click(screen.getByRole("checkbox", { name: "Confirmo que quiero exportar sin validar la calidad" }));
     // Entregar asks the destination first (2026-10-31).
@@ -4103,7 +4112,7 @@ describe("App", () => {
     await screen.findByText("Configuración que se reutilizará");
     fireEvent.click(screen.getByRole("button", { name: "Usar en la próxima importación" }));
     await screen.findByText(/La tarea “Cierre recurrente” se usará en la próxima importación/);
-    fireEvent.click(screen.getByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     const profileDialog = await screen.findByRole("dialog", { name: "Revisar importación de perfil.json" });
     expect(within(profileDialog).getByRole("heading", { name: "Perfil de importación guardado" }).parentElement)
       .toHaveTextContent("Se usará el perfil de “Cierre recurrente”");
@@ -4118,13 +4127,13 @@ describe("App", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Cargar" }));
-    fireEvent.click(screen.getByRole("button", { name: "Elegir otro archivo" }));
+    await chooseFile("Elegir otro archivo");
     const secondProfileDialog = await screen.findByRole("dialog", { name: "Revisar importación de perfil.json" });
     fireEvent.click(await within(secondProfileDialog).findByRole("button", { name: "Cargar archivo" }));
     await waitFor(() => expect(bridge.loadDatasetSelection).toHaveBeenCalledTimes(2));
     await screen.findByRole("heading", { name: "Limpia tus datos" });
     fireEvent.click(screen.getByRole("button", { name: "Cargar" }));
-    fireEvent.click(screen.getByRole("button", { name: "Elegir otro archivo" }));
+    await chooseFile("Elegir otro archivo");
     const cancelledProfileDialog = await screen.findByRole("dialog", { name: "Revisar importación de perfil.json" });
     fireEvent.click(within(cancelledProfileDialog).getByRole("button", { name: "Cancelar" }));
     await waitFor(() => expect(discard).toHaveBeenCalledWith("profile-json"));
@@ -4156,7 +4165,7 @@ describe("App", () => {
       .mockRejectedValueOnce(new Error("página de conflictos no disponible"));
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     const combine = await compareAndCombineInPrepare();
     const useCompared = () => within(within(combine).getByRole("radiogroup", { name: "valor" })).getByRole("radio", { name: /Otro archivo/ });
     fireEvent.click(useCompared());
@@ -4183,7 +4192,7 @@ describe("App", () => {
     let resolveProfile!: (value: DatasetProfile) => void;
     vi.spyOn(bridge, "getDatasetProfile").mockReturnValue(new Promise((resolve) => { resolveProfile = resolve; }));
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await waitFor(() => expect(bridge.getDatasetProfile).toHaveBeenCalled());
 
     // A long analysis used to disable every phase button with no visible reason.
@@ -4215,7 +4224,7 @@ describe("App", () => {
     const analyzeProfile = bridge.getDatasetProfile;
     const cancel = vi.spyOn(bridge, "cancelOperation").mockRejectedValue(new Error("cancelación rechazada"));
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await waitFor(() => expect(analyzeProfile).toHaveBeenCalled());
     const cancelButton = await screen.findByRole("button", { name: "Cancelar" });
     fireEvent.click(cancelButton);
@@ -4235,7 +4244,7 @@ describe("App", () => {
 
     renderAppWithHeaderConfirmation();
     expect(screen.queryByRole("button", { name: "Consulta SQL" })).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     const open = await screen.findByRole("button", { name: "Consulta SQL" });
     fireEvent.mouseEnter(open);
     fireEvent.focus(open);
@@ -4264,7 +4273,7 @@ describe("App", () => {
     });
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await switchPhase("Limpiar");
     const footer = screen.getByLabelText("Navegación entre etapas");
     const next = within(footer).getByRole("button", { name: "Continuar a Entregar" });
@@ -4289,7 +4298,7 @@ describe("App", () => {
     const cancel = vi.spyOn(bridge, "cancelOperation").mockRejectedValue(new Error("ya terminó"));
 
     renderAppWithHeaderConfirmation();
-    fireEvent.click(await screen.findByRole("button", { name: "Elegir archivo" }));
+    await chooseFile("Elegir archivo");
     await screen.findByText("ventas.csv", { selector: ".dataset-bar__name" });
     await switchPhase("Entregar");
     fireEvent.click(screen.getByRole("checkbox", { name: "Confirmo que quiero exportar sin validar la calidad" }));

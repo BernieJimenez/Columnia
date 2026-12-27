@@ -74,7 +74,7 @@ Las fases distintas de Cargar se deshabilitan mientras no exista un dataset. Una
 Falsos positivos verificados en la auditoría del 2026-11-05 (no se vuelven a
 reportar salvo que el código cambie): de 640 a 1180 px de ancho ninguna fase desborda en horizontal; con
 `forced-colors: active` la pestaña activa de «Datos y análisis» conserva su subrayado; y
-`npm test` es `vitest run`, la misma suite que `test:coverage`. Desde el
+`npm test` es `bun test`, la misma suite que `test:coverage` mide con Vitest. Desde el
 2026-11-14 Entregar no tiene resumen fijo: el botón va en flujo tras «Vas a
 exportar».
 
@@ -106,7 +106,8 @@ exportar».
 | `src-tauri/capabilities/main.json` | Capability mínima para la ventana `main`: solamente `core:default`. |
 | `src-tauri/tauri.conf.json` | Ventana, build, bundle y CSP de producción/desarrollo. |
 | `tools/check.ps1` | Entrada única para los gates locales Fast, Full y Release; genera evidencia JSON auditable en `.local/validation/` y en Release ejecuta supply chain/instalador. |
-| `vitest.config.ts` / `tools/check-coverage.mjs` | Cobertura V8 global y por capa crítica: App, Entrega, Limpiar y controller con umbrales 80% statements/lines y 75% branches/functions. |
+| `bunfig.toml` | Opciones de `bun test` (jsdom y `src/test/setup.ts`) y de `bun fmt`. `bun lint` lee sus reglas de `.oxlintrc.json`. |
+| `vitest.config.ts` / `tools/check-coverage.mjs` | Único uso de Vitest, porque `bun test` no mide ramas ni sentencias. Cobertura V8 global y por capa crítica: App, Entrega, Limpiar y controller con umbrales 80% statements/lines y 75% branches/functions. |
 | `tools/check-supply-chain.ps1` / `src-tauri/deny.toml` | npm audit, cargo audit, cargo-deny, secretos, avisos de terceros y política de red con excepciones upstream justificadas. |
 | `tools/check-network-policy.mjs` / `docs/reference/network-privacy.md` | Inventario local de red, CSP productivo y política de telemetría desactivada por defecto. |
 | `src-tauri/src/privacy.rs` | Serialización pública sanitizada para reportes, recetas y manifiestos: elimina rutas, valores, emails, secretos y referencias de filesystem, conservando identificadores, estados y conteos agregados. |
@@ -503,7 +504,7 @@ npm run verify:tier
 
 | Perfil | Incluye |
 | --- | --- |
-| Fast | `cargo fmt --check`, `cargo check`, Vitest, build TypeScript/Vite y presupuesto frontend |
+| Fast | `cargo fmt --check`, `cargo check`, `bun lint`, `bun test`, `bun check`, build de Vite y presupuesto frontend |
 | Full | Fast + Clippy con warnings como errores + pruebas Rust de biblioteca |
 | Release | Full + SBOM CycloneDX reproducible + build Tauri optimizado sin bundle |
 | Package | Release + instalador NSIS por usuario en Windows + inventario diferencial con tamaño y SHA-256 + smoke del instalador NSIS |
@@ -591,11 +592,13 @@ Los gates estáticos verifican que la CSP de producción permanezca local, que d
 
 Los gates de supply chain rechazan paquetes npm sin SRI fuerte o fuera del registro oficial, crates sin checksum o fuera de crates.io, fuentes Git e identidades contradictorias. Release genera el SBOM sin red, timestamps, UUID, rutas locales ni URLs de descarga.
 
-Al subir dependencias: `vitest` y `@vitest/coverage-v8` comparten versión exacta (una es dependencia par de la otra), así que `npm update` sin nombres no las sube y hay que nombrar las dos; `THIRD_PARTY_NOTICES.md` se regenera con `tools/generate-third-party-notices.ps1` y `notices:check` exige su texto exacto; y `docs:check` compara el recuento de dependencias del lockfile que cita `AUDITORIA.md` (fila de `npm audit`), que hay que actualizar a mano si el lockfile gana o pierde paquetes. `docs:check` compara también la ficha de versiones de Cargo de `AUDITORIA.md` con `Cargo.toml` (AUD-114 tuvo que cambiar la de `rusqlite`). Desde AUD-099 (2026-11-11) el generador ordena las filas con `[string]::CompareOrdinal` (ecosistema, nombre, versión y fuente, las versiones como texto), igual en Windows PowerShell 5.1 y en 7, y `src/supply-chain.test.ts` exige ese orden: subir un paquete solo cambia sus filas. `Sort-Object` sobre `[ordered]@{}` no ordenaba por clave.
+Al subir dependencias: `vitest` y `@vitest/coverage-v8` comparten versión exacta (una es dependencia par de la otra), así que `npm update` sin nombres no las sube y hay que nombrar las dos; `THIRD_PARTY_NOTICES.md` se regenera con `tools/generate-third-party-notices.ps1` y `notices:check` exige su texto exacto; y `docs:check` compara el recuento de dependencias del lockfile que cita `AUDITORIA.md` (fila de `npm audit`), que hay que actualizar a mano si el lockfile gana o pierde paquetes. `docs:check` compara también la ficha de versiones de Cargo de `AUDITORIA.md` con `Cargo.toml` (AUD-114 tuvo que cambiar la de `rusqlite`). `cargo update` sin versión lleva `duckdb` a la rama 1.20, otro motor: se fija con `-p duckdb --precise 1.10506.1` hasta probarla aparte. Tauri y `@tauri-apps/api` deben compartir versión menor, y `webview2-com`, la que usa `wry`. Desde AUD-099 (2026-11-11) el generador ordena las filas con `[string]::CompareOrdinal` (ecosistema, nombre, versión y fuente, las versiones como texto), igual en Windows PowerShell 5.1 y en 7, y `src/supply-chain.test.ts` exige ese orden: subir un paquete solo cambia sus filas. `Sort-Object` sobre `[ordered]@{}` no ordenaba por clave.
 
 Los umbrales de cobertura de Rust por módulo están versionados en `fixtures/coverage/rust-coverage-thresholds.json` (`.gitignore` solo ignora `/coverage/` en la raíz, que es donde escribe Vitest); un módulo nuevo sin umbral hace fallar el paso de cobertura de Full.
 
-Vitest recoge cualquier `*.spec.ts` fuera de `e2e/` (`vitest.config.ts` solo excluye esa carpeta y las de artefactos): una prueba de Playwright guardada en otro sitio hace fallar `npm test` al cargarla.
+`bun test` solo busca pruebas en `src/` (`root` en `bunfig.toml`); Vitest, que solo mide la cobertura, recoge cualquier `*.spec.ts` fuera de `e2e/`: una prueba de Playwright guardada en otro sitio hace fallar `test:coverage` al cargarla.
+
+Herramientas de Bun (2026-12-27): `bun test`, `bun lint` y `bun check` sustituyen a Vitest, oxlint y `tsc`; npm sigue instalando, porque el SBOM, los avisos y `npm audit` leen `package-lock.json`. Los scripts `check`, `lint` y `fmt` llevan `--no-script`: sin él, `bun lint` volvería a ejecutar el script. `bunfig.toml` no tiene clave para el tope por prueba (ignora `timeout` sin avisar). Las pruebas de `tools/` siguen en `node --test`: con Bun tardan lo mismo. `src/test/setup.ts` da una vuelta más a `setImmediate` tras cada `findBy` o `waitFor`: sin ella, con la máquina cargada, una prueba podía mirar la pantalla antes de que React terminara sus efectos. Un botón con `aria-disabled` ignora el clic: en `App.test.tsx`, el archivo se elige con `chooseFile`, que espera a que esté activo.
 
 Dos trampas de dependencias en la importación ODBC. En odbc-api 29.1.0, `TextColumnView::<u16>::iter()` hace `expect` y entra en pánico con UTF-16 inválido (un sustituto suelto, que SQL Server admite en `nvarchar`); `get(row)` devuelve `&[u16]` sin pánico (AUD-104 sigue abierta para las filas). En polars 0.55.2, `BatchedWriter::write_batch` escribe un grupo de filas por chunk e ignora `with_row_group_size`, así que hay que juntar y hacer `rechunk` antes de escribir. El bucle de la importación (`stream_batches_to_parquet`: tope de filas, fila extra, recorte y cancelación por lote) no depende del driver y se prueba con lotes de texto; el lector ODBC solo lo alimenta. Las pruebas externas (`--ignored`) se miden contra una base de pruebas propia: las de importación solo leen, y las de entrega T-SQL (`dataset/sqlserver_export_tests.rs`, con `COLUMNIA_ODBC_SQLSERVER`) crean, rellenan y borran su tabla; con `Trusted_Connection` SQL Server lee el CSV del `BULK INSERT` con el permiso del usuario, y `COLUMNIA_BULK_DIR` cambia la carpeta si el servidor no puede leer la temporal; `COLUMNIA_ODBC_IMPORT_ROWS` por encima de 25 lee solo el pie del Parquet para que el pico de memoria sea el de la importación.
 
@@ -655,7 +658,7 @@ Accesibilidad, decisiones de la tanda 6 de la auditoría (2026-11-09):
 - un botón bloqueado que tiene que explicar por qué (Exportar en Entregar) usa `aria-disabled`, `aria-describedby` hacia un `role="status"` siempre montado que solo cambia de texto, y un `onClick` que ignora el clic. Una regla `:hover:not(:disabled)` de botón debe excluir también `[aria-disabled="true"]`; las pruebas comprueban `aria-disabled`, porque `toBeEnabled()` pasa siempre con él (AUD-049, 2026-11-11).
 - los formularios de conexión tienen un único `role="status"` con el motivo y lo enlazan desde el campo que falta; `aria-invalid` solo tras tocar el formulario. La marca «(obligatorio)» es CSS con texto alternativo vacío, para no cambiar el nombre accesible. Con varias regiones `status` en pantalla, las pruebas de Entregar usan `getStateStatus()` (AUD-050).
 - la cabecera de columna se nombra con nombre y tipo (lo que el lector repite en cada celda) y describe su perfil con `aria-describedby` (AUD-051, AUD-052).
-- **Trampas de las pruebas:** `tsconfig.app.json` (el de la build y de Playwright) es más estricto que `tsc --noEmit -p .` con los índices de arrays; y si Vitest falla en todos los archivos con «reading 'config'», es la letra de unidad de la consola Bash: ejecutarlo desde PowerShell (2026-11-11).
+- **Trampas de las pruebas:** `tsconfig.app.json` (el de la build y de Playwright) es más estricto que `tsconfig.json` con los índices de arrays; y si Vitest (`test:coverage`) falla en todos los archivos con «reading 'config'», es la letra de unidad de la consola Bash: ejecutarlo desde PowerShell (2026-11-11).
 
 Interfaz y proyectos, decisiones de la tanda 17 de la auditoría (2026-11-11):
 - **catálogo de proyectos v17** (aprobado por el usuario): `import_origin_json` guarda el `ImportOrigin` de una importación desde base de datos que fue parcial (`moreRowsAvailable`) o recortó o sustituyó textos. Cada campo del workspace tiene su columna en `projects`, no hay un JSON genérico: un campo nuevo pide columna, migración idempotente (`pragma_table_info` antes del `ALTER TABLE`, como UX-09), renumerar los parámetros de los tres SQL de guardado, restauración e inserción, y ampliar `every_intermediate_catalog_version_migrates_and_still_opens`. Un origen dañado se descarta al leer sin impedir abrir el proyecto. El origen se borra al cargar otro dataset y al unir, consolidar o resolver conflictos; los cambios de Limpiar lo conservan (AUD-061).
@@ -688,7 +691,7 @@ Interfaz, bundle y bases de datos, decisiones de la tanda 20 de la auditoría (2
 - el controlador ODBC «SQL Server» de Windows (`sqlsrv32`) no se ofrece ni se acepta: no admite `TrustServerCertificate` ni el cifrado obligatorio. «SQL Server Native Client» sí (AUD-101).
 
 Pruebas, decisiones de la tanda 21 de la auditoría (2026-11-12):
-- ninguna prueba lleva espera fija ni tope propio: `testTimeout` global de 15 s (`vitest.config.ts`) y `asyncUtilTimeout` de 5 s (`src/test/setup.ts`). Un temporizador de producción se atraviesa con `vi.useFakeTimers({ shouldAdvanceTime: true })` y `vi.advanceTimersByTimeAsync` dentro de `act`, restaurando en `afterEach` (AUD-082).
+- ninguna prueba lleva espera fija ni tope propio: `testTimeout` global de 15 s y `asyncUtilTimeout` de 5 s, los dos en `src/test/setup.ts`. Un temporizador de producción se atraviesa con `vi.useFakeTimers({ shouldAdvanceTime: true })` y `vi.advanceTimersByTimeAsync` dentro de `act`, restaurando en `afterEach` (AUD-082).
 - en Playwright, una medida que depende de un repintado espera dos `requestAnimationFrame` (`settleFrames` en `e2e/theme-contrast.spec.ts`); una que depende de una transición de color se reintenta con `expect(async () => …).toPass()`. **Trampa:** tras `emulateMedia({ forcedColors })`, `matchMedia` ya dice `active` mientras el botón sigue a media transición de color (AUD-082).
 - el simulador E2E corre dentro de la página: sus respuestas solo quedan tipadas si se construyen en `fixtures()` (lado Node) con los tipos de `src/bridge` (AUD-081).
 - `insert_profile_snapshot` y `find_profile_snapshot` reciben la lista: la caché global de pruebas sigue en 64 porque la comparten pruebas en paralelo, y la expulsión se prueba con una lista propia de capacidad 1 (AUD-080).
@@ -699,13 +702,13 @@ Redacción y pruebas, decisiones de la tanda 22 de la auditoría (2026-11-12):
 - la ayuda de un campo de conexión va en un párrafo `.connection-form__hint` bajo el campo, con `aria-describedby`, no en `placeholder`: una frase no cabe (350 px en un hueco de 332 px) y desaparece al escribir. El `placeholder` queda para ejemplos cortos («localhost», «5432»). `.connection-form__field` lleva `align-content: start` para que dos campos de una fila no se estiren distinto cuando solo uno tiene ayuda (AUD-086).
 - el resumen legal dice «conexión que solo lee», no «de solo lectura»: es lo que hace Columnia, no una garantía del servidor (`THREAT_MODEL.md`) (AUD-087).
 - en el hilo del conteo de distintos, cualquier paso previo que falle con la bandera de cancelación puesta devuelve `OPERATION_CANCELLED_MESSAGE` (`distinct_count_preparation_error`): la interrupción puede caer en un `SET` y DuckDB la devuelve como «INTERRUPT Error» (AUD-118).
-- `check.ps1` pasa a Vitest `--reporter=json` y, si el paso falla, resume las pruebas fallidas en `failedTests`; el JSON se borra si el paso pasa. Los pasos de Rust solo guardan el código de salida. El reporte lleva rutas absolutas del equipo: no compartirlo sin mirarlo (AUD-082).
+- `check.ps1` pasa a `bun test` `--reporter=junit` y, si el paso falla, resume las pruebas fallidas en `failedTests`; el informe se borra si el paso pasa. Los pasos de Rust solo guardan el código de salida. El reporte lleva rutas absolutas del equipo: no compartirlo sin mirarlo (AUD-082).
 - las tareas `AUD-NNN` cerradas viven en `HISTORICO.md` (solo se añade); al cerrar una se mueve entera allí con su *Cierre* y una línea en el *Registro*.
 
 Redacción y documentación, decisiones de la tanda 23 de la auditoría (2026-11-12):
 - los mensajes de `remote_databases.rs` que llegan a la persona dicen «bloque de filas» y «consulta»; «lote» y «sentencia» quedan para comentarios y nombres internos (AUD-119).
 - la importación no rechaza una conexión sin cifrar: avisa en el diálogo nativo (AUD-008). `THREAT_MODEL.md` lo dice así; el texto que proponía AUD-090 era anterior a ese cierre y no se usó.
-- **Trampa:** en este equipo `cargo test --lib` termina con `STATUS_ENTRYPOINT_NOT_FOUND` (0xc0000139) sin `COLUMNIA_TEST_HARNESS_MANIFEST=1` (ver `CONTRIBUTING.md`); un subagente lo dio por fallo del entorno. `npx tsc -b` suelto deja `tsconfig.tsbuildinfo` en la raíz: usar el script del proyecto.
+- **Trampa:** en este equipo `cargo test --lib` termina con `STATUS_ENTRYPOINT_NOT_FOUND` (0xc0000139) sin `COLUMNIA_TEST_HARNESS_MANIFEST=1` (ver `CONTRIBUTING.md`); un subagente lo dio por fallo del entorno. Los tipos se comprueban con `npm run check`.
 - commits: local en `master`, uno por tanda, sin subir.
 
 Redacción y documentación, decisiones de la tanda 24 de la auditoría (2026-11-12):
@@ -714,7 +717,7 @@ Redacción y documentación, decisiones de la tanda 24 de la auditoría (2026-11
 - con las tandas 24 y 25 la revisión del 2026-11-05 queda aplicada entera: 121 tareas cerradas en `HISTORICO.md` y ninguna abierta.
 - al cerrarla, el ROADMAP se archivó en `docs/archive/2026-11/` y el vigente conserva el resumen y el índice de la revisión (lo lee el validador de la auditoría), sin las secciones «Tier» vacías.
 - el aviso de la clave de «Actualizar por clave» sale del perfil (`keyColumnWarnings` en `deliverySignals.ts`): los nulos se saben por columna; los repetidos, solo con una clave de una columna (`rowCount - nullCount - uniqueCount`). Con clave compuesta no se afirma nada, y sin perfil no hay aviso; nunca bloquea, porque el script ya se detiene solo (AUD-098).
-- **Trampa:** Vitest completo a la vez que `cargo test` puede dar un tiempo de espera suelto en `src/App.test.tsx`; pasa al repetirlo sin carga.
+- **Trampa:** la suite completa a la vez que `cargo test` puede dar un tiempo de espera suelto en `src/App.test.tsx`; pasa al repetirlo sin carga.
 
 Interfaz, decisiones de la tanda 7 de la auditoría (2026-11-09):
 - las celdas de las tablas de datos pasan por `renderCellValue`: un texto de más de 36 caracteres va en `span.cell-clip` (tope de 36ch en el elemento interior, porque `max-width` en un `td` no limita una tabla con `table-layout: auto`), con `title` y expansión al recibir el foco (AUD-056).

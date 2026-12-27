@@ -43,9 +43,9 @@ panic = "unwind"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-calamine = { version = "0.38.0", default-features = false, features = ["chrono"] }
+calamine = { version = "0.41.0", default-features = false, features = ["chrono"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
-duckdb = { version = "1.10505.0", default-features = false, features = ["bundled", "json", "parquet"] }
+duckdb = { version = "1.10506.1", default-features = false, features = ["bundled", "json", "parquet"] }
 hex = "0.4.3"
 # REN-02: the system allocator kept hundreds of MB after each reload.
 mimalloc = "0.1.52"
@@ -73,12 +73,12 @@ tokio = { version = "1.53.1", features = ["macros", "sync"] }
 tokio-util = { version = "0.7.19", features = ["rt"] }
 unicode-normalization = "0.1"
 xxhash-rust = { version = "0.8.18", default-features = false, features = ["xxh3"] }
-zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 # ARQ-06: the version wry already uses, for the ProcessFailed event.
-webview2-com = "0.38.2"
+webview2-com = "0.39.1"
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2"
-tauri-plugin-updater = "2.12.0"
+tauri-plugin-updater = "2.14.1"

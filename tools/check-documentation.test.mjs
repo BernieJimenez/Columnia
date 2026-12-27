@@ -46,10 +46,10 @@ test("desarrollo acepta cambios pendientes bajo Unreleased; publicación exige l
 });
 
 const packageManifest = {
-  engines: { node: ">=24.14.0 <25", npm: ">=11.10.1 <12" },
+  engines: { node: ">=24.14.0 <25", npm: ">=11.10.1 <12", bun: ">=1.5.0 <2" },
   scripts: {
-    build: "tsc --noEmit && vite build",
-    test: "vitest run",
+    build: "bun check && vite build",
+    test: "bun test",
     "docs:check": "node tools/check-documentation.mjs",
     "legal:check": "node tools/check-legal-distribution.mjs",
   },
@@ -57,7 +57,7 @@ const packageManifest = {
 
 const validReadme = `## Ejecutar desde el código fuente
 
-Requisitos: Node.js \`${packageManifest.engines.node}\`, npm \`${packageManifest.engines.npm}\`, Rust estable.
+Requisitos: Node.js \`${packageManifest.engines.node}\`, npm \`${packageManifest.engines.npm}\`, Bun \`${packageManifest.engines.bun}\`, Rust estable.
 
 ~~~bash
 npm install

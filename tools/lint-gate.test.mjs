@@ -14,10 +14,10 @@ function lint(source) {
   try {
     const file = join(directory, "Example.tsx");
     writeFileSync(file, source);
-    return spawnSync(process.execPath, [
-      join(projectRoot, "node_modules", "oxlint", "bin", "oxlint"),
-      "-c", join(projectRoot, ".oxlintrc.json"), "--deny-warnings", file,
-    ], { encoding: "utf8" });
+    // Same flags as the `lint` script. The shell finds the `bun.cmd` shim of a
+    // global npm install on Windows.
+    const command = `bun lint --no-script -c "${join(projectRoot, ".oxlintrc.json")}" --deny-warnings "${file}"`;
+    return spawnSync(command, { encoding: "utf8", shell: true });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -31,7 +31,8 @@ export function Example({ id }: { id: string }) {
   return <p>{value}</p>;
 }
 `);
-  assert.notEqual(missing.status, 0, missing.stdout);
+  assert.equal(missing.status, 1, missing.stderr);
+  assert.match(missing.stdout + missing.stderr, /exhaustive-deps/);
   const complete = lint(`import { useEffect, useState } from "react";
 export function Example({ id }: { id: string }) {
   const [value, setValue] = useState("");

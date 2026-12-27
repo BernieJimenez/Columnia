@@ -51,14 +51,18 @@ async function main() {
   const expectedRust = toolchain.match(/channel\s*=\s*"([^"]+)"/)?.[1];
   const expectedNode = packageManifest.engines?.node;
   const expectedNpm = packageManifest.engines?.npm;
-  if (!expectedRust || !expectedNode || !expectedNpm) {
-    fail("Faltan las versiones fijadas de Node, npm o Rust.");
+  const expectedBun = packageManifest.engines?.bun;
+  if (!expectedRust || !expectedNode || !expectedNpm || !expectedBun) {
+    fail("Faltan las versiones fijadas de Node, npm, Bun o Rust.");
   }
 
   const nodeVersion = output("node", ["--version"]);
   const npmVersion = process.platform === "win32"
     ? output("cmd.exe", ["/d", "/c", "npm --version"])
     : output("npm", ["--version"]);
+  const bunVersion = process.platform === "win32"
+    ? output("cmd.exe", ["/d", "/c", "bun --version"])
+    : output("bun", ["--version"]);
   const rustVersion = output("rustc", ["--version"]);
   const cargoVersion = output("cargo", ["--version"]);
   if (!satisfiesRange(nodeVersion, expectedNode)) {
@@ -67,10 +71,13 @@ async function main() {
   if (!satisfiesRange(npmVersion, expectedNpm)) {
     fail(`npm incompatible: ${npmVersion}; se requiere ${expectedNpm}.`);
   }
+  if (!satisfiesRange(bunVersion, expectedBun)) {
+    fail(`Bun incompatible: ${bunVersion}; se requiere ${expectedBun}. Actualízalo con: npm install -g bun@1.5.0`);
+  }
   if (!rustVersion.startsWith(`rustc ${expectedRust} `) || !cargoVersion.startsWith(`cargo ${expectedRust} `)) {
     fail(`Rust incompatible: ${rustVersion}; ${cargoVersion}; se requiere ${expectedRust}.`);
   }
-  console.log(`Toolchains aprobados: Node ${nodeVersion}, npm ${npmVersion}, Rust ${expectedRust}.`);
+  console.log(`Toolchains aprobados: Node ${nodeVersion}, npm ${npmVersion}, Bun ${bunVersion}, Rust ${expectedRust}.`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {

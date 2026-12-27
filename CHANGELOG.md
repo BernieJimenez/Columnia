@@ -257,6 +257,13 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Seguridad
 
+- calamine 0.41.0: un .xls, .xlsb u .ods manipulado podía cerrar Columnia o
+  agotar la memoria (RUSTSEC-2026-0628). Suben también zip 9.10.1, duckdb
+  1.10506.1, tauri 2.13.1, tauri-plugin-updater 2.14.1, serde_json, url, rustls
+  y otros crates indirectos con avisos publicados desde noviembre.
+- vite 8.4.6 y parse5 8.1.1 en el lockfile, con los arreglos de
+  GHSA-p4f5-76q4-ffq7 y GHSA-wp8c-jm64-5g84 (solo herramientas de desarrollo;
+  no llegan al instalador).
 - `rusqlite` 0.41.1, que trae SQLite 3.54.1, sin el fallo de RUSTSEC-2026-0459
   al abrir una base junto a un `-wal` preparado (AUD-114).
 - La casilla «Conectar sin cifrado si el servidor no lo ofrece» y el aviso de
@@ -2067,6 +2074,11 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Interno
 
+- Las pruebas del frontend, el lint y la comprobación de tipos usan Bun 1.5
+  (`bun test`, `bun lint` y `bun check`) en lugar de Vitest, oxlint y `tsc`;
+  Vitest queda solo para la cobertura, porque Bun no mide ramas ni sentencias.
+  `npm run fmt` formatea los archivos con cambios. El lockfile baja de 200 a 161
+  paquetes; nada de esto llega al instalador.
 - Pruebas más fiables: sin esperas fijas ni topes por prueba (reloj simulado en
   Vitest, mediciones reintentadas en Playwright y un tope global de 15 s); la
   higiene del CSS recorre todas las hojas de `src/`; la expulsión de la copia

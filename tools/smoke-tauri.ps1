@@ -118,8 +118,8 @@ function Test-VisibleDesktopProcess {
 # QA-22: the projects flow is checked by its real tests, not by looking for
 # strings in the source.
 function Test-ProjectsPanelContract {
-    $Npx = (Get-Command npx.cmd -ErrorAction Stop).Source
-    & $Npx vitest run src/features/projects --reporter=dot | Out-Null
+    $Npm = (Get-Command npm.cmd -ErrorAction Stop).Source
+    & $Npm test -- src/features/projects | Out-Null
     if ($LASTEXITCODE -ne 0) {
         throw "Preflight de ProjectsPanel falló: las pruebas de src/features/projects no pasan."
     }

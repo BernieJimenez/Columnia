@@ -22,7 +22,7 @@ fn zip_entries(path: &Path) -> Vec<(String, String)> {
             let mut entry = archive.by_index(index).expect("entrada");
             let mut text = String::new();
             entry.read_to_string(&mut text).expect("texto UTF-8");
-            (entry.name().to_owned(), text)
+            (entry.name().expect("nombre").into_owned(), text)
         })
         .collect()
 }
@@ -688,7 +688,7 @@ fn delivery_sql(
     let mut load = String::new();
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).expect("entrada");
-        let name = entry.name().to_owned();
+        let name = entry.name().expect("nombre").into_owned();
         let mut bytes = Vec::new();
         entry.read_to_end(&mut bytes).expect("contenido");
         if name == "cargar.sql" {

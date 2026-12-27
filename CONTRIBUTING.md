@@ -39,14 +39,19 @@ Desde la raíz del repositorio:
 
 ```powershell
 npm run governance:check
+npm run check
 npm run lint
 .\tools\check.ps1 -Profile Fast
 ```
 
 Si falla "Frontend tests" (o su variante es-ES), el paso del reporte
 `.local/validation/*.json` incluye `failedTests` (archivo, nombre de la prueba y
-primeras líneas del error) y `vitestReport`, la ruta del JSON completo de Vitest
+primeras líneas del error) y `testReport`, la ruta del JUnit de `bun test`
 que se conserva junto al reporte (se borra si el paso pasa).
+
+`npm run fmt` formatea con `bun fmt` solo los archivos con cambios sin commit. El
+resto del código no se ha formateado nunca: pásalo aparte del cambio funcional
+si el archivo entero cambia de aspecto.
 
 Para cambios Rust, IPC, persistencia o seguridad ejecuta también:
 

@@ -27,12 +27,12 @@ resultado en el mismo cambio.
 
 | Grupo | Dependencia | Declaración |
 | --- | --- | --- |
-| runtime | `@tauri-apps/api` | `^2.11.1` |
+| runtime | `@tauri-apps/api` | `^2.13.0` |
 | runtime | `react` | `^19.3.0` |
 | runtime | `react-dom` | `^19.3.0` |
 | desarrollo | `@axe-core/playwright` | `^4.13.0` |
 | desarrollo | `@playwright/test` | `^1.63.0` |
-| desarrollo | `@tauri-apps/cli` | `^2.11.5` |
+| desarrollo | `@tauri-apps/cli` | `^2.13.1` |
 | desarrollo | `@testing-library/jest-dom` | `^7.0.1` |
 | desarrollo | `@testing-library/react` | `^16.3.3` |
 | desarrollo | `@types/node` | `^24.13.6` |
@@ -41,8 +41,6 @@ resultado en el mismo cambio.
 | desarrollo | `@vitejs/plugin-react` | `^6.1.1` |
 | desarrollo | `@vitest/coverage-v8` | `^5.0.1` |
 | desarrollo | `jsdom` | `^29.1.1` |
-| desarrollo | `oxlint` | `1.85.0` |
-| desarrollo | `typescript` | `~7.0.2` |
 | desarrollo | `vite` | `^8.3.0` |
 | desarrollo | `vitest` | `^5.0.1` |
 
@@ -51,8 +49,8 @@ resultado en el mismo cambio.
 Las dependencias se resuelven desde `crates.io` mediante `Cargo.lock` y el gate
 de supply chain verifica checksums y fuentes. Las versiones declaradas son:
 
-`calamine 0.38.0`, `chrono 0.4.45`, `duckdb 1.10505.0`, `encoding_rs 0.8.41`, `fs4 1.1.0` (espacio libre del disco temporal, REN-14), `hex 0.4.3`, `libmimalloc-sys 0.1.49`, `mimalloc 0.1.52` (asignador de memoria, REN-02), `polars 0.55.2`, `odbc-api 29.1.0`, `rayon 1.12`, `getrandom 0.3`, `regex 1`, `rusqlite 0.41.1` (SQLite 3.54.1, AUD-114), `same-file 1.0.6`, `serde 1`, `serde_json 1`, `semver 1.0.28`, `sha2 0.11.0`, `sysinfo 0.39.6`, `tauri 2`, `tauri-plugin-dialog 2.7.3`, `tempfile 3`, `tokio 1.53.1`, `tokio-util 0.7.19`, `unicode-normalization 0.1`, `xxhash-rust 0.8.18`, `zip 8.6.0`;
-`tauri-plugin-single-instance 2`, `tauri-plugin-updater 2.12.0` para escritorio, `webview2-com 0.38.2` solo en Windows (la misma versión que usa wry; detecta la caída del WebView), y `tauri-build 2` como dependencia de build.
+`calamine 0.41.0`, `chrono 0.4.45`, `duckdb 1.10506.1`, `encoding_rs 0.8.41`, `fs4 1.1.0` (espacio libre del disco temporal, REN-14), `hex 0.4.3`, `libmimalloc-sys 0.1.49`, `mimalloc 0.1.52` (asignador de memoria, REN-02), `polars 0.55.2`, `odbc-api 29.1.0`, `rayon 1.12`, `getrandom 0.3`, `regex 1`, `rusqlite 0.41.1` (SQLite 3.54.1, AUD-114), `same-file 1.0.6`, `serde 1`, `serde_json 1`, `semver 1.0.28`, `sha2 0.11.0`, `sysinfo 0.39.6`, `tauri 2`, `tauri-plugin-dialog 2.7.3`, `tempfile 3`, `tokio 1.53.1`, `tokio-util 0.7.19`, `unicode-normalization 0.1`, `xxhash-rust 0.8.18`, `zip 9.10.1`;
+`tauri-plugin-single-instance 2`, `tauri-plugin-updater 2.14.1` para escritorio, `webview2-com 0.39.1` solo en Windows (la misma versión que usa wry; detecta la caída del WebView), y `tauri-build 2` como dependencia de build.
 
 ### Auditorías ejecutadas
 
@@ -64,14 +62,14 @@ el del inventario IPC está en [`ipc-inventory.json`](docs/reference/ipc-invento
 
 | Comando | Resultado (2026-10-04, `11dc27d`) | Interpretación |
 | --- | --- | --- |
-| `npm audit --json --omit=optional` | 0 vulnerabilidades; 200 dependencias del lockfile (repetido el 2026-11-06 al subir `vite` 8.3.6, `vitest` 5.0.5 y `undici` 7.30.2, AUD-006) | Desde OPS-01, una vulnerabilidad hace fallar `supply-chain:check` |
+| `npm audit --json --omit=optional` | 0 vulnerabilidades; 161 dependencias del lockfile (eran 200 hasta el 2026-12-27, cuando `bun lint` y `bun check` sustituyeron a `oxlint` y `typescript`; repetido ese día al subir `vite` 8.4.6 y `parse5` 8.1.1, y el 2026-11-06 al subir `vite` 8.3.6, `vitest` 5.0.5 y `undici` 7.30.2, AUD-006) | Desde OPS-01, una vulnerabilidad hace fallar `supply-chain:check` |
 | `cargo audit --json` | 0 vulnerabilidades; avisos informativos (7 crates sin mantenimiento, 1 unsound) con 2 excepciones documentadas | `quick-xml` llega transitivamente por `object_store`; Columnia no habilita los features cloud. La razón vigente está en `src-tauri/deny.toml` |
 | `cargo deny --format json check` | Aprobado | Política explícita en `src-tauri/deny.toml`; las excepciones upstream tienen razón y se revisan al actualizar Tauri/Polars |
 | `cargo outdated --version` | Herramienta no instalada | No se inventa un estado de actualización Cargo |
 | `npm run secrets:check` | Aprobado | Escaneo de los archivos versionados en busca de claves privadas, tokens y credenciales |
 | `npm run network:check` | Aprobado | Sin APIs de red/telemetría en producción; CSP solo deja IPC interno |
 | `npm run notices:check` | Aprobado | `THIRD_PARTY_NOTICES.md` se deriva offline de ambos lockfiles; aprueba igual en un clon con CRLF (OPS-03) |
-| `npm run toolchains:check` | Aprobado; Node 24.14.0, npm 11.10.1 y Rust/Cargo 1.98.1 | Node y npm se comparan con el rango de `engines`; Rust con `rust-toolchain.toml` |
+| `npm run toolchains:check` | Aprobado; Node 24.14.0, npm 11.10.1 y Rust/Cargo 1.98.1 | Node, npm y Bun (desde el 2026-12-27) se comparan con el rango de `engines`; Rust con `rust-toolchain.toml` |
 | `npm run ipc:check` | Aprobado; el recuento de comandos y estructuras está en [`ipc-inventory.json`](docs/reference/ipc-inventory.json) | El inventario se genera desde `generate_handler!` y exige un `invoke` de TypeScript por cada comando de producción |
 
 Las excepciones de `cargo audit`/`cargo deny` no ocultan una vulnerabilidad de

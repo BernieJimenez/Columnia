@@ -18,6 +18,13 @@ fn main() {
         .join("test-harness.manifest");
         println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
         println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
+        // tauri-build 2.8 also links its resource, with the app manifest, into
+        // the test binary; two manifests do not link (CVT1100).
+        let attributes = tauri_build::Attributes::new()
+            .windows_attributes(tauri_build::WindowsAttributes::new_without_app_manifest());
+        tauri_build::try_build(attributes)
+            .expect("tauri-build debe preparar el binario de pruebas");
+        return;
     }
 
     tauri_build::build()

@@ -5,23 +5,26 @@
   "version": "1.26.0",
   "engines": {
     "node": ">=24.14.0 <25",
-    "npm": ">=11.10.1 <12"
+    "npm": ">=11.10.1 <12",
+    "bun": ">=1.5.0 <2"
   },
   "type": "module",
   "scripts": {
     "dev": "vite",
     "preview": "vite preview",
-    "build": "tsc -p tsconfig.app.json && tsc --noEmit && tsc --noEmit -p tsconfig.e2e.json && vite build",
+    "build": "npm run check && vite build",
     "brand:check": "node tools/check-retired-brand.mjs",
-    "test": "vitest run",
-    "lint": "oxlint -c .oxlintrc.json --deny-warnings src e2e tools",
+    "test": "bun test --parallel=8 --no-orphans",
+    "check": "bun check --no-script -p tsconfig.app.json && bun check --no-script && bun check --no-script -p tsconfig.e2e.json",
+    "lint": "bun lint --no-script -c .oxlintrc.json --deny-warnings src e2e tools",
+    "fmt": "bun fmt --no-script --changed=HEAD",
     "test:network-policy": "node --test tools/check-network-policy.test.mjs",
-    "test:locale": "node tools/run-vitest-locale.mjs es-ES",
+    "test:locale": "node tools/run-tests-locale.mjs es-ES",
     "test:tools": "node --test \"tools/*.test.mjs\"",
-    "test:watch": "vitest",
+    "test:watch": "bun test --watch",
     "test:coverage": "vitest run --coverage --maxWorkers=1 && node tools/check-coverage.mjs",
     "test:e2e": "playwright test",
-    "typecheck:e2e": "tsc --noEmit -p tsconfig.e2e.json",
+    "typecheck:e2e": "bun check --no-script -p tsconfig.e2e.json",
     "test:e2e:install": "playwright install msedge",
     "beta:fixtures:check": "node --test tools/beta-fixtures-integrity.test.mjs",
     "incremental:check": "node tools/check-incremental-matrix.mjs --run-native",
@@ -72,14 +75,14 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.11.1",
+    "@tauri-apps/api": "^2.13.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.13.0",
     "@playwright/test": "^1.63.0",
-    "@tauri-apps/cli": "^2.11.5",
+    "@tauri-apps/cli": "^2.13.1",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^24.13.6",
@@ -88,8 +91,6 @@
     "@vitejs/plugin-react": "^6.1.1",
     "@vitest/coverage-v8": "^5.0.1",
     "jsdom": "^29.1.1",
-    "oxlint": "1.85.0",
-    "typescript": "~7.0.2",
     "vite": "^8.3.0",
     "vitest": "^5.0.1"
   }

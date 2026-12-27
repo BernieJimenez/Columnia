@@ -71,7 +71,7 @@ Consulta el [modelo de amenazas](THREAT_MODEL.md), la [privacidad de red](docs/r
 
 ## Ejecutar desde el código fuente
 
-Requisitos: Node.js `>=24.14.0 <25`, npm `>=11.10.1 <12`, Rust `1.98.1` (lo instala `rustup` al leer `rust-toolchain.toml`), las Build Tools de Visual Studio 2022 con la carga «Desarrollo para el escritorio con C++» y WebView2 (ya incluido en Windows 11).
+Requisitos: Node.js `>=24.14.0 <25`, npm `>=11.10.1 <12`, Bun `>=1.5.0 <2`, Rust `1.98.1` (lo instala `rustup` al leer `rust-toolchain.toml`), las Build Tools de Visual Studio 2022 con la carga «Desarrollo para el escritorio con C++» y WebView2 (ya incluido en Windows 11).
 
 ```bash
 npm install
@@ -83,10 +83,12 @@ npm run tauri dev
 1. Instala Git, Node.js 24 (incluye npm 11), [rustup](https://rustup.rs) y las
    Build Tools de Visual Studio 2022 con la carga «Desarrollo para el escritorio
    con C++». En Windows 10, instala también WebView2 Runtime.
-2. Clona el repositorio y ejecuta `npm install`. Al compilar, rustup instala
+2. Instala Bun con `npm install -g bun@1.5.0`: ejecuta las pruebas, el lint y la
+   comprobación de tipos.
+3. Clona el repositorio y ejecuta `npm install`. Al compilar, rustup instala
    solo la versión de Rust de `rust-toolchain.toml`.
-3. Ejecuta `npm run tauri dev` para abrir la aplicación.
-4. Para llevarte tus proyectos, copia la carpeta de datos como explica
+4. Ejecuta `npm run tauri dev` para abrir la aplicación.
+5. Para llevarte tus proyectos, copia la carpeta de datos como explica
    [Respaldar y restaurar proyectos](docs/how-to/respaldar-proyectos.md).
 
 La clave privada del updater no está en el repositorio: hoy no se publican
@@ -98,8 +100,10 @@ instalaciones existentes (ver [publicar un release](docs/how-to/publish-release.
 Para validar el proyecto:
 
 ```bash
-npm run build
+npm run check
+npm run lint
 npm test
+npm run build
 npm run docs:check
 npm run legal:check
 ```

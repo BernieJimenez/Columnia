@@ -239,6 +239,7 @@ export function validateReadmeSetupContract(readme, packageManifest) {
   for (const [label, runtime, range] of [
     ["Node.js", "node", engines.node],
     ["npm", "npm", engines.npm],
+    ["Bun", "bun", engines.bun],
   ]) {
     if (typeof range !== "string" || range.length === 0) {
       fail(`package.json debe declarar engines.${runtime} para validar README.md.`);
