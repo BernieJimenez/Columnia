@@ -9,11 +9,12 @@ import { fileURLToPath } from "node:url";
 const guardPath = fileURLToPath(new URL("./app-data-guard.ps1", import.meta.url));
 
 // Runs the guard with APPDATA and TEMP inside a scratch folder: the real
-// %APPDATA%\app.columnia.desktop is never touched.
+// %APPDATA%\app.columnia.desktop is never touched. Only a Columnia inside that
+// folder counts as open, not one that another session is running.
 function runGuard(root, script) {
   const result = spawnSync("powershell.exe", [
     "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-    `[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Stop'; . '${guardPath}'; ${script}`,
+    `[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Stop'; . '${guardPath}'; $ColumniaSmokeExecutables = '${root}\\src-tauri\\target\\*'; ${script}`,
   ], {
     encoding: "utf8",
     env: { ...process.env, APPDATA: join(root, "appdata"), TEMP: join(root, "temp"), TMP: join(root, "temp") },

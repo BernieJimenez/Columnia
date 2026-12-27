@@ -81,6 +81,9 @@ function Get-ManifestDifferences {
     @(@($Expected.Keys) + @($Actual.Keys) | Sort-Object -Unique | Where-Object { $Expected[$_] -ne $Actual[$_] })
 }
 
+# The builds that the smokes launch.
+$ColumniaSmokeExecutables = "*\src-tauri\target\*"
+
 # Restores file by file and never moves or deletes the store folder. Under a
 # packaged app (the Claude desktop app) %APPDATA% has two layers: moving the
 # private folder uncovers the real one, left by a Columnia opened outside. The
@@ -100,8 +103,10 @@ function Restore-ColumniaAppData {
     while ($matched -lt 2) {
         $reason = $null
         $retry = $true
+        # A long copy that ends past the deadline still gets its check.
+        $passStart = [DateTimeOffset]::UtcNow
         try {
-            $running = @(Get-Process -Name "columnia" -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*\src-tauri\target\*" })
+            $running = @(Get-Process -Name "columnia" -ErrorAction SilentlyContinue | Where-Object { $_.Path -like $ColumniaSmokeExecutables })
             if ($running.Count -gt 0) { throw "Columnia sigue abierta ($($running[0].Path), proceso $($running[0].Id))" }
 
             $expected = @{}
@@ -137,7 +142,7 @@ function Restore-ColumniaAppData {
             $matched = 0
             $reason = $_.Exception.Message
         }
-        if ($null -ne $reason -and (-not $retry -or [DateTimeOffset]::UtcNow -ge $deadline)) {
+        if ($null -ne $reason -and (-not $retry -or $passStart -ge $deadline)) {
             throw "No se pudieron restaurar los datos de Columnia: '$($Guard.Source)' sigue en uso tras $TimeoutSeconds segundos o no se pudo copiar ($reason). La copia original sigue en '$($Guard.Backup)'."
         }
         if ($matched -lt 2) { Start-Sleep -Milliseconds 250 }
