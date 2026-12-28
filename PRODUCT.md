@@ -86,7 +86,7 @@ El glosario está en `docs/reference/glosario.md`.
 
 ## Evidence on Hand
 
-- Capturas y recorrido animado con datos sintéticos en `docs/images/gallery/`.
+- Capturas con datos sintéticos en `docs/images/gallery/`.
 - Tutorial y guías en `docs/`, modelo de amenazas en `THREAT_MODEL.md` y
   privacidad de red en `docs/reference/network-privacy.md`.
 - No hay testimonios, clientes, cifras de uso ni comparativas de rendimiento:
