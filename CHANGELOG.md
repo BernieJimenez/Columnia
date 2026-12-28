@@ -280,6 +280,12 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Seguridad
 
+- `zbus` 5.19.1, con el arreglo de RUSTSEC-2026-0724 (solo se usa en Linux), y
+  arrow-data 58.4.1 y rustix 1.1.7, sin los fallos de RUSTSEC-2026-0442 y -0486.
+  serde y otros crates retirados de crates.io pasan a su versión vigente. Las
+  excepciones de `deny.toml` se revisaron: salen seis que ya no hacían falta y
+  entran, con su motivo, los avisos sin versión corregida compatible (`chrono`,
+  `chrono-tz`, `humantime` y los de la familia `zbus`).
 - calamine 0.41.0: un .xls, .xlsb u .ods manipulado podía cerrar Columnia o
   agotar la memoria (RUSTSEC-2026-0628). Suben también zip 9.10.1, duckdb
   1.10506.1, tauri 2.13.1, tauri-plugin-updater 2.14.1, serde_json, url, rustls

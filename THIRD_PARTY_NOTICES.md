@@ -22,17 +22,17 @@ Las licencias se toman de los metadatos de distribución y se conservan como exp
 | cargo | arrow | 58.4.0 | Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | arrow-arith | 58.4.0 | Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | arrow-array | 58.4.0 | Apache-2.0 AND MIT | registry+https://github.com/rust-lang/crates.io-index |
-| cargo | arrow-buffer | 58.4.0 | Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
+| cargo | arrow-buffer | 58.4.2 | Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | arrow-cast | 58.4.0 | Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
-| cargo | arrow-data | 58.4.0 | Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
+| cargo | arrow-data | 58.4.1 | Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | arrow-ord | 58.4.0 | Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | arrow-row | 58.4.0 | Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
-| cargo | arrow-schema | 58.4.0 | Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
+| cargo | arrow-schema | 58.4.2 | Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | arrow-select | 58.4.0 | Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | arrow-string | 58.4.0 | Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | async-broadcast | 0.7.2 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | async-channel | 2.5.0 | Apache-2.0 OR MIT | registry+https://github.com/rust-lang/crates.io-index |
-| cargo | async-executor | 1.14.0 | Apache-2.0 OR MIT | registry+https://github.com/rust-lang/crates.io-index |
+| cargo | async-executor | 1.14.1 | Apache-2.0 OR MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | async-io | 2.6.0 | Apache-2.0 OR MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | async-lock | 3.4.2 | Apache-2.0 OR MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | async-process | 2.5.0 | Apache-2.0 OR MIT | registry+https://github.com/rust-lang/crates.io-index |
@@ -163,7 +163,7 @@ Las licencias se toman de los metadatos de distribución y se conservan como exp
 | cargo | fast-float2 | 0.2.4 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | fastrand | 2.5.0 | Apache-2.0 OR MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | fdeflate | 0.3.7 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
-| cargo | field-offset | 0.3.6 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
+| cargo | field-offset | 0.3.8 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | filetime | 0.2.29 | MIT/Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | find-msvc-tools | 0.1.13 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | flate2 | 1.1.10 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
@@ -270,7 +270,7 @@ Las licencias se toman de los metadatos de distribución y se conservan como exp
 | cargo | lexical-write-integer | 1.0.6 | MIT/Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | libappindicator | 0.10.0 | Apache-2.0 OR MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | libappindicator-sys | 0.10.0 | Apache-2.0 OR MIT | registry+https://github.com/rust-lang/crates.io-index |
-| cargo | libc | 0.2.189 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
+| cargo | libc | 0.2.192 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | libdbus-sys | 0.2.7 | Apache-2.0/MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | libduckdb-sys | 1.10506.1 | MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | libloading | 0.9.1 | ISC | registry+https://github.com/rust-lang/crates.io-index |
@@ -358,7 +358,7 @@ Las licencias se toman de los metadatos de distribución y se conservan como exp
 | cargo | phf_macros | 0.14.0 | MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | phf_shared | 0.12.1 | MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | phf_shared | 0.14.0 | MIT | registry+https://github.com/rust-lang/crates.io-index |
-| cargo | pin-project-lite | 0.2.17 | Apache-2.0 OR MIT | registry+https://github.com/rust-lang/crates.io-index |
+| cargo | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | piper | 0.2.5 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | pkg-config | 0.3.34 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | planus | 1.1.1 | MIT/Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
@@ -433,7 +433,7 @@ Las licencias se toman de los metadatos de distribución y se conservan como exp
 | cargo | rustc-hash | 2.1.3 | Apache-2.0 OR MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | rustc_version | 0.4.1 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | rustix | 0.38.44 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | registry+https://github.com/rust-lang/crates.io-index |
-| cargo | rustix | 1.1.5 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | registry+https://github.com/rust-lang/crates.io-index |
+| cargo | rustix | 1.1.7 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | rustls | 0.23.49 | Apache-2.0 OR ISC OR MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | rustls-native-certs | 0.8.4 | Apache-2.0 OR ISC OR MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | rustls-pki-types | 1.15.1 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
@@ -451,10 +451,10 @@ Las licencias se toman de los metadatos de distribución y se conservan como exp
 | cargo | security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | selectors | 0.41.0 | MPL-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | semver | 1.0.28 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
-| cargo | serde | 1.0.229 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
+| cargo | serde | 1.0.230 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | serde-untagged | 0.1.9 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
-| cargo | serde_core | 1.0.229 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
-| cargo | serde_derive | 1.0.229 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
+| cargo | serde_core | 1.0.230 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
+| cargo | serde_derive | 1.0.230 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | serde_derive_internals | 0.29.1 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | serde_json | 1.0.157 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | serde_repr | 0.1.21 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
@@ -663,9 +663,9 @@ Las licencias se toman de los metadatos de distribución y se conservan como exp
 | cargo | xattr | 1.6.1 | MIT OR Apache-2.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | xxhash-rust | 0.8.18 | BSL-1.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | yoke | 0.8.3 | Unicode-3.0 | registry+https://github.com/rust-lang/crates.io-index |
-| cargo | yoke-derive | 0.8.3 | Unicode-3.0 | registry+https://github.com/rust-lang/crates.io-index |
-| cargo | zbus | 5.19.0 | MIT | registry+https://github.com/rust-lang/crates.io-index |
-| cargo | zbus_macros | 5.19.0 | MIT | registry+https://github.com/rust-lang/crates.io-index |
+| cargo | yoke-derive | 0.8.4 | Unicode-3.0 | registry+https://github.com/rust-lang/crates.io-index |
+| cargo | zbus | 5.19.1 | MIT | registry+https://github.com/rust-lang/crates.io-index |
+| cargo | zbus_macros | 5.19.1 | MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | zbus_names | 4.3.4 | MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | zcheapstr | 1.1.0 | MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | zerocopy | 0.8.57 | BSD-2-Clause OR Apache-2.0 OR MIT | registry+https://github.com/rust-lang/crates.io-index |

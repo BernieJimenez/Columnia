@@ -11,16 +11,22 @@ ignore = [
   # verifica en tools/check-network-policy.mjs y debe repetirse al actualizar.
   { id = "RUSTSEC-2026-0194", reason = "Transitive object_store 0.13.x from the Polars parquet graph; Columnia exposes no remote source or HTTP path. Re-review on Polars/object_store upgrade." },
   { id = "RUSTSEC-2026-0195", reason = "Transitive object_store 0.13.x from the Polars parquet graph; Columnia exposes no remote source or HTTP path. Re-review on Polars/object_store upgrade." },
-  # Tauri's urlpattern/GTK graph currently has no safe replacement available
-  # without replacing the desktop runtime. Keep these as explicit, reviewable
-  # upstream exceptions instead of silently disabling advisory checks.
-  { id = "RUSTSEC-2024-0370", reason = "Unmaintained transitive GTK graph selected by Tauri; no safe upgrade available upstream." },
-  { id = "RUSTSEC-2025-0075", reason = "Unmaintained transitive rust-unic graph selected by Tauri urlpattern; no safe upgrade available upstream." },
-  { id = "RUSTSEC-2025-0080", reason = "Unmaintained transitive rust-unic graph selected by Tauri urlpattern; no safe upgrade available upstream." },
-  { id = "RUSTSEC-2025-0081", reason = "Unmaintained transitive rust-unic graph selected by Tauri urlpattern; no safe upgrade available upstream." },
-  { id = "RUSTSEC-2025-0098", reason = "Unmaintained transitive rust-unic graph selected by Tauri urlpattern; no safe upgrade available upstream." },
-  { id = "RUSTSEC-2025-0100", reason = "Unmaintained transitive rust-unic graph selected by Tauri urlpattern; no safe upgrade available upstream." },
-  { id = "RUSTSEC-2025-0141", reason = "Unmaintained transitive desktop graph selected by Tauri; no safe upgrade available upstream." },
+  # Columnia y sus motores de datos (Polars, DuckDB/Arrow y calamine) usan chrono;
+  # no hay versión corregida ni es una vulnerabilidad: el aviso pide migrar a jiff,
+  # y hasta que lo hagan los motores chrono seguiría en el grafo.
+  { id = "RUSTSEC-2026-0543", reason = "Unmaintained chrono, used by Columnia and by Polars, Arrow/DuckDB and calamine; no known vulnerability. Re-review on Polars/DuckDB upgrade." },
+  { id = "RUSTSEC-2026-0555", reason = "Unmaintained transitive chrono-tz from Polars; no known vulnerability. Re-review on Polars upgrade." },
+  { id = "RUSTSEC-2026-0542", reason = "Unmaintained transitive humantime from object_store in the Polars graph; no known vulnerability. Re-review on Polars/object_store upgrade." },
+  { id = "RUSTSEC-2025-0141", reason = "Unmaintained transitive bincode from polars-utils; no safe upgrade available upstream. Re-review on Polars upgrade." },
+  # zbus solo se compila en Linux, por tauri-plugin-single-instance, que exige
+  # ^5.9. La 5.19.1 del lockfile ya trae la corrección de RUSTSEC-2026-0724, pero
+  # el aviso solo reconoce >= 6.9.0. No bajar de 5.19.1 mientras siga esta línea,
+  # y quitarla cuando el aviso reconozca la rama 5.x o el plugin use zbus 6.
+  { id = "RUSTSEC-2026-0724", reason = "Linux only, via tauri-plugin-single-instance (zbus ^5.9). The locked 5.19.1 already carries the backported fix; the advisory only lists >=6.9.0. Remove when it lists 5.19.1 or the plugin moves to zbus 6." },
+  # zbus 6 absorbió estos tres; salen del grafo cuando el plugin suba a zbus 6.
+  { id = "RUSTSEC-2026-0370", reason = "Unmaintained zvariant, merged into zbus 6; Linux only via tauri-plugin-single-instance. Remove when the plugin moves to zbus 6." },
+  { id = "RUSTSEC-2026-0371", reason = "Unmaintained zbus_names, merged into zbus 6; Linux only via tauri-plugin-single-instance. Remove when the plugin moves to zbus 6." },
+  { id = "RUSTSEC-2026-0372", reason = "Unmaintained zvariant_derive, merged into zbus 6; Linux only via tauri-plugin-single-instance. Remove when the plugin moves to zbus 6." },
 ]
 
 [licenses]
