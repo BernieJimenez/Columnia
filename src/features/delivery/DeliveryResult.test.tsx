@@ -40,7 +40,7 @@ describe("DeliveryResult", () => {
   it("dice dónde quedó el informe sin Power BI instalado y muestra el error si no se crea", async () => {
     const design: ReportDesign = { template: "detail", metric: { kind: "rows" }, date: null, categories: [], otherMetrics: [], tableColumns: ["total"], title: null, palette: "green" };
     const create = vi.spyOn(bridge, "createPowerBiReport")
-      .mockResolvedValueOnce({ folderName: "ventas-informe-2", fileName: "ventas.pbip", opened: false })
+      .mockResolvedValueOnce({ folderName: "ventas-informe-2", fileName: "ventas.pbit", opened: false })
       .mockRejectedValueOnce(new Error("No se pudo guardar el informe."));
     const report = () => render(
       <DeliveryResult
@@ -55,7 +55,7 @@ describe("DeliveryResult", () => {
     );
     report();
     const notice = await screen.findByText(/en la carpeta ventas-informe-2, junto a la copia/);
-    expect(notice).toHaveTextContent("Power BI Desktop no está instalado. Cuando lo tengas, abre ventas.pbip y pulsa «Actualizar ahora».");
+    expect(notice).toHaveTextContent("Power BI Desktop no está instalado. Cuando lo tengas, abre ventas.pbit.");
     cleanup();
     report();
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("No se pudo guardar el informe."));

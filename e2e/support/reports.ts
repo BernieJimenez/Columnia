@@ -4,7 +4,7 @@ const months = Array.from({ length: 24 }, (_, index) => ({
   label: `${2024 + Math.floor(index / 12)}-${String(index % 12 + 1).padStart(2, "0")}`,
   value: 180_000 + Math.round(60_000 * Math.sin(index / 2.2)) + index * 2_500,
 }));
-const cities = ["Bogotá", "Medellín", "Cali", "Barranquilla", "Santa Cruz de la Sierra", null, "Quito", "Lima"]
+const cities = ["Bogotá", "Medellín", "Cali", "Barranquilla", "Santa Cruz de la Sierra", "Cartagena", "Quito", "Lima"]
   .map((label, index) => ({ label, value: 910_000 - index * 98_000 }));
 const channels = [["Tienda", 2_100_300.5], ["Web", 1_800_120], ["Teléfono", 640_000]].map(([label, value]) => ({ label: label as string, value: value as number }));
 const quarters = Array.from({ length: 8 }, (_, index) => ({ label: `${2024 + Math.floor(index / 4)} T${index % 4 + 1}`, value: 560_000 + index * 31_000 }));
@@ -16,7 +16,7 @@ const exact = { unit: 1, decimals: 0 };
 const thousands = { unit: 1_000, decimals: 0 };
 
 const visual = (id: number, title: string, subtitle: string | null, box: [number, number, number, number], content: ReportVisual["content"], column: string | null = null): ReportVisual => ({
-  id: `visual${id}`, title, subtitle, x: box[0], y: box[1], width: box[2], height: box[3], column, edits: editsOf(title, content), content,
+  id: `visual${id}`, title, subtitle, x: box[0], y: box[1], width: box[2], height: box[3], notes: [], column, edits: editsOf(title, content), content,
 });
 
 /** What the engine lets change on each visual: only «total» is the main measure. */
@@ -43,13 +43,14 @@ function preview(template: ReportPreview["design"]["template"], visuals: ReportV
     visuals,
     unavailable: null,
     leftOut: [],
+    locale: "es-DO",
     options: { measures: ["total"], dates: ["fecha"], categories: ["ciudad", "canal"], textDates: ["alta"], textNumbers: [], palettes: PALETTES },
   };
 }
 
 const header = (title: string, subtitle: string) => visual(1, title, subtitle, [0, 0, 1280, 64], { kind: "header" });
 const sorted = "Suma, de mayor a menor";
-const byCity = { kind: "bars", items: cities, moreCount: 3, lowest: 41_000, format: exact } as const;
+const byCity = { kind: "bars", items: cities, moreCount: 3, lowest: 41_000, even: false, format: exact } as const;
 // A low card shows fewer bars, as the engine decides.
 const fewCities = { ...byCity, items: cities.slice(0, 5), moreCount: 6 };
 
@@ -60,16 +61,16 @@ const decimals = { unit: 1, decimals: 2 };
 // The summary holds every measure and category, so it needs more columns than the rest.
 const base = preview("summary", [
   header("Resumen", "Total, cantidad y precio unitario por mes, ciudad, canal, categoría y método de pago"),
-  single(2, "Filas", [24, 80, 233, 108], { kind: "card", value: 24_300, format: exact, change: "nov 2025: -3 % vs oct" }),
-  single(3, "Total", [273, 80, 233, 108], { kind: "card", value: 1_234_567_890, format: exact, change: "nov 2025: +12 % vs oct" }),
-  single(4, "Total promedio", [522, 80, 233, 108], { kind: "card", value: 447.91, format: decimals, change: "nov 2025: +15 % vs oct" }),
-  single(5, "Total de cantidad", [771, 80, 233, 108], { kind: "card", value: 71_480, format: exact, change: "nov 2025: 0 % vs oct" }),
-  single(6, "Precio unitario promedio", [1020, 80, 236, 108], { kind: "card", value: 82.75, format: decimals, change: "sept 2025: +999 % vs ago" }),
-  single(7, "Total por mes", [24, 204, 816, 238], { kind: "line", items: months, format: thousands }),
+  single(2, "Filas", [24, 80, 233, 108], { kind: "card", value: 24_300, format: exact, change: "nov 2025: -3 % vs oct", main: false }),
+  single(3, "Total", [273, 80, 233, 108], { kind: "card", value: 1_234_567_890, format: exact, change: "nov 2025: +12 % vs oct", main: true }),
+  single(4, "Total promedio", [522, 80, 233, 108], { kind: "card", value: 447.91, format: decimals, change: "nov 2025: +15 % vs oct", main: false }),
+  single(5, "Total de cantidad", [771, 80, 233, 108], { kind: "card", value: 71_480, format: exact, change: "nov 2025: 0 % vs oct", main: false }),
+  single(6, "Precio unitario promedio", [1020, 80, 236, 108], { kind: "card", value: 82.75, format: decimals, change: "sept 2025: +999 % vs ago", main: false }),
+  single(7, "Total por mes", [24, 204, 816, 238], { kind: "line", items: months, even: false, format: thousands }),
   single(8, "Total por ciudad", [856, 204, 400, 238], fewCities, "ciudad"),
   single(9, "Total por canal", [24, 458, 400, 238], { kind: "share", items: channels }, "canal"),
-  single(10, "Total por categoría", [440, 458, 400, 238], { kind: "bars", items: categories.slice(0, 5), moreCount: 2, lowest: 139_609, format: exact }, "categoria"),
-  single(11, "Total por método de pago", [856, 458, 400, 238], { kind: "bars", items: payments, moreCount: 0, lowest: 361_009, format: exact }, "metodo_de_pago"),
+  single(10, "Total por categoría", [440, 458, 400, 238], { kind: "bars", items: categories.slice(0, 5), moreCount: 2, lowest: 139_609, even: false, format: exact }, "categoria"),
+  single(11, "Total por método de pago", [856, 458, 400, 238], { kind: "bars", items: payments, moreCount: 0, lowest: 361_009, even: false, format: exact }, "metodo_de_pago"),
 ]);
 const summary: ReportPreview = {
   ...base,
@@ -78,12 +79,42 @@ const summary: ReportPreview = {
   options: { ...base.options, measures: ["total", "cantidad", "precio_unitario"], categories: ["ciudad", "canal", "categoria", "metodo_de_pago"] },
 };
 
+const averages = [["alta", 0.34], ["media", 0.33], ["baja", 0.33]] as const;
+const table = (values: ReadonlyArray<readonly [string, number]>, heading: string) => ({
+  kind: "breakdown" as const,
+  columns: [heading, "% de filas", "Uso de CPU", "Uso de memoria", "Tráfico de red", "Consumo eléctrico"],
+  rows: values.map(([label, share], index) => ({ label, share, values: [49.92 + index / 40, 50.02 - index / 50, 499.46 + index / 3, 250.21] })),
+  moreCount: 0,
+  formats: [decimals, decimals, decimals, decimals],
+});
+const missing = { kind: "text", text: "Sin este dato: 10 % de las filas" } as const;
+const range = (to: number) => [{ kind: "range" as const, before: "De", from: 0, to, decimals: 0 }];
+const months6 = [308_533, 277_996, 307_450, 297_624, 309_916, 12_896].map((value, index) => ({ label: `2023-0${index + 1}`, value }));
+
+/** The summary of a file whose averages hardly change. */
+export const EVEN_SUMMARY: ReportPreview = {
+  ...summary,
+  visuals: [
+    header("Resumen", "Uso de CPU promedio por mes, tipo de tarea, prioridad de tarea y estado de tarea"),
+    single(2, "Filas", [24, 80, 233, 108], { kind: "card", value: 2_000_000, format: exact, change: "may 2023: +4 % vs abr", main: false }),
+    { ...single(3, "Uso de CPU promedio", [273, 80, 233, 108], { kind: "card", value: 49.96, format: decimals, change: null, main: true }), notes: range(100) },
+    { ...single(4, "Uso de memoria promedio", [522, 80, 233, 108], { kind: "card", value: 49.99, format: decimals, change: null, main: false }), notes: range(100) },
+    { ...single(5, "Tráfico de red promedio", [771, 80, 233, 108], { kind: "card", value: 499.88, format: decimals, change: null, main: false }), notes: range(1_000) },
+    { ...single(6, "Consumo eléctrico promedio", [1020, 80, 236, 108], { kind: "card", value: 250.21, format: decimals, change: null, main: false }), notes: range(500) },
+    { ...single(7, "Filas por mes", [24, 204, 816, 238], { kind: "columns", items: months6, format: thousands }), notes: [{ kind: "text", text: "jun 2023 solo llega al día 2" }, { kind: "text", text: "Sin fecha: 10 % de las filas" }] },
+    { ...single(8, "Filas por tipo de tarea", [856, 204, 400, 238], { kind: "share", items: channels }, "tipo"), notes: [missing] },
+    { ...single(9, "Por prioridad de tarea", [24, 458, 400, 238], table(averages, "Prioridad de tarea"), "prioridad"), notes: [missing] },
+    { ...single(10, "Por estado de tarea", [440, 458, 400, 238], table([["completada con incidencias", 0.4], ["en espera", 0.3], ["en curso", 0.15], ["parada", 0.1], ["otra", 0.05]], "Estado de tarea"), "estado"), notes: [missing] },
+    { ...single(11, "Uso de CPU promedio por mes", [856, 458, 400, 238], { kind: "line", items: months6.map(({ label }, index) => ({ label, value: 49.94 + index / 80 })), even: true, format: decimals }), notes: [{ kind: "range", before: "Casi igual todos los meses: de", from: 49.94, to: 50.01, decimals: 2 }] },
+  ],
+};
+
 /** The four pages of «Diseñar el informe» with the boxes the engine gives them. */
 export const REPORTS: Record<string, ReportPreview> = {
   summary,
   evolution: preview("evolution", [
     header("Evolución", "Total por mes y ciudad"),
-    visual(2, "Total por mes", "Suma de cada mes", [24, 80, 1232, 336], { kind: "line", items: months, format: thousands }),
+    visual(2, "Total por mes", "Suma de cada mes", [24, 80, 1232, 336], { kind: "line", items: months, even: false, format: thousands }),
     visual(3, "Total por trimestre", "Suma de cada trimestre", [24, 432, 608, 264], { kind: "columns", items: quarters, format: thousands }),
     visual(4, "Total por ciudad", sorted, [648, 432, 608, 264], fewCities, "ciudad"),
   ]),
@@ -92,7 +123,7 @@ export const REPORTS: Record<string, ReportPreview> = {
     visual(2, "Ciudad", null, [24, 80, 264, 300], { kind: "slicer", values: cities.slice(0, 6).map((city) => city.label), moreCount: 5 }, "ciudad"),
     visual(3, "Total por ciudad", sorted, [304, 80, 952, 300], byCity, "ciudad"),
     visual(4, "Canal", null, [24, 396, 264, 300], { kind: "slicer", values: channels.map((channel) => channel.label), moreCount: 0 }, "canal"),
-    visual(5, "Total por canal", sorted, [304, 396, 952, 300], { kind: "bars", items: channels, moreCount: 0, lowest: 640_000, format: exact }, "canal"),
+    visual(5, "Total por canal", sorted, [304, 396, 952, 300], { kind: "bars", items: channels, moreCount: 0, lowest: 640_000, even: false, format: exact }, "canal"),
   ]),
   detail: preview("detail", [
     header("Detalle", "Todas las filas, con sus filtros"),

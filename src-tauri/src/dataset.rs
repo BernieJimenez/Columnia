@@ -11760,8 +11760,9 @@ pub async fn create_power_bi_report(
     let export = app.state::<DatasetState>().last_export()?;
     tauri::async_runtime::spawn_blocking(move || {
         let project = power_bi_report::write_report_project(&export, &design)?;
-        let opened = open_with_power_bi(&project)?;
-        Ok(power_bi_report::report_result(&project, opened))
+        let template = power_bi_report::report_template(&project);
+        let opened = open_with_power_bi(&template)?;
+        Ok(power_bi_report::report_result(&template, opened))
     })
     .await
     .map_err(|error| crate::crash_report::task_interrupted("El informe se interrumpió", &error))?

@@ -26002,7 +26002,7 @@ fn report_visuals_stay_inside_the_page_and_never_overlap() {
 fn report_key_figures_are_whole_to_the_last_digit() {
     let directory = tempfile::tempdir().unwrap();
     for (each, whole, size) in [
-        (7_564_055.5, 30_256_222.0, "30D"),
+        (7_564_055.5, 30_256_222.0, "24D"),
         (308_641_972.5, 1_234_567_890.0, "23D"),
     ] {
         let frame =
@@ -26031,7 +26031,7 @@ fn report_key_figures_are_whole_to_the_last_digit() {
             .join("Informe.Report/definition/pages/pagina1/visuals/visual03/visual.json");
         let visual: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(visual).unwrap()).unwrap();
-        let labels = &visual["visual"]["objects"]["labels"][0]["properties"];
+        let labels = &visual["visual"]["objects"]["value"][0]["properties"];
         assert_eq!(
             labels["labelDisplayUnits"]["expr"]["Literal"]["Value"],
             "1D"
@@ -26199,13 +26199,17 @@ fn report_groups_like_power_bi_ignoring_case_and_leaving_out_groups_without_numb
         }),
     );
     let items = value["visuals"][2]["content"]["items"].as_array().unwrap();
-    assert_eq!(items.len(), 3, "{items:?}");
+    assert_eq!(items.len(), 2, "{items:?}");
     assert_eq!(
         items[0],
         serde_json::json!({ "label": "Lima", "value": 10.0 })
     );
     assert_eq!(items[1]["value"], 4.0);
-    assert_eq!(items[2], serde_json::json!({ "label": null, "value": 3.0 }));
+    // The row without a city is no category: the chart says it is missing.
+    assert_eq!(
+        value["visuals"][2]["notes"],
+        serde_json::json!([{ "kind": "text", "text": "Sin este dato: 17 % de las filas" }])
+    );
 }
 
 #[test]
@@ -26422,8 +26426,15 @@ fn report_project_escapes_names_and_never_replaces_a_folder() {
     );
     assert!(
         table.contains(
-            "IF(ISBLANK(Datos[día]), BLANK(), DATE(YEAR(Datos[día]), MONTH(Datos[día]), 1))"
+            "Table.AddColumn(Tipos, \"día (mes)\", each let d = Date.From([#\"día\"]) in if d = null then null else Date.StartOfMonth(d), type date)"
         ),
+        "{table}"
+    );
+    // A calculated column would open the report asking to be refreshed by hand.
+    assert!(
+        !table
+            .lines()
+            .any(|line| line.starts_with("\tcolumn ") && line.contains(" = ")),
         "{table}"
     );
     assert!(!table.contains(r"\\?\"), "{table}");
@@ -26532,6 +26543,59 @@ fn report_projects_to_open_in_power_bi() {
         power_bi_report::write_report_project(&export, &report_design(value["design"].clone()))
             .unwrap();
     }
+    // Two million rows whose averages hardly change.
+    let rows =
+        std::env::var("COLUMNIA_REPORT_PROBE_ROWS").map_or(2_000_000, |rows| rows.parse().unwrap());
+    let mut servers = servers_frame(rows);
+    let regions = ["Norte", "Sur", "Este", "Oeste", "Centro"];
+    let region = (0..rows)
+        .map(|row| regions[row * 7 % 11 % 5])
+        .collect::<Vec<_>>();
+    servers
+        .with_column(Series::new("region".into(), region).into_column())
+        .unwrap();
+    let profile = profile_dataset(&servers).unwrap();
+    let average = serde_json::json!({ "kind": "average", "column": "cpu_usage" });
+    for (name, request) in [
+        (
+            "servidores",
+            serde_json::json!({
+                "template": "summary", "categories": ["task_type", "task_priority", "task_status"],
+            }),
+        ),
+        // Five values, the most a low table holds.
+        (
+            "servidores-region",
+            serde_json::json!({ "template": "summary", "categories": ["task_type", "region"] }),
+        ),
+        (
+            "servidores-evolucion",
+            serde_json::json!({
+                "template": "evolution", "metric": average, "categories": ["region"],
+            }),
+        ),
+        (
+            "servidores-categorias",
+            serde_json::json!({
+                "template": "categories", "metric": average, "categories": ["task_type", "region"],
+            }),
+        ),
+    ] {
+        let started = std::time::Instant::now();
+        let preview = power_bi_report::report_preview(
+            servers.clone().lazy(),
+            &profile,
+            report_request(request),
+        )
+        .unwrap();
+        println!("{name}: vista previa en {:?}", started.elapsed());
+        let value = serde_json::to_value(preview).unwrap();
+        fs::write(directory.join(format!("{name}.json")), value.to_string()).unwrap();
+        let export = directory.join(format!("{name}.parquet"));
+        write_parquet(&servers, &export);
+        power_bi_report::write_report_project(&export, &report_design(value["design"].clone()))
+            .unwrap();
+    }
     // The whole page with ordinary data, and what the preview draws for it.
     let sales = sales_frame(24_000);
     let value = report_preview_value(&sales, serde_json::json!({ "template": "summary" }));
@@ -26542,6 +26606,229 @@ fn report_projects_to_open_in_power_bi() {
     let export = directory.join("ventas.parquet");
     write_parquet(&sales, &export);
     power_bi_report::write_report_project(&export, &report_design(design)).unwrap();
+}
+
+/// Readings of servers: averages that are almost equal for every value and
+/// month, and one value in ten empty.
+fn servers_frame(rows: usize) -> DataFrame {
+    let noise = |row: usize, salt: u64| {
+        let mut value = (row as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ salt.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((value ^ (value >> 31)) >> 11) as f64 / (1_u64 << 53) as f64
+    };
+    let number = |salt: u64, top: f64| {
+        (0..rows)
+            .map(|row| (noise(row, salt + 100) > 0.1).then(|| noise(row, salt) * top))
+            .collect::<Vec<_>>()
+    };
+    let text = |salt: u64, values: [&'static str; 3]| {
+        (0..rows)
+            .map(|row| {
+                (noise(row, salt + 100) > 0.1).then(|| values[(noise(row, salt) * 3.0) as usize])
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = NaiveDate::from_ymd_opt(2023, 1, 1)
+        .unwrap()
+        .and_hms_opt(0, 0, 0)
+        .unwrap();
+    df!(
+        "vm_id" => (0..rows).map(|row| format!("vm-{row:07}")).collect::<Vec<_>>(),
+        "timestamp" => (0..rows)
+            .map(|row| (noise(row, 9) > 0.1).then(|| first + chrono::Duration::seconds((noise(row, 8) * 15_638_400.0) as i64)))
+            .collect::<Vec<_>>(),
+        "cpu_usage" => number(1, 100.0),
+        "memory_usage" => number(2, 100.0),
+        "network_traffic" => number(3, 1_000.0),
+        "power_consumption" => number(4, 500.0),
+        "task_type" => text(5, ["network", "io", "compute"]),
+        "task_priority" => text(6, ["low", "medium", "high"]),
+        "task_status" => text(7, ["running", "completed", "waiting"]),
+    )
+    .unwrap()
+}
+
+#[test]
+fn report_summary_of_even_averages_shows_what_does_vary() {
+    let directory = tempfile::tempdir().unwrap();
+    let frame = servers_frame(60_000);
+    let value = report_preview_value(&frame, serde_json::json!({ "template": "summary" }));
+    assert_boxes_fit(&value, "promedios casi iguales");
+    let visuals = value["visuals"].as_array().unwrap();
+    let shown = visuals
+        .iter()
+        .map(|visual| {
+            (
+                visual["title"].as_str().unwrap(),
+                visual["content"]["kind"].as_str().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        shown,
+        [
+            ("Resumen", "header"),
+            ("Filas", "card"),
+            ("Uso de CPU promedio", "card"),
+            ("Uso de memoria promedio", "card"),
+            ("Tráfico de red promedio", "card"),
+            ("Consumo eléctrico promedio", "card"),
+            ("Filas por mes", "columns"),
+            ("Filas por tipo de tarea", "share"),
+            ("Por prioridad de tarea", "breakdown"),
+            ("Por estado de tarea", "breakdown"),
+            ("Uso de CPU promedio por mes", "line"),
+        ]
+    );
+    // Only the measure of the page stands on its colour.
+    let main = visuals
+        .iter()
+        .filter(|visual| visual["content"]["main"] == true);
+    assert_eq!(main.count(), 1);
+    // An average that stands still says where its values are instead.
+    assert_eq!(visuals[2]["notes"][0]["before"], "De");
+    assert_eq!(visuals[2]["notes"][0]["decimals"], 0);
+    assert_eq!(visuals[10]["content"]["even"], true);
+    assert_eq!(
+        visuals[10]["notes"][0]["before"],
+        "Casi igual todos los meses: de"
+    );
+    let table = &visuals[8]["content"];
+    assert_eq!(table["rows"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        table["columns"],
+        serde_json::json!([
+            "Prioridad de tarea",
+            "% de filas",
+            "Uso de CPU",
+            "Uso de memoria",
+            "Tráfico de red",
+            "Consumo eléctrico"
+        ])
+    );
+    // «En blanco» is nowhere: the notes count the rows left out.
+    assert!(!value["visuals"].to_string().contains("\"label\":null"));
+    assert_eq!(
+        visuals[8]["notes"][0]["text"],
+        "Sin este dato: 10 % de las filas"
+    );
+
+    let export = directory.path().join("servidores.parquet");
+    write_parquet(&frame, &export);
+    let project =
+        power_bi_report::write_report_project(&export, &report_design(value["design"].clone()))
+            .unwrap();
+    let folder = project.parent().unwrap();
+    for index in [7, 8, 9, 10, 11] {
+        let path =
+            format!("Informe.Report/definition/pages/pagina1/visuals/visual{index:02}/visual.json");
+        let text = fs::read_to_string(folder.join(path)).unwrap();
+        let visual: serde_json::Value = serde_json::from_str(&text).unwrap();
+        // The same rows stay out in Power BI.
+        assert_eq!(
+            visual["filterConfig"]["filters"][0]["filter"]["Where"][0]["Condition"]["Not"]
+                ["Expression"]["Comparison"]["Right"]["Literal"]["Value"],
+            "null"
+        );
+        // A table with one field marked as active hides its measures.
+        assert_eq!(
+            text.contains("\"active\""),
+            visual["visual"]["visualType"] != "tableEx"
+        );
+    }
+}
+
+#[test]
+fn report_averages_that_do_vary_keep_their_charts() {
+    let frame = df!(
+        "ciudad" => (0..90).map(|row| ["Cali", "Lima", "Quito"][row % 3]).collect::<Vec<_>>(),
+        "precio" => (0..90).map(|row| 100.0 + (row % 3) as f64 * 8.0 + row as f64 * 1e-3).collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let value = report_preview_value(&frame, serde_json::json!({ "template": "summary" }));
+    let chart = value["visuals"].as_array().unwrap().last().unwrap();
+    assert_eq!(chart["content"]["kind"], "bars");
+    assert_eq!(chart["content"]["even"], false);
+}
+
+#[test]
+fn report_says_when_the_last_month_is_cut_short() {
+    let notes = |last: &str| {
+        let value = report_preview_value(
+            &daily_frame("2025-01-01", last, |_| 1.0),
+            serde_json::json!({
+                "template": "summary", "metric": { "kind": "sum", "column": "ventas" },
+            }),
+        );
+        let visuals = value["visuals"].as_array().unwrap();
+        let line = visuals
+            .iter()
+            .find(|visual| visual["content"]["kind"] == "line");
+        line.unwrap()["notes"].clone()
+    };
+    assert_eq!(
+        notes("2025-07-01"),
+        serde_json::json!([{ "kind": "text", "text": "jul 2025 solo llega al día 1" }])
+    );
+    // A whole month, or one without its last day, needs no warning.
+    assert_eq!(notes("2025-06-30"), serde_json::json!([]));
+    assert_eq!(notes("2025-07-30"), serde_json::json!([]));
+}
+
+#[test]
+fn report_template_holds_the_same_report_and_model_as_the_project() {
+    let directory = tempfile::tempdir().unwrap();
+    let frame = sales_frame(300);
+    let export = directory.path().join("ventas.2024.parquet");
+    write_parquet(&frame, &export);
+    let value = report_preview_value(&frame, serde_json::json!({ "template": "summary" }));
+    let project =
+        power_bi_report::write_report_project(&export, &report_design(value["design"].clone()))
+            .unwrap();
+    let template = power_bi_report::report_template(&project);
+    assert!(template.ends_with("ventas.2024-informe/ventas.2024.pbit"));
+    let mut archive = ::zip::ZipArchive::new(File::open(&template).unwrap()).unwrap();
+    let mut part = |name: &str| {
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut archive.by_name(name).unwrap(), &mut bytes).unwrap();
+        bytes
+    };
+    let wide = |bytes: Vec<u8>| {
+        let units = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect::<Vec<_>>();
+        String::from_utf16(&units).unwrap()
+    };
+    assert_eq!(wide(part("Version")), "1.32");
+    let folder = project.parent().unwrap();
+    let page = "definition/pages/pagina1/visuals/visual07/visual.json";
+    assert_eq!(
+        part(&format!("Report/{page}")),
+        fs::read(folder.join("Informe.Report").join(page)).unwrap()
+    );
+    let model: serde_json::Value = serde_json::from_str(&wide(part("DataModelSchema"))).unwrap();
+    let table = &model["model"]["tables"][0];
+    let tmdl =
+        fs::read_to_string(folder.join("Informe.SemanticModel/definition/tables/Datos.tmdl"))
+            .unwrap();
+    for (kind, key) in [("measure", "measures"), ("column", "columns")] {
+        let items = table[key].as_array().unwrap();
+        assert_eq!(
+            items.len(),
+            tmdl.lines()
+                .filter(|line| line.starts_with(&format!("\t{kind} ")))
+                .count()
+        );
+        // Read with the data: a calculated column would ask for a refresh.
+        assert!(kind == "measure" || items.iter().all(|item| item["sourceColumn"].is_string()));
+    }
+    let query = table["partitions"][0]["source"]["expression"].to_string();
+    assert!(query.contains("Date.StartOfMonth"), "{query}");
 }
 
 #[test]

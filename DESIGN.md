@@ -73,10 +73,18 @@ Producto
   dice cómo se calcula. El tiempo es un área desde cero; las categorías, barras
   con su valor, de claro a oscuro; un anillo solo si un total tiene de 3 a 6
   partes, nunca con un promedio.
+  Si los promedios se separan menos de un 5 %, un gráfico no dice nada y cortar
+  el eje mentiría: en «Resumen», cada categoría pasa a una tabla con todas las
+  medidas (la primera, a un anillo de filas), el sitio grande enseña las filas de
+  cada periodo y el promedio queda en una línea fina que dice «Casi igual».
+  «(En blanco)» no es una categoría: esas filas quedan fuera y la segunda línea
+  dice cuántas son. Un último mes a medias también se dice.
+  Las tarjetas son blancas, con sombra y sin borde; la de la medida de la página
+  va sobre el color de la paleta, y solo esa.
   «Resumen» enseña todo lo importante en una sola página: hasta cinco cifras
   arriba y dos filas de gráficos, con hasta cuatro categorías. Sus títulos van
-  en una línea, sin subtítulo (solo la cabecera lo tiene), y hay como mucho un
-  anillo. Si una columna no cabe, el diálogo la nombra.
+  en una línea; debajo solo va lo que dicen los datos, nunca cómo se calcula. Hay
+  como mucho un anillo. Si una columna no cabe, el diálogo la nombra.
   En los títulos de las cuatro variantes, los nombres de columna frecuentes en
   inglés salen en español y con tildes («region», «región»).
 - La barra superior es la única que nombra el dataset activo; las etapas no

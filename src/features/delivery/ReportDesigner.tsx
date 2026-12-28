@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 
 import {
   getReportPreview,
@@ -26,6 +26,7 @@ import {
   metricLabel,
   pointLabel,
   reportNumber,
+  secondLine,
   shares,
   spreadIndexes,
   MAX_REPORT_TITLE,
@@ -33,6 +34,9 @@ import {
   REPORT_TEMPLATES,
 } from "./reportModel";
 import "./report-designer.css";
+
+/** The region Power BI writes figures with, as the engine reads it. */
+const ReportLocale = createContext("es-ES");
 
 interface ReportDesignerProps {
   /** The design already chosen, to start from it. */
@@ -237,42 +241,46 @@ export function ReportDesigner({ design, onUse, onClose }: ReportDesignerProps) 
             <div className="report-designer__blank"><p>{preview.unavailable}</p></div>
           )}
           {status.kind !== "error" && preview && preview.visuals.length > 0 && (
-            <div className="report-desk">
-              <div className="report-page" style={colors && pageColors(colors)}>
-                <div className="report-page__canvas" style={{ aspectRatio: `${preview.width} / ${preview.height}` }}>
-                  {preview.visuals.map((visual) => (
-                    <Visual
-                      key={visual.id}
-                      visual={visual.content.kind === "header" && title !== null ? { ...visual, title } : visual}
-                      pageWidth={preview.width}
-                      pageHeight={preview.height}
-                      expanded={visual.id === editing}
-                      onEdit={editable(visual, preview) ? () => setEditing(visual.id === editing ? null : visual.id) : undefined}
-                    />
-                  ))}
+            <ReportLocale value={preview.locale}>
+              <div className="report-desk">
+                <div className="report-page" style={colors && pageColors(colors)}>
+                  <div className="report-page__canvas" style={{ aspectRatio: `${preview.width} / ${preview.height}` }}>
+                    {preview.visuals.map((visual) => (
+                      <Visual
+                        // Another kind is another card: a reused one kept the white
+                        // text of the main figure on its white chart.
+                        key={`${visual.id}-${visual.content.kind}`}
+                        visual={visual.content.kind === "header" && title !== null ? { ...visual, title } : visual}
+                        pageWidth={preview.width}
+                        pageHeight={preview.height}
+                        expanded={visual.id === editing}
+                        onEdit={editable(visual, preview) ? () => setEditing(visual.id === editing ? null : visual.id) : undefined}
+                      />
+                    ))}
+                  </div>
                 </div>
+                {edited && editable(edited, preview) && (
+                  <VisualEditor
+                    key={edited.id}
+                    visual={edited}
+                    preview={preview}
+                    metrics={metrics}
+                    title={title}
+                    taken={categories.filter((column) => column !== edited.column)}
+                    onTitle={setTitle}
+                    onMetric={(metric) => setRequest({ ...request, metric })}
+                    onDate={(date) => setRequest({ ...request, date })}
+                    onCategory={(column) => chooseCategory(categories.indexOf(edited.column ?? ""), column)}
+                    // «Comparar categorías» is nothing without its last one.
+                    onRemove={request.template === "categories" && categories.length < 2 ? undefined : () => {
+                      closeEditor(null);
+                      chooseCategory(categories.indexOf(edited.column ?? ""), "");
+                    }}
+                    onClose={(refocus) => refocus ? closeEditor(edited.id) : setEditing(null)}
+                  />
+                )}
               </div>
-              {edited && editable(edited, preview) && (
-                <VisualEditor
-                  key={edited.id}
-                  visual={edited}
-                  preview={preview}
-                  metrics={metrics}
-                  title={title}
-                  taken={categories.filter((column) => column !== edited.column)}
-                  onTitle={setTitle}
-                  onMetric={(metric) => setRequest({ ...request, metric })}
-                  onDate={(date) => setRequest({ ...request, date })}
-                  onCategory={(column) => chooseCategory(categories.indexOf(edited.column ?? ""), column)}
-                  // «Comparar categorías» is nothing without its last one.
-                  onRemove={request.template === "categories" && categories.length < 2 ? undefined : () => {
-                    closeEditor(null);
-                    chooseCategory(categories.indexOf(edited.column ?? ""), "");
-                  }}
-                  onClose={(refocus) => refocus ? closeEditor(edited.id) : setEditing(null)}
-                />
-              )}
-            </div>
+            </ReportLocale>
           )}
           {status.kind !== "error" && leftOut.length > 0 && (
             <p className="report-designer__note">
@@ -291,7 +299,7 @@ export function ReportDesigner({ design, onUse, onClose }: ReportDesignerProps) 
           )}
         </section>
         <footer className="report-designer__footer">
-          <p>Power BI abre el informe vacío: pulsa «Actualizar ahora» allí para cargar los datos.</p>
+          <p>Power BI carga los datos al abrir el informe. Guárdalo allí para conservarlo.</p>
           <button
             type="button"
             className="primary-action"
@@ -490,6 +498,9 @@ interface VisualProps {
 }
 
 function Visual({ visual, pageWidth, pageHeight, expanded, onEdit }: VisualProps) {
+  const locale = useContext(ReportLocale);
+  // On a figure, how it changes says more than how it is calculated.
+  const second = (visual.content.kind === "card" && visual.content.change) || secondLine(visual.subtitle, visual.notes, locale);
   const style = {
     "--left": ofPage(visual.x, pageWidth),
     "--top": ofPage(visual.y, pageHeight),
@@ -499,6 +510,7 @@ function Visual({ visual, pageWidth, pageHeight, expanded, onEdit }: VisualProps
   return (
     <figure
       className={`report-visual report-visual--${visual.content.kind}`}
+      data-main={(visual.content.kind === "card" && visual.content.main) || undefined}
       data-narrow={visual.width < NARROW_CARD || undefined}
       data-low={visual.height < LOW_CARD || undefined}
       data-editable={onEdit ? "" : undefined}
@@ -509,7 +521,7 @@ function Visual({ visual, pageWidth, pageHeight, expanded, onEdit }: VisualProps
     >
       <figcaption>
         <strong title={visual.title}>{visual.title}</strong>
-        {visual.subtitle && <small>{visual.subtitle}</small>}
+        {second && <small title={second}>{second}</small>}
       </figcaption>
       <VisualContent visual={visual} />
       {onEdit && (
@@ -522,28 +534,26 @@ function Visual({ visual, pageWidth, pageHeight, expanded, onEdit }: VisualProps
 }
 
 function VisualContent({ visual }: { visual: ReportVisual }) {
+  const locale = useContext(ReportLocale);
   const { content } = visual;
   switch (content.kind) {
     case "header":
       return null;
     case "card": {
-      const figure = chartFigure(content.value, content.format);
+      const figure = chartFigure(content.value, content.format, locale);
       return (
-        <>
-          {content.change && <p className="report-card__change">{content.change}</p>}
-          <p className="report-card" style={{ "--length": figure.length } as CSSProperties}>{figure}</p>
-        </>
+        <p className="report-card" style={{ "--length": figure.length } as CSSProperties}>{figure}</p>
       );
     }
     case "bars": {
       const values = content.items.map((item) => item.value);
       const largest = Math.max(...values.map(Math.abs), 0) || 1;
       // Room for the longest figure, so it never squeezes the bar it measures.
-      const room = Math.max(0, ...values.map((value) => chartFigure(value, content.format).length));
+      const room = Math.max(0, ...values.map((value) => chartFigure(value, content.format, locale).length));
       if (values.length === 0) return <p className="report-visual__more">Sin datos</p>;
       return (
         <>
-          <ul className="report-bars" style={{ "--room": `${room + 1}ch` } as CSSProperties}>
+          <ul className="report-bars" data-even={content.even || undefined} style={{ "--room": `${room + 1}ch`, "--thick": `${content.items.length <= 3 ? 2.2 : content.items.length <= 5 ? 1.5 : 1.1}em` } as CSSProperties}>
             {content.items.map((item) => (
               <li key={item.label ?? "\0"}>
                 <span className="report-bars__label" title={pointLabel(item.label, false)}>{pointLabel(item.label, false)}</span>
@@ -555,7 +565,7 @@ function VisualContent({ visual }: { visual: ReportVisual }) {
                       "--level": `${intensity(item.value, content.lowest, values[0] ?? 0) * 100}%`,
                     } as CSSProperties}
                   />
-                  <span className="report-bars__value">{chartFigure(item.value, content.format)}</span>
+                  <span className="report-bars__value">{chartFigure(item.value, content.format, locale)}</span>
                 </span>
               </li>
             ))}
@@ -564,12 +574,40 @@ function VisualContent({ visual }: { visual: ReportVisual }) {
         </>
       );
     }
+    case "breakdown":
+      return (
+        <>
+          <table className="report-breakdown">
+            <thead>
+              <tr>
+                {content.columns.map((column) => <th key={column} scope="col">{column}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {content.rows.map((row) => (
+                <tr key={row.label}>
+                  <th scope="row" title={row.label}>{row.label}</th>
+                  <td>
+                    <span className="report-breakdown__share" style={{ "--size": row.share / (content.rows[0]?.share || 1) } as CSSProperties}>
+                      {Math.round(row.share * 100)} %
+                    </span>
+                  </td>
+                  {row.values.map((value, index) => (
+                    <td key={content.columns[index + 2]}>{value === null ? "" : chartFigure(value, content.formats[index] ?? { unit: 1, decimals: 2 }, locale)}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {content.moreCount > 0 && <p className="report-visual__more">Y {reportNumber(content.moreCount)} más en Power BI</p>}
+        </>
+      );
     case "share":
       return <ShareRing items={content.items} />;
     case "columns":
       return <PeriodColumns items={content.items} format={content.format} />;
     case "line":
-      return <PeriodArea items={content.items} format={content.format} />;
+      return <PeriodArea items={content.items} even={content.even} format={content.format} />;
     case "slicer":
       if (visual.height < SLICER_LIST_HEIGHT) return <p className="report-dropdown">Todas</p>;
       return (
@@ -598,42 +636,47 @@ function VisualContent({ visual }: { visual: ReportVisual }) {
 
 /** The frame of a chart over time: its scale, its grid and the periods below. */
 function PeriodFrame({ items, format, ticks, children }: { items: ReportPoint[]; format: FigureFormat; ticks: number[]; children: ReactNode }) {
+  const locale = useContext(ReportLocale);
+  // The scale has round steps: decimals only where a step needs them.
+  const step = ticks.length > 1 ? ticks[0]! - ticks[1]! : 0;
+  const scale = format.unit === 1 && step >= 5 && Number.isInteger(step) ? { ...format, decimals: 0 } : format;
   return (
-    <div className="report-plot" role="img" aria-label={lineSummary(items)}>
-      <span className="report-plot__scale">{ticks.map((tick) => <span key={tick}>{chartFigure(tick, format)}</span>)}</span>
+    <div className="report-plot" role="img" aria-label={lineSummary(items, locale)}>
+      <span className="report-plot__scale">{ticks.map((tick) => <span key={tick}>{chartFigure(tick, scale, locale)}</span>)}</span>
       <div className="report-plot__area">
         <span className="report-plot__grid">{ticks.map((tick) => <i key={tick} data-zero={tick === 0 || undefined} />)}</span>
         {children}
       </div>
+      <PeriodLabels items={items} />
     </div>
   );
 }
 
-function PeriodArea({ items, format }: { items: ReportPoint[]; format: FigureFormat }) {
+function PeriodArea({ items, even, format }: { items: ReportPoint[]; even: boolean; format: FigureFormat }) {
+  const locale = useContext(ReportLocale);
   const ticks = axisTicks(items);
   const points = linePoints(items, ticks);
   const line = points.map(({ x, y }) => `${x.toFixed(2)},${y.toFixed(2)}`).join(" ");
   const zero = linePoints([{ label: null, value: 0 }], ticks)[0]?.y ?? 100;
   const width = 100 / Math.max(items.length - 1, 1);
   return (
-    <>
-      <PeriodFrame items={items} format={format} ticks={ticks}>
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-          {points.length > 1 && <polygon points={`${points[0]?.x},${zero} ${line} ${points.at(-1)?.x},${zero}`} />}
-          <polyline points={line} vectorEffect="non-scaling-stroke" />
-          {/* The figure of each period under the pointer, wider than the line. */}
-          {points.map(({ x }, index) => {
-            const item = items[index];
-            return item && (
-              <rect key={item.label} x={x - width / 2} width={width} height="100">
-                <title>{`${pointLabel(item.label, true)}: ${reportNumber(item.value)}`}</title>
-              </rect>
-            );
-          })}
-        </svg>
-      </PeriodFrame>
-      <PeriodLabels items={items} />
-    </>
+    <PeriodFrame items={items} format={format} ticks={ticks}>
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+        {!even && points.length > 1 && <polygon points={`${points[0]?.x},${zero} ${line} ${points.at(-1)?.x},${zero}`} />}
+        <polyline points={line} vectorEffect="non-scaling-stroke" />
+        {/* No length and round ends: a dot whatever the shape of the card. */}
+        {even && points.map(({ x, y }) => <path key={x} d={`M${x} ${y}h0`} vectorEffect="non-scaling-stroke" />)}
+        {/* The figure of each period under the pointer, wider than the line. */}
+        {points.map(({ x }, index) => {
+          const item = items[index];
+          return item && (
+            <rect key={item.label} x={x - width / 2} width={width} height="100">
+              <title>{`${pointLabel(item.label, true)}: ${reportNumber(item.value, locale)}`}</title>
+            </rect>
+          );
+        })}
+      </svg>
+    </PeriodFrame>
   );
 }
 
@@ -646,6 +689,7 @@ function PeriodLabels({ items }: { items: ReportPoint[] }) {
 }
 
 function PeriodColumns({ items, format }: { items: ReportPoint[]; format: FigureFormat }) {
+  const locale = useContext(ReportLocale);
   const labelled = items.length <= LABELLED_COLUMNS;
   const ticks = axisTicks(items);
   const span = (ticks[0] ?? 1) - (ticks.at(-1) ?? 0) || 1;
@@ -653,9 +697,9 @@ function PeriodColumns({ items, format }: { items: ReportPoint[]; format: Figure
   const columns = (
     <ul className="report-columns">
       {items.map((item) => (
-        <li key={item.label ?? "\0"} title={`${pointLabel(item.label, true)}: ${reportNumber(item.value)}`}>
+        <li key={item.label ?? "\0"} title={`${pointLabel(item.label, true)}: ${reportNumber(item.value, locale)}`}>
           <span className="report-columns__track">
-            {labelled && <span className="report-columns__value">{chartFigure(item.value, format)}</span>}
+            {labelled && <span className="report-columns__value">{chartFigure(item.value, format, locale)}</span>}
             <span aria-hidden="true" style={{ "--size": Math.abs(item.value) / (labelled ? largest : span) } as CSSProperties} />
           </span>
           {labelled && <span className="report-columns__label">{pointLabel(item.label, true)}</span>}
@@ -664,15 +708,11 @@ function PeriodColumns({ items, format }: { items: ReportPoint[]; format: Figure
     </ul>
   );
   if (labelled) return columns;
-  return (
-    <>
-      <PeriodFrame items={items} format={format} ticks={ticks}>{columns}</PeriodFrame>
-      <PeriodLabels items={items} />
-    </>
-  );
+  return <PeriodFrame items={items} format={format} ticks={ticks}>{columns}</PeriodFrame>;
 }
 
 function ShareRing({ items }: { items: ReportPoint[] }) {
+  const locale = useContext(ReportLocale);
   const parts = shares(items);
   return (
     <div className="report-share">
@@ -680,7 +720,7 @@ function ShareRing({ items }: { items: ReportPoint[] }) {
         {parts.map(({ item, from, size, percent }) => (
           // A hair of the card shows between two parts.
           <circle key={item.label ?? "\0"} cx="21" cy="21" r="15.915" pathLength="100" strokeDasharray={`${Math.max(size * 100 - 0.8, 0.4)} 100`} strokeDashoffset={-from * 100} transform="rotate(-90 21 21)">
-            <title>{`${pointLabel(item.label, false)}: ${reportNumber(item.value)} (${percent})`}</title>
+            <title>{`${pointLabel(item.label, false)}: ${reportNumber(item.value, locale)} (${percent})`}</title>
           </circle>
         ))}
       </svg>

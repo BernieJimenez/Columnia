@@ -756,14 +756,23 @@ export interface FigureFormat {
 
 type ReportVisualContent =
   | { kind: "header" }
-  /** `change` compares the last two whole periods: «dic 2025: +12 % vs nov». */
-  | { kind: "card"; value: number | null; format: FigureFormat; change: string | null }
+  /** `change` compares the last two whole periods: «dic 2025: +12 % vs nov». `main` is the measure of the page. */
+  | { kind: "card"; value: number | null; format: FigureFormat; change: string | null; main: boolean }
   /** `lowest` is the smallest value of every bar, also of those left out. */
-  | { kind: "bars"; items: ReportPoint[]; moreCount: number; lowest: number; format: FigureFormat }
+  | { kind: "bars"; items: ReportPoint[]; moreCount: number; lowest: number; even: boolean; format: FigureFormat }
   | { kind: "share"; items: ReportPoint[] }
-  | { kind: "columns" | "line"; items: ReportPoint[]; format: FigureFormat }
+  /** Every measure by category, after its name and `share`; `share` is the part of the rows, from 0 to 1. */
+  | { kind: "breakdown"; columns: string[]; rows: { label: string; share: number; values: (number | null)[] }[]; moreCount: number; formats: FigureFormat[] }
+  | { kind: "columns"; items: ReportPoint[]; format: FigureFormat }
+  /** `even`: it hardly changes, so it is a line with its points and not a block. */
+  | { kind: "line"; items: ReportPoint[]; even: boolean; format: FigureFormat }
   | { kind: "slicer"; values: (string | null)[]; moreCount: number }
   | { kind: "table"; columns: string[]; numeric: boolean[]; rows: (string | null)[][] };
+
+/** What the data say of a visual: «Casi igual todos los meses: de 49,94 a 50,01». */
+export type ReportNote =
+  | { kind: "text"; text: string }
+  | { kind: "range"; before: string; from: number; to: number; decimals: number };
 
 /** What of the design a visual shows, so it can be changed on it. */
 export type ReportEdit = "title" | "category" | "date" | "metric";
@@ -774,6 +783,7 @@ export interface ReportVisual {
   title: string;
   /** How it is calculated: «Suma, de mayor a menor». */
   subtitle: string | null;
+  notes: ReportNote[];
   x: number;
   y: number;
   width: number;
@@ -793,6 +803,8 @@ export interface ReportPreview {
   unavailable: string | null;
   /** Columns the summary has no place for. */
   leftOut: string[];
+  /** The region of Windows, whose separators Power BI writes figures with. */
+  locale: string;
   options: ReportOptions;
 }
 

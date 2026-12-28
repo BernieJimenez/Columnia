@@ -1,5 +1,4 @@
-import type { FigureFormat, ReportDesign, ReportMetric, ReportPalette, ReportPoint, ReportTemplate } from "../../bridge";
-import { formatNumber } from "../explore/exploreModel";
+import type { FigureFormat, ReportDesign, ReportMetric, ReportNote, ReportPalette, ReportPoint, ReportTemplate } from "../../bridge";
 
 export const REPORT_TEMPLATES: ReadonlyArray<{ id: ReportTemplate; label: string; description: string }> = [
   { id: "summary", label: "Resumen", description: "Todo lo importante en una sola página." },
@@ -40,15 +39,25 @@ export function pointLabel(label: string | null, period: boolean): string {
 }
 
 /** Whole numbers stay whole; the rest keep two decimals. */
-export function reportNumber(value: number | null): string {
-  return value === null ? "(En blanco)" : formatNumber(value, 2);
+export function reportNumber(value: number | null, locale = "es-ES"): string {
+  return value === null ? "(En blanco)" : value.toLocaleString(locale, { maximumFractionDigits: 2, useGrouping: true });
 }
 
 /** A figure as the chart writes it, here and in Power BI: «591 mil». */
-export function chartFigure(value: number | null, { unit, decimals }: FigureFormat): string {
+export function chartFigure(value: number | null, { unit, decimals }: FigureFormat, locale = "es-ES"): string {
   if (value === null) return "(En blanco)";
-  const text = (value / unit).toLocaleString("es-ES", { minimumFractionDigits: decimals, maximumFractionDigits: decimals, useGrouping: true });
+  const text = (value / unit).toLocaleString(locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals, useGrouping: true });
   return unit === 1 ? text : `${text} ${unit === 1_000 ? "mil" : "mill."}`;
+}
+
+/** The second line of a visual: how it is calculated and what the data say of it. */
+export function secondLine(subtitle: string | null, notes: ReportNote[], locale: string): string | null {
+  const texts = notes.map((note) => {
+    if (note.kind === "text") return note.text;
+    const figure = (value: number) => chartFigure(value, { unit: 1, decimals: note.decimals }, locale);
+    return `${note.before} ${figure(note.from)} a ${figure(note.to)}`;
+  });
+  return [...(subtitle === null ? [] : [subtitle]), ...texts].join(" · ") || null;
 }
 
 /** Where a value falls between the smallest and the largest bar, for its colour. */
@@ -69,11 +78,11 @@ export function shares(items: ReportPoint[]): { item: ReportPoint; from: number;
 }
 
 /** The chart in one sentence, for whoever cannot see the line. */
-export function lineSummary(items: ReportPoint[]): string {
+export function lineSummary(items: ReportPoint[], locale = "es-ES"): string {
   const first = items[0];
   const last = items.at(-1);
   if (!first || !last) return "Sin datos con fecha.";
-  const point = (item: ReportPoint) => `${pointLabel(item.label, true)}: ${reportNumber(item.value)}`;
+  const point = (item: ReportPoint) => `${pointLabel(item.label, true)}: ${reportNumber(item.value, locale)}`;
   if (items.length === 1) return `${point(first)}.`;
   const highest = items.reduce((best, item) => item.value > best.value ? item : best);
   const lowest = items.reduce((best, item) => item.value < best.value ? item : best);

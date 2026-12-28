@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as bridge from "../../bridge";
 import type { ReportDesign, ReportPreview, ReportRequest, ReportVisual } from "../../bridge";
 import { ReportDesigner } from "./ReportDesigner";
-import { axisTicks, chartFigure, designLabel, intensity, linePoints, lineSummary, pointLabel, reportNumber, spreadIndexes } from "./reportModel";
+import { axisTicks, chartFigure, designLabel, intensity, linePoints, lineSummary, pointLabel, reportNumber, secondLine, spreadIndexes } from "./reportModel";
 
 afterEach(() => {
   cleanup();
@@ -22,18 +22,18 @@ const design: ReportDesign = {
   palette: "green",
 };
 
-const box = { x: 0, y: 0, width: 400, height: 300, subtitle: null, column: null, edits: [] };
+const box = { x: 0, y: 0, width: 400, height: 300, subtitle: null, notes: [], column: null, edits: [] };
 const exact = { unit: 1, decimals: 0 };
 const visuals: ReportVisual[] = [
   { ...box, id: "v0", edits: ["title"], title: "Resumen", subtitle: "Total por mes y ciudad", content: { kind: "header" } },
-  { ...box, id: "v1", title: "Filas", subtitle: "Número de filas", content: { kind: "card", value: 12000, format: exact, change: "dic 2025: +12 % vs nov" } },
-  { ...box, id: "v2", column: "ciudad", edits: ["category", "metric"], title: "Total por ciudad", subtitle: "Suma, de mayor a menor", content: { kind: "bars", items: [{ label: "Cali", value: 30 }, { label: null, value: -15 }], moreCount: 4, lowest: -60, format: exact } },
+  { ...box, id: "v1", title: "Filas", subtitle: "Número de filas", content: { kind: "card", value: 12000, format: exact, change: "dic 2025: +12 % vs nov", main: false } },
+  { ...box, id: "v2", column: "ciudad", edits: ["category", "metric"], title: "Total por ciudad", subtitle: "Suma, de mayor a menor", content: { kind: "bars", items: [{ label: "Cali", value: 30 }, { label: null, value: -15 }], moreCount: 4, lowest: -60, even: false, format: exact } },
   { ...box, id: "v3", title: "Total por trimestre", content: { kind: "columns", items: [{ label: "2025 T1", value: 7.5 }], format: { unit: 1, decimals: 2 } } },
-  { ...box, id: "v4", edits: ["date", "metric"], title: "Total por mes", content: { kind: "line", items: [{ label: "2025-01", value: 10 }, { label: "2025-02", value: 40 }, { label: "2025-03", value: 20 }], format: exact } },
+  { ...box, id: "v4", edits: ["date", "metric"], title: "Total por mes", content: { kind: "line", items: [{ label: "2025-01", value: 10 }, { label: "2025-02", value: 40 }, { label: "2025-03", value: 20 }], even: false, format: exact } },
   { ...box, id: "v5", title: "Ciudad", content: { kind: "slicer", values: [null, "Cali"], moreCount: 1 } },
   { ...box, id: "v6", title: "Zona", height: 88, content: { kind: "slicer", values: ["A"], moreCount: 0 } },
   { ...box, id: "v7", title: "Detalle", content: { kind: "table", columns: ["ciudad", "total"], numeric: [false, true], rows: [["Cali", "30"], [null, "2"]] } },
-  { ...box, id: "v8", title: "Vacío", content: { kind: "bars", items: [], moreCount: 0, lowest: 0, format: exact } },
+  { ...box, id: "v8", title: "Vacío", content: { kind: "bars", items: [], moreCount: 0, lowest: 0, even: false, format: exact } },
   { ...box, id: "v9", title: "Total por canal", content: { kind: "share", items: [{ label: "Tienda", value: 60 }, { label: "Web", value: 30 }, { label: null, value: 10 }] } },
   { ...box, id: "v10", title: "Total por año", content: { kind: "columns", items: Array.from({ length: 12 }, (_, index) => ({ label: `${2010 + index}`, value: 20_000 + index })), format: { unit: 1_000, decimals: 0 } } },
 ];
@@ -59,6 +59,7 @@ function answer(request: ReportRequest): ReportPreview {
     visuals,
     unavailable: null,
     leftOut: ["id", "correo"],
+    locale: "es-ES",
     options,
   };
 }
@@ -75,6 +76,40 @@ function open(current: ReportDesign | null = null) {
 }
 
 describe("ReportDesigner", () => {
+  it("enseña los promedios casi iguales en una tabla y con los números de Power BI", async () => {
+    const even: ReportVisual[] = [
+      { ...box, id: "v1", title: "Uso de CPU promedio", notes: [{ kind: "range", before: "De", from: 0, to: 1000, decimals: 0 }], content: { kind: "card", value: 49.96, format: { unit: 1, decimals: 2 }, change: null, main: true } },
+      { ...box, id: "v2", title: "Uso de CPU promedio por mes", content: { kind: "line", items: [{ label: "2025-01", value: 50 }, { label: "2025-02", value: 49.9 }], even: true, format: { unit: 1, decimals: 2 } } },
+      {
+        ...box, id: "v3", title: "Por prioridad", notes: [{ kind: "text", text: "Sin este dato: 10 % de las filas" }],
+        content: { kind: "breakdown", columns: ["Prioridad", "% de filas", "Uso de CPU"], rows: [{ label: "alta", share: 0.6, values: [49.96] }, { label: "baja", share: 0.4, values: [null] }], moreCount: 2, formats: [{ unit: 1, decimals: 2 }] },
+      },
+    ];
+    vi.spyOn(bridge, "getReportPreview").mockImplementation(async (request) => ({ ...answer(request), visuals: even, locale: "es-DO" }));
+    open();
+
+    const card = await findFigure("Uso de CPU promedio");
+    expect(card).toHaveAttribute("data-main");
+    expect(within(card).getByText("De 0 a 1,000")).toBeInTheDocument();
+    expect(within(card).getByText("49.96")).toBeInTheDocument();
+    // A level line with its points and a scale without idle decimals, not a block.
+    const line = figure("Uso de CPU promedio por mes");
+    expect(line.querySelector("polygon")).toBeNull();
+    expect(line.querySelectorAll("svg path")).toHaveLength(2);
+    expect(within(line).getByText("60")).toBeInTheDocument();
+    const table = within(figure("Por prioridad"));
+    expect(table.getByText("Sin este dato: 10 % de las filas")).toBeInTheDocument();
+    expect(table.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Prioridad", "% de filas", "Uso de CPU"]);
+    expect(table.getAllByRole("row").slice(1).map((row) => row.textContent)).toEqual(["alta60 %49.96", "baja40 %"]);
+    expect(table.getByText("Y 2 más en Power BI")).toBeInTheDocument();
+  });
+
+  it("une en una línea cómo se calcula y lo que dicen los datos", () => {
+    const notes = [{ kind: "range", before: "Casi igual: de", from: 49.94, to: 50.01, decimals: 2 }, { kind: "text", text: "Sin este dato: 3 % de las filas" }] as const;
+    expect(secondLine("Promedio, de mayor a menor", [...notes], "es-ES")).toBe("Promedio, de mayor a menor · Casi igual: de 49,94 a 50,01 · Sin este dato: 3 % de las filas");
+    expect(secondLine(null, [], "es-ES")).toBeNull();
+  });
+
   it("propone el Resumen, dibuja los datos y entrega el diseño que se ve", async () => {
     const preview = vi.spyOn(bridge, "getReportPreview").mockImplementation(async (request) => answer(request));
     const { onUse, onClose } = open();

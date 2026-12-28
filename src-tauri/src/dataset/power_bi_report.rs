@@ -6,8 +6,10 @@
 use super::report_words::{split, words};
 use super::*;
 use chrono::Datelike;
-use std::collections::BTreeMap;
+use std::cell::{OnceCell, RefCell};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
+use std::rc::Rc;
 
 const PAGE_WIDTH: u32 = 1280;
 const PAGE_HEIGHT: u32 = 720;
@@ -127,7 +129,16 @@ const PREVIEW_BARS: usize = 8;
 /// The ones that fit in a card lower than this.
 const PREVIEW_BARS_LOW: usize = 5;
 const LOW_CARD: u32 = 280;
+/// Lines of a comparison table that fit in a low card.
+const PREVIEW_BREAKDOWN: usize = 5;
 const PREVIEW_ROWS: usize = 14;
+/// Averages closer than this, relative to the largest, look the same drawn
+/// from zero: a chart of them says nothing, and one cut to its range would lie.
+const EVEN: f64 = 0.05;
+/// Columns by period that still read as columns.
+const MAX_PERIOD_COLUMNS: usize = 24;
+/// Below this width a second line holds one note.
+const NARROW_CARD: u32 = 500;
 const PREVIEW_SLICER_VALUES: usize = 6;
 /// Filter as a drop-down list: its name and one line.
 const SLICER_HEIGHT: u32 = 92;
@@ -265,6 +276,8 @@ pub struct ReportPreview {
     unavailable: Option<&'static str>,
     /// Columns the summary has no place for, so nobody takes it for everything.
     left_out: Vec<String>,
+    /// The region whose separators Power BI writes figures with.
+    locale: String,
     options: ReportOptions,
 }
 
@@ -299,6 +312,8 @@ struct ReportVisual {
     title: String,
     /// How it is calculated: «Suma, de mayor a menor».
     subtitle: Option<String>,
+    /// What the data say of it: «Casi igual todos los meses: de 49,94 a 50,01».
+    notes: Vec<ShownNote>,
     x: u32,
     y: u32,
     width: u32,
@@ -322,6 +337,8 @@ enum VisualContent {
         format: FigureFormat,
         /// «dic 2025: +12 % vs nov», when two whole periods can be compared.
         change: Option<String>,
+        /// The figure of the page's measure, on a card of its colour.
+        main: bool,
     },
     Bars {
         items: Vec<ReportPoint>,
@@ -329,10 +346,19 @@ enum VisualContent {
         /// Smallest value of every bar, also of the ones left out: it is the
         /// light end of the colour scale.
         lowest: f64,
+        /// All about the same: one colour, or the scale would tell them apart.
+        even: bool,
         format: FigureFormat,
     },
     Share {
         items: Vec<ReportPoint>,
+    },
+    /// Every measure of the page by category, with the part of the rows.
+    Breakdown {
+        columns: Vec<String>,
+        rows: Vec<BreakdownRow>,
+        more_count: usize,
+        formats: Vec<FigureFormat>,
     },
     Columns {
         items: Vec<ReportPoint>,
@@ -340,6 +366,8 @@ enum VisualContent {
     },
     Line {
         items: Vec<ReportPoint>,
+        /// Hardly changes: a line with its points, not a solid block.
+        even: bool,
         format: FigureFormat,
     },
     Slicer {
@@ -351,6 +379,31 @@ enum VisualContent {
         /// Whether each column holds numbers, which read aligned to the right.
         numeric: Vec<bool>,
         rows: Vec<Vec<Option<String>>>,
+    },
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BreakdownRow {
+    label: String,
+    /// Part of the rows, from 0 to 1.
+    share: f64,
+    values: Vec<Option<f64>>,
+}
+
+/// A note as the preview writes it, with the numbers apart for its language.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum ShownNote {
+    Text {
+        text: String,
+    },
+    /// «De 0 a 100».
+    Range {
+        before: String,
+        from: f64,
+        to: f64,
+        decimals: u8,
     },
 }
 
@@ -432,6 +485,15 @@ impl Period {
         }
     }
 
+    fn plural(self) -> &'static str {
+        match self {
+            Self::Day => "días",
+            Self::Month => "meses",
+            Self::Quarter => "trimestres",
+            Self::Year => "años",
+        }
+    }
+
     fn of(self, date: NaiveDate) -> String {
         match self {
             Self::Day => date.format("%Y-%m-%d").to_string(),
@@ -448,6 +510,8 @@ enum Measure {
     Distinct(String),
     Sum(String),
     Average(String),
+    /// Part of the rows with each value of a column.
+    Portion(String),
 }
 
 impl Measure {
@@ -458,6 +522,15 @@ impl Measure {
             Self::Distinct(column) => format!("Valores distintos de {column}"),
             Self::Sum(column) => format!("Suma de {column}"),
             Self::Average(column) => format!("Promedio de {column}"),
+            Self::Portion(column) => format!("Parte de las filas por {column}"),
+        }
+    }
+
+    /// The name over a narrow column, where every figure is an average.
+    fn heading(&self) -> String {
+        match self {
+            Self::Average(column) => sentence_case(column),
+            _ => self.title(),
         }
     }
 
@@ -468,6 +541,7 @@ impl Measure {
             Self::Distinct(column) => format!("{} (distintos)", sentence_case(column)),
             Self::Sum(column) => sentence_case(column),
             Self::Average(column) => format!("{} promedio", sentence_case(column)),
+            Self::Portion(_) => "% de filas".to_owned(),
         }
     }
 
@@ -487,6 +561,7 @@ impl Measure {
             Self::Distinct(_) => "Valores distintos",
             Self::Sum(_) => "Suma",
             Self::Average(_) => "Promedio",
+            Self::Portion(_) => "Parte de las filas",
         }
     }
 }
@@ -563,20 +638,18 @@ impl Change {
         }
     }
 
-    /// The comparison as the card writes it. `None` when a percentage would say
+    /// The whole percentage between both periods. `None` when it would say
     /// nothing: no figure, a base that is not positive or a jump of ten times.
-    fn text(&self, plan: &LazyFrame, measure: &Measure) -> Result<Option<String>, String> {
+    fn percent(&self, figures: &Figures, measure: &Measure) -> Result<Option<i64>, String> {
+        let days = figures.days(&self.date)?;
         let between = |from: NaiveDate, to: NaiveDate| {
-            let day = days(&self.date);
-            let rows = plan.clone().filter(
-                day.clone()
-                    .gt_eq(lit(day_number(from)))
-                    .and(day.lt(lit(day_number(to)))),
-            );
-            card_value(&rows, measure)
+            let within = days
+                .iter()
+                .filter(|group| group.day.is_some_and(|day| from <= day && day < to));
+            figures.total(within.map(|group| &group.tallies), measure)
         };
-        let current = between(self.start, self.end)?;
-        let base = between(self.previous, self.start)?;
+        let current = between(self.start, self.end);
+        let base = between(self.previous, self.start);
         let (Some(current), Some(base)) = (current, base) else {
             return Ok(None);
         };
@@ -585,15 +658,18 @@ impl Change {
             return Ok(None);
         }
         let percent = ((current / base - 1.0) * 100.0).round();
-        if percent.abs() >= 1_000.0 {
-            return Ok(None);
-        }
+        Ok((percent.abs() < 1_000.0).then_some(percent as i64))
+    }
+
+    /// The comparison as the card writes it.
+    fn text(&self, figures: &Figures, measure: &Measure) -> Result<Option<String>, String> {
         let (before, after) = self.words();
-        let percent = match percent as i64 {
-            0 => "0".to_owned(),
-            percent => format!("{percent:+}"),
-        };
-        Ok(Some(format!("{before}{percent} %{after}")))
+        Ok(self
+            .percent(figures, measure)?
+            .map(|percent| match percent {
+                0 => format!("{before}0 %{after}"),
+                percent => format!("{before}{percent:+} %{after}"),
+            }))
     }
 
     /// The same text as a DAX measure, so it follows the filters of the page.
@@ -617,21 +693,52 @@ impl Change {
     }
 }
 
-fn day_number(date: NaiveDate) -> i32 {
-    date.signed_duration_since(NaiveDate::default()).num_days() as i32
+/// Every day a date column holds.
+fn unique_days(figures: &Figures, date: &str) -> Result<Vec<NaiveDate>, String> {
+    let days = figures.days(date)?;
+    Ok(days.iter().filter_map(|group| group.day).collect())
+}
+
+/// First day after the data. A figure a month, dated on the first day, stands
+/// for the whole month.
+fn covered_until(dates: &[NaiveDate]) -> Option<NaiveDate> {
+    let last = dates.iter().max()?;
+    if dates.iter().all(|date| date.day() == 1) {
+        let yearly = dates.iter().all(|date| date.month() == 1);
+        last.checked_add_months(chrono::Months::new(if yearly { 12 } else { 1 }))
+    } else {
+        last.succ_opt()
+    }
+}
+
+/// «jul 2023 solo llega al día 1»: a period cut short looks like a fall.
+fn cut_short(figures: &Figures, date: &str, period: Period) -> Result<Option<String>, String> {
+    let dates = unique_days(figures, date)?;
+    let text = || {
+        let last = *dates.iter().max()?;
+        let (month, length) = match period {
+            Period::Day => return None,
+            Period::Month => (last.month(), 1),
+            Period::Quarter => (last.month0() / 3 * 3 + 1, 3),
+            Period::Year => (1, 12),
+        };
+        let start = NaiveDate::from_ymd_opt(last.year(), month, 1)?;
+        let end = start.checked_add_months(chrono::Months::new(length))?;
+        let short = MONTHS[last.month0() as usize];
+        let days = |from: NaiveDate, to: NaiveDate| to.signed_duration_since(from).num_days();
+        let missing = days(covered_until(&dates)?, end);
+        // The last day of a month without sales changes nothing.
+        (missing * 10 > days(start, end)).then(|| match period {
+            Period::Month => format!("{short} {} solo llega al día {}", last.year(), last.day()),
+            _ => format!("{} solo llega al {} {short}", period.of(last), last.day()),
+        })
+    };
+    Ok(text())
 }
 
 /// The last two whole periods with dates, if the data reach that far back.
-fn last_change(plan: &LazyFrame, date: &str, period: Period) -> Result<Option<Change>, String> {
-    let frame = collect(plan.clone().select([days(date).unique().alias("day")]))?;
-    let dates = frame
-        .column("day")
-        .and_then(|column| column.i32().cloned())
-        .map_err(|error| format!("No se pudo leer la columna '{date}': {error}"))?
-        .iter()
-        .flatten()
-        .filter_map(date_of)
-        .collect::<Vec<_>>();
+fn last_change(figures: &Figures, date: &str, period: Period) -> Result<Option<Change>, String> {
+    let dates = unique_days(figures, date)?;
     let (Some(first), Some(last)) = (dates.iter().min(), dates.iter().max()) else {
         return Ok(None);
     };
@@ -641,13 +748,7 @@ fn last_change(plan: &LazyFrame, date: &str, period: Period) -> Result<Option<Ch
         let month = if yearly { 1 } else { date.month() };
         NaiveDate::from_ymd_opt(date.year(), month, 1)
     };
-    // A figure a month, dated on the first day, stands for the whole month.
-    let covered = if dates.iter().all(|date| date.day() == 1) {
-        let yearly = dates.iter().all(|date| date.month() == 1);
-        last.checked_add_months(chrono::Months::new(if yearly { 12 } else { 1 }))
-    } else {
-        last.succ_opt()
-    };
+    let covered = covered_until(&dates);
     let change = || {
         let mut start = start_of(*last)?;
         let mut end = start.checked_add_months(step)?;
@@ -677,10 +778,17 @@ enum PlannedContent {
     Card {
         measure: Measure,
         change: Option<Change>,
+        main: bool,
     },
     Bars {
         column: String,
         measure: Measure,
+        even: bool,
+    },
+    /// Every measure by category, when a chart of one would show equal bars.
+    Breakdown {
+        column: String,
+        measures: Vec<Measure>,
     },
     /// Parts of a whole, as a ring.
     Share {
@@ -697,9 +805,79 @@ enum PlannedContent {
         date: String,
         period: Period,
         measure: Measure,
+        even: bool,
     },
     Slicer(String),
     Table(Vec<String>),
+}
+
+/// What the data say of a visual, in its second line. In Power BI it is a
+/// measure, so it stays true when the page is filtered.
+#[derive(Clone, Debug, PartialEq)]
+enum Note {
+    /// «De 0 a 100»: the smallest and the largest value of a column.
+    Range { column: String, from: f64, to: f64 },
+    /// «Casi igual todos los meses: de 49,94 a 50,01».
+    Even { from: f64, to: f64 },
+    /// «jul 2023 solo llega al día 1».
+    CutShort(String),
+    /// «Sin este dato: 10 % de las filas»: what the chart leaves out.
+    Missing { share: f64 },
+}
+
+fn range_decimals(from: f64, to: f64) -> u8 {
+    if to - from >= 10.0 {
+        0
+    } else {
+        FigureFormat::full([from, to].into_iter()).decimals
+    }
+}
+
+impl Note {
+    fn shown(&self, content: &PlannedContent) -> ShownNote {
+        match self {
+            Self::Range { from, to, .. } => ShownNote::Range {
+                before: "De".to_owned(),
+                from: *from,
+                to: *to,
+                decimals: range_decimals(*from, *to),
+            },
+            Self::Even { from, to } => ShownNote::Range {
+                before: content.even_words(),
+                from: *from,
+                to: *to,
+                decimals: FigureFormat::full([*from, *to].into_iter()).decimals,
+            },
+            Self::CutShort(text) => ShownNote::Text { text: text.clone() },
+            Self::Missing { share } => {
+                let part = match (share * 100.0).round() as i64 {
+                    0 => "menos del 1".to_owned(),
+                    percent => percent.to_string(),
+                };
+                ShownNote::Text {
+                    text: format!("{} {part} % de las filas", content.missing_words()),
+                }
+            }
+        }
+    }
+}
+
+impl PlannedContent {
+    fn even_words(&self) -> String {
+        match self {
+            Self::Line { period, .. } | Self::Columns { period, .. } => {
+                format!("Casi igual todos los {}: de", period.plural())
+            }
+            _ => "Casi igual: de".to_owned(),
+        }
+    }
+
+    fn missing_words(&self) -> &'static str {
+        match self {
+            Self::Line { .. } | Self::Columns { .. } => "Sin fecha:",
+            _ => "Sin este dato:",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -710,6 +888,7 @@ struct PlannedVisual {
     height: u32,
     /// The title says it all: no second line, which leaves room for the data.
     single_title: bool,
+    notes: Vec<Note>,
     content: PlannedContent,
 }
 
@@ -719,10 +898,13 @@ impl PlannedVisual {
             PlannedContent::Header { title, .. } => title.clone(),
             PlannedContent::Card { measure, .. } if self.single_title => measure.card_title(),
             PlannedContent::Card { measure, .. } => measure.title(),
-            PlannedContent::Bars { column, measure }
+            PlannedContent::Bars {
+                column, measure, ..
+            }
             | PlannedContent::Share { column, measure } => {
                 format!("{} por {}", measure.title(), in_sentence(column))
             }
+            PlannedContent::Breakdown { column, .. } => format!("Por {}", in_sentence(column)),
             PlannedContent::Columns {
                 period, measure, ..
             }
@@ -753,7 +935,9 @@ impl PlannedVisual {
                 period, measure, ..
             } => format!("{} de cada {}", measure.calculation(), period.label()),
             PlannedContent::Table(_) => "En el orden del archivo".to_owned(),
-            PlannedContent::Slicer(_) | PlannedContent::Share { .. } => return None,
+            PlannedContent::Slicer(_)
+            | PlannedContent::Share { .. }
+            | PlannedContent::Breakdown { .. } => return None,
         })
     }
 
@@ -761,6 +945,7 @@ impl PlannedVisual {
         match &self.content {
             PlannedContent::Bars { column, .. }
             | PlannedContent::Share { column, .. }
+            | PlannedContent::Breakdown { column, .. }
             | PlannedContent::Slicer(column) => Some(column),
             _ => None,
         }
@@ -772,6 +957,9 @@ impl PlannedVisual {
             PlannedContent::Header { .. } => return vec![ReportEdit::Title],
             PlannedContent::Table(_) => return Vec::new(),
             PlannedContent::Slicer(_) => return vec![ReportEdit::Category],
+            PlannedContent::Breakdown { .. } => {
+                return vec![ReportEdit::Category, ReportEdit::Metric]
+            }
             PlannedContent::Card { measure, .. } => (None, measure),
             PlannedContent::Bars { measure, .. } | PlannedContent::Share { measure, .. } => {
                 (Some(ReportEdit::Category), measure)
@@ -784,7 +972,7 @@ impl PlannedVisual {
         let main = match measure {
             Measure::Rows => *metric == ReportMetric::Rows,
             Measure::Sum(column) | Measure::Average(column) => metric.column() == Some(column),
-            Measure::Distinct(_) => false,
+            Measure::Distinct(_) | Measure::Portion(_) => false,
         };
         place
             .into_iter()
@@ -813,34 +1001,24 @@ fn category_key(column: &str) -> Expr {
 }
 
 /// First and last day of a date column; `None` when it has no dates.
-fn date_bounds(plan: &LazyFrame, column: &str) -> Result<Option<(i32, i32)>, String> {
-    let frame = collect(plan.clone().select([
-        days(column).min().alias("first"),
-        days(column).max().alias("last"),
-    ]))?;
-    let day = |name: &str| {
-        frame
-            .column(name)
-            .ok()
-            .and_then(|column| column.i32().ok())
-            .and_then(|column| column.get(0))
-    };
-    Ok(day("first").zip(day("last")))
+fn date_bounds(figures: &Figures, column: &str) -> Result<Option<(NaiveDate, NaiveDate)>, String> {
+    let days = unique_days(figures, column)?;
+    Ok(days.iter().min().copied().zip(days.iter().max().copied()))
 }
 
-fn line_period((first, last): (i32, i32)) -> Period {
-    match last - first {
+fn line_period((first, last): (NaiveDate, NaiveDate)) -> Period {
+    match last.signed_duration_since(first).num_days() {
         ..=92 => Period::Day,
         93..=1_830 => Period::Month,
         _ => Period::Year,
     }
 }
 
-/// The visuals of a design, in reading order. Only the date range is read.
+/// The visuals of a design, in reading order.
 ///
 /// The inner error is what the template lacks to be drawn with these data.
 fn plan_visuals(
-    plan: &LazyFrame,
+    figures: &Figures,
     design: &ReportDesign,
 ) -> Result<Result<Vec<PlannedVisual>, &'static str>, String> {
     let measure = Measure::from(&design.metric);
@@ -852,21 +1030,26 @@ fn plan_visuals(
             width,
             height,
             single_title: design.template == ReportTemplate::Summary,
+            notes: Vec::new(),
             content,
         });
     };
     let bars = |column: &String| PlannedContent::Bars {
         column: column.clone(),
         measure: measure.clone(),
+        even: false,
     };
     let period = match design.date.as_deref() {
-        Some(date) => date_bounds(plan, date)?.map(|bounds| (date.to_owned(), line_period(bounds))),
+        Some(date) => {
+            date_bounds(figures, date)?.map(|bounds| (date.to_owned(), line_period(bounds)))
+        }
         None => None,
     };
     let line = period.as_ref().map(|(date, period)| PlannedContent::Line {
         date: date.clone(),
         period: *period,
         measure: measure.clone(),
+        even: false,
     });
     let half = (INNER_WIDTH - GAP) / 2;
     let covered = {
@@ -897,20 +1080,57 @@ fn plan_visuals(
     match design.template {
         ReportTemplate::Summary => {
             let change = match &period {
-                Some((date, period)) => last_change(plan, date, *period)?,
+                Some((date, period)) => last_change(figures, date, *period)?,
                 None => None,
             };
-            // The comparison takes a line of its own.
-            let card_height = if change.is_some() { 108 } else { 96 };
-            let cards = summary_cards(design);
-            for (x, width, measure) in shared_row(vec![1; cards.len()], cards) {
-                let change = change
+            let measures = summary_cards(design);
+            let main = measures.iter().position(|card| match card {
+                Measure::Sum(column) | Measure::Average(column) => {
+                    design.metric.column() == Some(column)
+                }
+                _ => design.metric == ReportMetric::Rows,
+            });
+            let mut cards = Vec::new();
+            for (index, measure) in measures.into_iter().enumerate() {
+                let mut change = change
                     .clone()
                     .filter(|_| !matches!(measure, Measure::Distinct(_)));
-                let card = PlannedContent::Card { measure, change };
+                // «0 % vs may» under an average says less than its range.
+                if let (Measure::Average(_), Some(known)) = (&measure, &change) {
+                    if matches!(known.percent(figures, &measure)?, None | Some(0)) {
+                        change = None;
+                    }
+                }
+                cards.push(PlannedContent::Card {
+                    measure,
+                    change,
+                    main: main == Some(index),
+                });
+            }
+            // The second line of a figure takes a line of its own.
+            let two_lines = cards.iter().any(|card| {
+                matches!(
+                    card,
+                    PlannedContent::Card {
+                        change: Some(_),
+                        ..
+                    } | PlannedContent::Card {
+                        measure: Measure::Average(_),
+                        ..
+                    }
+                )
+            });
+            let card_height = if two_lines { 108 } else { 96 };
+            for (x, width, card) in shared_row(vec![1; cards.len()], cards) {
                 place(x, 0, width, card_height, card);
             }
-            let rows = summary_charts(design, line, period.as_ref());
+            let rows = summary_charts(figures, design, line, period.as_ref())?;
+            // One table is left with the averages the ring does not tell.
+            let tables = rows
+                .iter()
+                .flat_map(|(_, charts)| charts)
+                .filter(|chart| matches!(chart, PlannedContent::Breakdown { .. }))
+                .count();
             let top = card_height + GAP;
             let count = rows.len() as u32;
             let mut ring = false;
@@ -919,13 +1139,22 @@ fn plan_visuals(
                 let y = top + index as u32 * (height + GAP);
                 for (x, width, mut chart) in shared_row(weights, charts) {
                     // One ring a page, where the parts of a whole are few.
-                    if let PlannedContent::Bars { column, measure } = &chart {
-                        if !ring && width <= MAX_SHARE_WIDTH && is_share(plan, column, measure)? {
+                    let parts = match &chart {
+                        PlannedContent::Bars {
+                            column, measure, ..
+                        } => Some((column.clone(), measure.clone())),
+                        PlannedContent::Breakdown { column, .. } if tables > 1 => {
+                            Some((column.clone(), Measure::Rows))
+                        }
+                        _ => None,
+                    };
+                    if let Some((column, measure)) = parts {
+                        if !ring
+                            && width <= MAX_SHARE_WIDTH
+                            && is_share(figures, &column, &measure)?
+                        {
                             ring = true;
-                            chart = PlannedContent::Share {
-                                column: column.clone(),
-                                measure: measure.clone(),
-                            };
+                            chart = PlannedContent::Share { column, measure };
                         }
                     }
                     place(x, y, width, height, chart);
@@ -1024,6 +1253,9 @@ fn plan_visuals(
             }
         }
     };
+    for visual in &mut visuals {
+        annotate(figures, visual)?;
+    }
     visuals.insert(
         0,
         PlannedVisual {
@@ -1032,6 +1264,7 @@ fn plan_visuals(
             width: PAGE_WIDTH,
             height: HEADER_HEIGHT,
             single_title: false,
+            notes: Vec::new(),
             content: PlannedContent::Header {
                 title: heading,
                 detail,
@@ -1039,6 +1272,124 @@ fn plan_visuals(
         },
     );
     Ok(Ok(visuals))
+}
+
+/// The smallest and largest figure when they are about the same. Only averages:
+/// equal parts of a total are what a chart of parts is there to show.
+fn even_range(points: &[ReportPoint], measure: &Measure) -> Option<(f64, f64)> {
+    if !matches!(measure, Measure::Average(_)) || points.len() < 2 {
+        return None;
+    }
+    let values = || points.iter().map(|point| point.value);
+    let from = values().fold(f64::INFINITY, f64::min);
+    let to = values().fold(f64::NEG_INFINITY, f64::max);
+    (to - from <= EVEN * from.abs().max(to.abs())).then_some((from, to))
+}
+
+/// Part of the rows without a value, if there is any.
+fn missing_share<'t>(groups: impl Iterator<Item = (bool, &'t Vec<Tally>)>) -> Option<f64> {
+    let (mut rows, mut missing) = (0, 0);
+    for (empty, tallies) in groups {
+        rows += tallies[0].rows;
+        missing += if empty { tallies[0].rows } else { 0 };
+    }
+    (missing > 0).then(|| missing as f64 / rows as f64)
+}
+
+fn without_category(figures: &Figures, column: &str) -> Result<Option<f64>, String> {
+    let groups = figures.categories(column)?;
+    Ok(missing_share(
+        groups
+            .iter()
+            .map(|group| (group.label.is_none(), &group.tallies)),
+    ))
+}
+
+fn without_date(figures: &Figures, date: &str) -> Result<Option<f64>, String> {
+    let groups = figures.days(date)?;
+    Ok(missing_share(
+        groups
+            .iter()
+            .map(|group| (group.day.is_none(), &group.tallies)),
+    ))
+}
+
+/// Reads what the second line of a visual says of its data.
+fn annotate(figures: &Figures, visual: &mut PlannedVisual) -> Result<(), String> {
+    let mut notes = Vec::new();
+    let mut without = None;
+    match &mut visual.content {
+        PlannedContent::Card {
+            measure: Measure::Average(column),
+            change: None,
+            ..
+        } if visual.single_title => {
+            let number = col(column.as_str()).cast(DataType::Float64);
+            let frame = collect(
+                figures
+                    .plan
+                    .clone()
+                    .select([number.clone().min().alias("from"), number.max().alias("to")]),
+            )?;
+            let read = |name: &str| frame.column(name).ok()?.f64().ok()?.get(0);
+            if let Some((from, to)) = read("from").zip(read("to")) {
+                notes.push(Note::Range {
+                    column: column.clone(),
+                    from,
+                    to,
+                });
+            }
+        }
+        PlannedContent::Bars {
+            column,
+            measure,
+            even,
+        } => {
+            if let Some((from, to)) = even_range(&by_category(figures, column, measure)?, measure) {
+                *even = true;
+                notes.push(Note::Even { from, to });
+            }
+            without = without_category(figures, column)?;
+        }
+        PlannedContent::Share { column, .. } | PlannedContent::Breakdown { column, .. } => {
+            without = without_category(figures, column)?;
+        }
+        PlannedContent::Line {
+            date,
+            period,
+            measure,
+            even,
+        } => {
+            let points = by_period(figures, date, *period, measure)?;
+            if let Some((from, to)) = even_range(&points, measure) {
+                *even = true;
+                notes.push(Note::Even { from, to });
+            }
+            if matches!(measure, Measure::Rows | Measure::Sum(_)) {
+                notes.extend(cut_short(figures, date, *period)?.map(Note::CutShort));
+            }
+            without = without_date(figures, date)?;
+        }
+        PlannedContent::Columns {
+            date,
+            period,
+            measure,
+        } => {
+            let points = by_period(figures, date, *period, measure)?;
+            notes.extend(even_range(&points, measure).map(|(from, to)| Note::Even { from, to }));
+            if matches!(measure, Measure::Rows | Measure::Sum(_)) {
+                notes.extend(cut_short(figures, date, *period)?.map(Note::CutShort));
+            }
+            without = without_date(figures, date)?;
+        }
+        _ => {}
+    }
+    notes.extend(without.map(|share| Note::Missing { share }));
+    if visual.width < NARROW_CARD {
+        notes.truncate(1);
+    }
+    visual.notes = notes;
+    Ok(())
 }
 
 /// The boxes of a row: each takes its share of the width, on the same columns.
@@ -1085,15 +1436,23 @@ fn summary_cards(design: &ReportDesign) -> Vec<Measure> {
     cards
 }
 
+/// The share of the width of each chart of a row, and the charts.
+type ChartRow = (Vec<u32>, Vec<PlannedContent>);
+
 /// The charts of the summary by rows, with the share of the width of each one.
 ///
 /// First the main measure over time and by every category; the other measures
 /// take the places left, so a dataset with few columns still fills the page.
+///
+/// Averages that hardly change make equal bars and a solid block. Then each
+/// category gets a table with every measure, and the wide place goes to the
+/// rows of each period, which do say something.
 fn summary_charts(
+    figures: &Figures,
     design: &ReportDesign,
-    line: Option<PlannedContent>,
+    mut line: Option<PlannedContent>,
     period: Option<&(String, Period)>,
-) -> Vec<(Vec<u32>, Vec<PlannedContent>)> {
+) -> Result<Vec<ChartRow>, String> {
     let by = |measure: &Measure| {
         let measure = measure.clone();
         design
@@ -1102,22 +1461,68 @@ fn summary_charts(
             .map(move |column| PlannedContent::Bars {
                 column: column.clone(),
                 measure: measure.clone(),
+                even: false,
             })
     };
+    let main = Measure::from(&design.metric);
     let others = design.other_metrics.iter().map(Measure::from);
     let others = others.collect::<Vec<_>>();
-    let mut charts = by(&Measure::from(&design.metric)).collect::<Vec<_>>();
+    let mut charts = by(&main).collect::<Vec<_>>();
+    // With four categories every other place is taken.
+    if let Some((date, period)) = period.filter(|_| charts.len() < 4) {
+        let points = by_period(figures, date, *period, &main)?;
+        if even_range(&points, &main).is_some() {
+            let rows = if *period == Period::Day || points.len() > MAX_PERIOD_COLUMNS {
+                PlannedContent::Line {
+                    date: date.clone(),
+                    period: *period,
+                    measure: Measure::Rows,
+                    even: false,
+                }
+            } else {
+                PlannedContent::Columns {
+                    date: date.clone(),
+                    period: *period,
+                    measure: Measure::Rows,
+                }
+            };
+            charts.extend(line.replace(rows));
+        }
+    }
     if let Some((date, period)) = period {
         charts.extend(others.iter().map(|measure| PlannedContent::Line {
             date: date.clone(),
             period: *period,
             measure: measure.clone(),
+            even: false,
         }));
     }
     charts.extend(others.iter().flat_map(by));
-    let dated = line.is_some();
     // Two rows of three places; the main line takes two of them.
-    charts.truncate(if dated { 4 } else { 6 });
+    let dated = line.is_some();
+    let most = if dated { 4 } else { 6 };
+    let mut distinct = Vec::new();
+    for mut chart in charts {
+        if let PlannedContent::Bars {
+            column, measure, ..
+        } = &chart
+        {
+            if even_range(&by_category(figures, column, measure)?, measure).is_some() {
+                chart = PlannedContent::Breakdown {
+                    column: column.clone(),
+                    measures: std::iter::once(&main).chain(&others).cloned().collect(),
+                };
+            }
+        }
+        // The table of a column already holds every measure.
+        if !distinct.contains(&chart) {
+            distinct.push(chart);
+        }
+        if distinct.len() == most {
+            break;
+        }
+    }
+    let mut charts = distinct;
     let rows: &[&[u32]] = match (dated, charts.len()) {
         (true, 0) => &[&[1]],
         (true, 1) => &[&[2, 1]],
@@ -1138,21 +1543,22 @@ fn summary_charts(
         (false, _) => &[&[1, 1, 1], &[1, 1, 1]],
     };
     let mut charts = line.into_iter().chain(charts);
-    rows.iter()
+    Ok(rows
+        .iter()
         .map(|weights| {
             let row = charts.by_ref().take(weights.len()).collect();
             (weights.to_vec(), row)
         })
-        .collect()
+        .collect())
 }
 
 /// Whether the values of a column are few parts of one whole. An average is not
 /// a whole, and a negative part has no place in a ring.
-fn is_share(plan: &LazyFrame, column: &str, measure: &Measure) -> Result<bool, String> {
-    if matches!(measure, Measure::Average(_) | Measure::Distinct(_)) {
+fn is_share(figures: &Figures, column: &str, measure: &Measure) -> Result<bool, String> {
+    if !matches!(measure, Measure::Rows | Measure::Sum(_)) {
         return Ok(false);
     }
-    let items = by_category(plan, column, measure)?;
+    let items = by_category(figures, column, measure)?;
     Ok(SHARE_PARTS.contains(&items.len()) && items.iter().all(|point| point.value > 0.0))
 }
 
@@ -1174,7 +1580,7 @@ impl Tally {
     /// `None` as Power BI's blank: a sum or average without any number.
     fn value(self, measure: &Measure) -> Option<f64> {
         let value = match measure {
-            Measure::Rows | Measure::Distinct(_) => self.rows as f64,
+            Measure::Rows | Measure::Distinct(_) | Measure::Portion(_) => self.rows as f64,
             Measure::Sum(_) if self.numbers > 0 => self.sum,
             Measure::Average(_) if self.numbers > 0 => self.sum / self.numbers as f64,
             _ => return None,
@@ -1183,62 +1589,192 @@ impl Tally {
     }
 }
 
-fn tally_expressions(measure: &Measure) -> [Expr; 3] {
-    let number = match measure {
-        Measure::Sum(column) | Measure::Average(column) => {
-            col(column.as_str()).cast(DataType::Float64)
+/// The tallies of every measured column in one group.
+struct CategoryGroup {
+    /// `None` for the rows without a value.
+    label: Option<String>,
+    tallies: Vec<Tally>,
+}
+
+struct DayGroup {
+    /// `None` for the rows without a date.
+    day: Option<NaiveDate>,
+    tallies: Vec<Tally>,
+}
+
+/// The prepared data grouped once by each column of the design. Every chart,
+/// note and key figure is read from these groups: with millions of rows, asking
+/// again for each of them would make the preview wait for seconds.
+struct Figures<'a> {
+    plan: &'a LazyFrame,
+    /// The columns the design adds up or averages.
+    measured: Vec<String>,
+    categories: RefCell<HashMap<String, Rc<Vec<CategoryGroup>>>>,
+    days: RefCell<HashMap<String, Rc<Vec<DayGroup>>>>,
+    everything: OnceCell<Vec<Tally>>,
+}
+
+impl<'a> Figures<'a> {
+    fn new(plan: &'a LazyFrame, design: &ReportDesign) -> Self {
+        let mut measured = Vec::new();
+        for metric in std::iter::once(&design.metric).chain(&design.other_metrics) {
+            if let Some(column) = metric.column().filter(|column| !measured.contains(*column)) {
+                measured.push(column.clone());
+            }
         }
-        _ => lit(0.0),
-    };
-    [
-        len().cast(DataType::UInt64).alias("rows"),
-        number.clone().sum().alias("sum"),
-        number.count().cast(DataType::UInt64).alias("numbers"),
-    ]
-}
+        Self {
+            plan,
+            measured,
+            categories: RefCell::default(),
+            days: RefCell::default(),
+            everything: OnceCell::new(),
+        }
+    }
 
-fn tallies(frame: &DataFrame) -> Result<Vec<Tally>, String> {
-    let read = || -> PolarsResult<Vec<Tally>> {
-        let rows = frame.column("rows")?.u64()?;
-        let sums = frame.column("sum")?.f64()?;
-        let numbers = frame.column("numbers")?.u64()?;
-        Ok((0..frame.height())
-            .map(|index| Tally {
-                rows: rows.get(index).unwrap_or(0),
-                sum: sums.get(index).unwrap_or(0.0),
-                numbers: numbers.get(index).unwrap_or(0),
+    fn expressions(&self) -> Vec<Expr> {
+        let mut expressions = vec![len().cast(DataType::UInt64).alias("rows")];
+        for (index, column) in self.measured.iter().enumerate() {
+            let number = col(column.as_str()).cast(DataType::Float64);
+            expressions.push(number.clone().sum().alias(format!("sum{index}")));
+            let numbers = number.count().cast(DataType::UInt64);
+            expressions.push(numbers.alias(format!("numbers{index}")));
+        }
+        expressions
+    }
+
+    /// The tallies of each group: first the rows alone, then every measured column.
+    fn tallies(&self, frame: &DataFrame) -> Result<Vec<Vec<Tally>>, String> {
+        let read = || -> PolarsResult<Vec<Vec<Tally>>> {
+            let rows = frame.column("rows")?.u64()?;
+            let mut groups = (0..frame.height())
+                .map(|index| {
+                    vec![Tally {
+                        rows: rows.get(index).unwrap_or(0),
+                        ..Tally::default()
+                    }]
+                })
+                .collect::<Vec<_>>();
+            for column in 0..self.measured.len() {
+                let sums = frame.column(&format!("sum{column}"))?.f64()?;
+                let numbers = frame.column(&format!("numbers{column}"))?.u64()?;
+                for (index, group) in groups.iter_mut().enumerate() {
+                    group.push(Tally {
+                        rows: group[0].rows,
+                        sum: sums.get(index).unwrap_or(0.0),
+                        numbers: numbers.get(index).unwrap_or(0),
+                    });
+                }
+            }
+            Ok(groups)
+        };
+        read().map_err(|error| format!("No se pudo calcular el informe: {error}"))
+    }
+
+    /// The figure of one group, or of several added up.
+    fn total<'t>(
+        &self,
+        groups: impl Iterator<Item = &'t Vec<Tally>>,
+        measure: &Measure,
+    ) -> Option<f64> {
+        let place = match measure {
+            Measure::Sum(column) | Measure::Average(column) => {
+                self.measured.iter().position(|known| known == column)? + 1
+            }
+            _ => 0,
+        };
+        let mut total = Tally::default();
+        for tallies in groups {
+            total.add(tallies[place]);
+        }
+        total.value(measure)
+    }
+
+    /// The rows by each value of `column`, also those without one.
+    fn categories(&self, column: &str) -> Result<Rc<Vec<CategoryGroup>>, String> {
+        if let Some(known) = self.categories.borrow().get(column) {
+            return Ok(known.clone());
+        }
+        let mut expressions = self.expressions();
+        expressions.push(col(column).cast(DataType::String).first().alias("label"));
+        let frame = collect(
+            self.plan
+                .clone()
+                .group_by([category_key(column).alias("key")])
+                .agg(expressions),
+        )?;
+        let labels = frame
+            .column("label")
+            .and_then(|column| column.str().cloned())
+            .map_err(|error| format!("No se pudo agrupar '{column}': {error}"))?;
+        let groups = labels
+            .iter()
+            .zip(self.tallies(&frame)?)
+            .map(|(label, tallies)| CategoryGroup {
+                label: label.map(str::to_owned),
+                tallies,
             })
-            .collect())
-    };
-    read().map_err(|error| format!("No se pudo calcular el informe: {error}"))
+            .collect::<Vec<_>>();
+        let groups = Rc::new(groups);
+        let mut known = self.categories.borrow_mut();
+        known.insert(column.to_owned(), groups.clone());
+        Ok(groups)
+    }
+
+    /// The rows by each day of `date`, also those without one.
+    fn days(&self, date: &str) -> Result<Rc<Vec<DayGroup>>, String> {
+        if let Some(known) = self.days.borrow().get(date) {
+            return Ok(known.clone());
+        }
+        let frame = collect(
+            self.plan
+                .clone()
+                .group_by([days(date).alias("day")])
+                .agg(self.expressions()),
+        )?;
+        let day = frame
+            .column("day")
+            .and_then(|column| column.i32().cloned())
+            .map_err(|error| format!("No se pudo leer la columna '{date}': {error}"))?;
+        let groups = day
+            .iter()
+            .zip(self.tallies(&frame)?)
+            .map(|(day, tallies)| DayGroup {
+                day: day.and_then(date_of),
+                tallies,
+            })
+            .collect::<Vec<_>>();
+        let groups = Rc::new(groups);
+        self.days
+            .borrow_mut()
+            .insert(date.to_owned(), groups.clone());
+        Ok(groups)
+    }
+
+    /// The figure of every row.
+    fn whole(&self, measure: &Measure) -> Result<Option<f64>, String> {
+        if self.everything.get().is_none() {
+            let frame = collect(self.plan.clone().select(self.expressions()))?;
+            let tallies = self.tallies(&frame)?.pop().unwrap_or_default();
+            let _ = self.everything.set(tallies);
+        }
+        Ok(self.total(self.everything.get().into_iter(), measure))
+    }
 }
 
-/// The measure of each value of `column`, largest first.
+/// The measure of each value of `column`, largest first. Rows without a value
+/// are no category: the note of the visual says how many there are.
 fn by_category(
-    plan: &LazyFrame,
+    figures: &Figures,
     column: &str,
     measure: &Measure,
 ) -> Result<Vec<ReportPoint>, String> {
-    let label = col(column).cast(DataType::String).first().alias("label");
-    let expressions = std::iter::once(label)
-        .chain(tally_expressions(measure))
-        .collect::<Vec<_>>();
-    let frame = collect(
-        plan.clone()
-            .group_by([category_key(column).alias("key")])
-            .agg(expressions),
-    )?;
-    let labels = frame
-        .column("label")
-        .and_then(|column| column.str().cloned())
-        .map_err(|error| format!("No se pudo agrupar '{column}': {error}"))?;
-    let mut points = labels
+    let groups = figures.categories(column)?;
+    let mut points = groups
         .iter()
-        .zip(tallies(&frame)?)
-        .filter_map(|(label, tally)| {
+        .filter_map(|group| {
             Some(ReportPoint {
-                label: label.map(str::to_owned),
-                value: tally.value(measure)?,
+                label: Some(group.label.clone()?),
+                value: figures.total(std::iter::once(&group.tallies), measure)?,
             })
         })
         .collect::<Vec<_>>();
@@ -1251,63 +1787,54 @@ fn by_category(
     Ok(points)
 }
 
-/// The measure of each period, in date order; rows without a date go under `None`.
+/// The measure of each period, in date order, without the rows with no date.
 fn by_period(
-    plan: &LazyFrame,
+    figures: &Figures,
     date: &str,
     period: Period,
     measure: &Measure,
 ) -> Result<Vec<ReportPoint>, String> {
-    let frame = collect(
-        plan.clone()
-            .group_by([days(date).alias("day")])
-            .agg(tally_expressions(measure)),
-    )?;
-    let day = frame
-        .column("day")
-        .and_then(|column| column.i32().cloned())
-        .map_err(|error| format!("No se pudo leer la columna '{date}': {error}"))?;
-    let mut periods = BTreeMap::<Option<String>, Tally>::new();
-    for (day, tally) in day.iter().zip(tallies(&frame)?) {
-        let label = day.and_then(date_of).map(|date| period.of(date));
-        periods.entry(label).or_default().add(tally);
+    let days = figures.days(date)?;
+    let mut periods = BTreeMap::<String, Vec<&Vec<Tally>>>::new();
+    for group in days.iter() {
+        if let Some(day) = group.day {
+            periods
+                .entry(period.of(day))
+                .or_default()
+                .push(&group.tallies);
+        }
     }
     Ok(periods
         .into_iter()
-        .filter_map(|(label, tally)| {
+        .filter_map(|(label, tallies)| {
             Some(ReportPoint {
-                label,
-                value: tally.value(measure)?,
+                label: Some(label),
+                value: figures.total(tallies.into_iter(), measure)?,
             })
         })
         .collect())
 }
 
-fn card_value(plan: &LazyFrame, measure: &Measure) -> Result<Option<f64>, String> {
-    if let Measure::Distinct(column) = measure {
-        let frame = collect(
-            plan.clone().select([category_key(column)
-                .n_unique()
-                .cast(DataType::Float64)
-                .alias("value")]),
-        )?;
-        return Ok(frame
-            .column("value")
-            .ok()
-            .and_then(|value| value.f64().ok()?.get(0)));
+fn card_value(figures: &Figures, measure: &Measure) -> Result<Option<f64>, String> {
+    match measure {
+        // Power BI counts the blank as one more value.
+        Measure::Distinct(column) => Ok(Some(figures.categories(column)?.len() as f64)),
+        _ => figures.whole(measure),
     }
-    let frame = collect(plan.clone().select(tally_expressions(measure)))?;
-    Ok(tallies(&frame)?
-        .first()
-        .and_then(|tally| tally.value(measure)))
 }
 
-fn table_rows(plan: &LazyFrame, columns: &[String]) -> Result<Vec<Vec<Option<String>>>, String> {
+fn table_rows(figures: &Figures, columns: &[String]) -> Result<Vec<Vec<Option<String>>>, String> {
     let cells = columns
         .iter()
         .map(|column| col(column.as_str()).cast(DataType::String))
         .collect::<Vec<_>>();
-    let frame = collect(plan.clone().limit(PREVIEW_ROWS as IdxSize).select(cells))?;
+    let frame = collect(
+        figures
+            .plan
+            .clone()
+            .limit(PREVIEW_ROWS as IdxSize)
+            .select(cells),
+    )?;
     let read = columns
         .iter()
         .map(|column| {
@@ -1326,23 +1853,32 @@ fn table_rows(plan: &LazyFrame, columns: &[String]) -> Result<Vec<Vec<Option<Str
         .collect())
 }
 
-fn preview_content(plan: &LazyFrame, visual: &PlannedVisual) -> Result<VisualContent, String> {
+fn preview_content(figures: &Figures, visual: &PlannedVisual) -> Result<VisualContent, String> {
     Ok(match &visual.content {
         PlannedContent::Header { .. } => VisualContent::Header,
-        PlannedContent::Card { measure, change } => {
-            let value = card_value(plan, measure)?;
+        PlannedContent::Card {
+            measure,
+            change,
+            main,
+        } => {
+            let value = card_value(figures, measure)?;
             // Whole, to the last digit: a key figure is never shortened.
             VisualContent::Card {
                 value,
                 format: FigureFormat::full(value.into_iter()),
                 change: match change {
-                    Some(change) => change.text(plan, measure)?,
+                    Some(change) => change.text(figures, measure)?,
                     None => None,
                 },
+                main: *main,
             }
         }
-        PlannedContent::Bars { column, measure } => {
-            let mut items = by_category(plan, column, measure)?;
+        PlannedContent::Bars {
+            column,
+            measure,
+            even,
+        } => {
+            let mut items = by_category(figures, column, measure)?;
             let fits = if visual.height < LOW_CARD {
                 PREVIEW_BARS_LOW
             } else {
@@ -1356,18 +1892,64 @@ fn preview_content(plan: &LazyFrame, visual: &PlannedVisual) -> Result<VisualCon
                 items,
                 more_count,
                 lowest,
+                even: *even,
                 format,
             }
         }
+        PlannedContent::Breakdown { column, measures } => {
+            let rows = by_category(figures, column, &Measure::Rows)?;
+            let total = rows.iter().map(|point| point.value).sum::<f64>();
+            let values = measures
+                .iter()
+                .map(|measure| by_category(figures, column, measure))
+                .collect::<Result<Vec<_>, _>>()?;
+            let key = |label: &Option<String>| label.as_deref().unwrap_or_default().to_lowercase();
+            let fits = if visual.height < LOW_CARD {
+                PREVIEW_BREAKDOWN
+            } else {
+                PREVIEW_BARS
+            };
+            VisualContent::Breakdown {
+                columns: [
+                    sentence_case(column),
+                    Measure::Portion(column.clone()).heading(),
+                ]
+                .into_iter()
+                .chain(measures.iter().map(Measure::heading))
+                .collect(),
+                formats: values
+                    .iter()
+                    .map(|points| FigureFormat::full(points.iter().map(|point| point.value)))
+                    .collect(),
+                more_count: rows.len().saturating_sub(fits),
+                rows: rows
+                    .iter()
+                    .take(fits)
+                    .map(|row| BreakdownRow {
+                        label: row.label.clone().unwrap_or_default(),
+                        share: row.value / total,
+                        values: values
+                            .iter()
+                            .map(|points| {
+                                points
+                                    .iter()
+                                    .find(|point| key(&point.label) == key(&row.label))
+                                    .map(|point| point.value)
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            }
+        }
         PlannedContent::Share { column, measure } => VisualContent::Share {
-            items: by_category(plan, column, measure)?,
+            items: by_category(figures, column, measure)?,
         },
         PlannedContent::Columns {
             date,
             period,
             measure,
         } => {
-            let items = by_period(plan, date, *period, measure)?;
+            let items = by_period(figures, date, *period, measure)?;
             VisualContent::Columns {
                 format: FigureFormat::compact(items.iter().map(|point| point.value)),
                 items,
@@ -1377,22 +1959,24 @@ fn preview_content(plan: &LazyFrame, visual: &PlannedVisual) -> Result<VisualCon
             date,
             period,
             measure,
+            even,
         } => {
-            // A date axis has no place for rows without a date.
-            let items = by_period(plan, date, *period, measure)?
-                .into_iter()
-                .filter(|point| point.label.is_some())
-                .collect::<Vec<_>>();
+            let items = by_period(figures, date, *period, measure)?;
             VisualContent::Line {
+                even: *even,
                 format: FigureFormat::compact(items.iter().map(|point| point.value)),
                 items,
             }
         }
         PlannedContent::Slicer(column) => {
-            let mut values = by_category(plan, column, &Measure::Rows)?
+            let mut values = by_category(figures, column, &Measure::Rows)?
                 .into_iter()
                 .map(|point| point.label)
                 .collect::<Vec<_>>();
+            // A filter does offer the rows without a value.
+            if without_category(figures, column)?.is_some() {
+                values.push(None);
+            }
             values.sort();
             let more_count = values.len().saturating_sub(PREVIEW_SLICER_VALUES);
             values.truncate(PREVIEW_SLICER_VALUES);
@@ -1400,10 +1984,10 @@ fn preview_content(plan: &LazyFrame, visual: &PlannedVisual) -> Result<VisualCon
         }
         PlannedContent::Table(columns) => VisualContent::Table {
             numeric: {
-                let schema = plan
-                    .clone()
-                    .collect_schema()
-                    .map_err(|error| format!("No se pudo leer la tabla del informe: {error}"))?;
+                let schema =
+                    figures.plan.clone().collect_schema().map_err(|error| {
+                        format!("No se pudo leer la tabla del informe: {error}")
+                    })?;
                 columns
                     .iter()
                     .map(|column| {
@@ -1414,7 +1998,7 @@ fn preview_content(plan: &LazyFrame, visual: &PlannedVisual) -> Result<VisualCon
                     .collect()
             },
             columns: columns.clone(),
-            rows: table_rows(plan, columns)?,
+            rows: table_rows(figures, columns)?,
         },
     })
 }
@@ -1641,7 +2225,8 @@ pub(super) fn report_preview(
         title: None,
         palette: ReportPalette::default(),
     };
-    let (planned, unavailable) = match plan_visuals(&plan, &design)? {
+    let figures = Figures::new(&plan, &design);
+    let (planned, unavailable) = match plan_visuals(&figures, &design)? {
         Ok(planned) => (planned, None),
         Err(reason) => (Vec::new(), Some(reason)),
     };
@@ -1670,13 +2255,18 @@ pub(super) fn report_preview(
                 id: visual_id(index),
                 title: visual.title(),
                 subtitle: visual.subtitle(),
+                notes: visual
+                    .notes
+                    .iter()
+                    .map(|note| note.shown(&visual.content))
+                    .collect(),
                 x: visual.x,
                 y: visual.y,
                 width: visual.width,
                 height: visual.height,
                 column: visual.column().cloned(),
                 edits: visual.edits(&design.metric),
-                content: preview_content(&plan, &visual)?,
+                content: preview_content(&figures, &visual)?,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -1687,6 +2277,7 @@ pub(super) fn report_preview(
         height: PAGE_HEIGHT,
         visuals,
         unavailable,
+        locale: system_locale(),
         options: ReportOptions {
             measures: offered.measures,
             dates: offered.dates,
@@ -1805,6 +2396,8 @@ struct Model {
     /// The comparison under a key figure: its measure, its periods and its name.
     changes: Vec<(Measure, Change, String)>,
     periods: Vec<(String, Period, String)>,
+    /// The second line of a visual, by its place on the page.
+    notes: Vec<(usize, String)>,
     /// Row number: without it Power BI's table joins identical rows.
     row_number: Option<String>,
 }
@@ -1830,11 +2423,14 @@ impl Model {
             measures: Vec::new(),
             changes: Vec::new(),
             periods: Vec::new(),
+            notes: Vec::new(),
             row_number: None,
         };
-        for visual in visuals {
+        for (index, visual) in visuals.iter().enumerate() {
             match &visual.content {
-                PlannedContent::Card { measure, change } => {
+                PlannedContent::Card {
+                    measure, change, ..
+                } => {
                     model.add_measure(&mut names, measure);
                     if let Some(change) = change {
                         let name = names.claim(&format!("Cambio de {}", measure.model_name()));
@@ -1853,6 +2449,7 @@ impl Model {
                     date,
                     period,
                     measure,
+                    ..
                 } => {
                     model.add_measure(&mut names, measure);
                     if !model
@@ -1864,8 +2461,18 @@ impl Model {
                         model.periods.push((date.clone(), *period, name));
                     }
                 }
+                PlannedContent::Breakdown { column, measures } => {
+                    model.add_measure(&mut names, &Measure::Portion(column.clone()));
+                    for measure in measures {
+                        model.add_measure(&mut names, measure);
+                    }
+                }
                 PlannedContent::Table(_) => model.row_number = Some(names.claim("N.º de fila")),
                 PlannedContent::Slicer(_) | PlannedContent::Header { .. } => {}
+            }
+            if !visual.notes.is_empty() {
+                let name = names.claim(&format!("Nota de {}", visual.title()));
+                model.notes.push((index, name));
             }
         }
         model
@@ -1906,15 +2513,97 @@ impl Model {
             .map_or("", |(_, _, name)| name)
     }
 
+    fn note_name(&self, index: usize) -> Option<&str> {
+        self.notes
+            .iter()
+            .find(|(known, _)| *known == index)
+            .map(|(_, name)| name.as_str())
+    }
+
+    /// The column of the model whose values a chart draws.
+    fn drawn_column(&self, content: &PlannedContent) -> Result<Option<&str>, String> {
+        Ok(match content {
+            PlannedContent::Bars { column, .. }
+            | PlannedContent::Share { column, .. }
+            | PlannedContent::Breakdown { column, .. } => Some(self.column(column)?.name.as_str()),
+            PlannedContent::Line { date, period, .. }
+            | PlannedContent::Columns { date, period, .. } => Some(self.period_name(date, *period)),
+            _ => None,
+        })
+    }
+
+    /// The second line of a visual as DAX: what the preview writes, worked out
+    /// again whenever the page is filtered.
+    fn note_dax(&self, visual: &PlannedVisual, locale: &str) -> Result<String, String> {
+        let number = |value: &str, decimals: u8| {
+            let format = if decimals == 0 { "#,0" } else { "#,0.00" };
+            format!("FORMAT({value}, \"{format}\", \"{locale}\")")
+        };
+        let text = |value: &str| format!("\"{}\"", value.replace('"', "\"\""));
+        let drawn = self
+            .drawn_column(&visual.content)?
+            .map(dax_column)
+            .unwrap_or_default();
+        let mut parts = visual
+            .subtitle()
+            .map(|subtitle| text(&subtitle))
+            .into_iter()
+            .collect::<Vec<_>>();
+        for note in &visual.notes {
+            parts.push(match note {
+                Note::Range { column, from, to } => {
+                    let column = dax_column(&self.column(column)?.name);
+                    let decimals = range_decimals(*from, *to);
+                    format!(
+                        "IF(NOT ISBLANK(MIN({column})), \"De \" & {} & \" a \" & {})",
+                        number(&format!("MIN({column})"), decimals),
+                        number(&format!("MAX({column})"), decimals),
+                    )
+                }
+                Note::Even { from, to } => {
+                    let measure = match &visual.content {
+                        PlannedContent::Bars { measure, .. }
+                        | PlannedContent::Columns { measure, .. }
+                        | PlannedContent::Line { measure, .. } => self.measure_name(measure),
+                        _ => return Err("No se pudo preparar el informe.".to_owned()),
+                    };
+                    let measure = format!("[{}]", measure.replace(']', "]]"));
+                    let values = format!("FILTER(VALUES({drawn}), NOT ISBLANK({drawn}))");
+                    let decimals = FigureFormat::full([*from, *to].into_iter()).decimals;
+                    format!(
+                        "(VAR Menor = MINX({values}, {measure}) VAR Mayor = MAXX({values}, {measure}) RETURN IF(NOT ISBLANK(Mayor), IF(Mayor - Menor <= {EVEN} * MAX(ABS(Menor), ABS(Mayor)), {}, \"De \") & {} & \" a \" & {}))",
+                        text(&format!("{} ", visual.content.even_words())),
+                        number("Menor", decimals),
+                        number("Mayor", decimals),
+                    )
+                }
+                Note::CutShort(words) => text(words),
+                Note::Missing { .. } => format!(
+                    "(VAR Vacias = CALCULATE(COUNTROWS({TABLE}), FILTER(ALL({drawn}), ISBLANK({drawn}))) VAR Parte = DIVIDE(Vacias, CALCULATE(COUNTROWS({TABLE}), REMOVEFILTERS({drawn})), 0) RETURN {} & IF(Parte > 0 && Parte < 0.005, \"menos del 1 %\", (ROUND(Parte * 100, 0) + 0) & \" %\") & \" de las filas\")",
+                    text(&format!("{} ", visual.content.missing_words())),
+                ),
+            });
+        }
+        Ok(parts.join(" & \" · \" & "))
+    }
+
     /// The table of the model: measures, columns and the query over the Parquet file.
-    fn tmdl(&self, parquet: &str) -> Result<String, String> {
-        let mut text = format!("table {TABLE}\n\n");
+    fn table(&self, visuals: &[PlannedVisual], parquet: &str) -> Result<ModelTable, String> {
+        let mut measures = Vec::new();
+        let mut columns = Vec::new();
         for (measure, name) in &self.measures {
             let (expression, format) = match measure {
                 Measure::Rows => (format!("COUNTROWS({TABLE})"), "#,0"),
                 Measure::Distinct(column) => (
                     format!("DISTINCTCOUNT({})", dax_column(&self.column(column)?.name)),
                     "#,0",
+                ),
+                Measure::Portion(column) => (
+                    format!(
+                        "DIVIDE(COUNTROWS({TABLE}), CALCULATE(COUNTROWS({TABLE}), ALLSELECTED({})))",
+                        dax_column(&self.column(column)?.name)
+                    ),
+                    "0 %",
                 ),
                 Measure::Sum(column) | Measure::Average(column) => {
                     let column = self.column(column)?;
@@ -1934,11 +2623,11 @@ impl Model {
                     (format!("{function}({})", dax_column(&column.name)), format)
                 }
             };
-            let _ = write!(
-                text,
-                "\tmeasure {} = {expression}\n\t\tformatString: {format}\n\n",
-                tmdl_name(name)
-            );
+            measures.push(TableMeasure {
+                name: name.clone(),
+                expression,
+                format: Some(format),
+            });
         }
         for (measure, change, name) in &self.changes {
             let column = self.column(&change.date)?;
@@ -1948,37 +2637,32 @@ impl Model {
                     change.date
                 ));
             }
-            let _ = write!(
-                text,
-                "\tmeasure {} = {}\n\n",
-                tmdl_name(name),
-                change.dax(self.measure_name(measure), &dax_column(&column.name))
-            );
+            measures.push(TableMeasure {
+                name: name.clone(),
+                expression: change.dax(self.measure_name(measure), &dax_column(&column.name)),
+                format: None,
+            });
+        }
+        let locale = system_locale();
+        for (index, name) in &self.notes {
+            measures.push(TableMeasure {
+                name: name.clone(),
+                expression: self.note_dax(&visuals[*index], &locale)?,
+                format: None,
+            });
         }
         if let Some(name) = &self.row_number {
-            let _ = write!(
-                text,
-                "\tcolumn {}\n\t\tdataType: int64\n\t\tformatString: 0\n\t\tsummarizeBy: none\n\t\tsourceColumn: {}\n\n",
-                tmdl_name(name),
-                tmdl_text(name)
-            );
+            columns.push(TableColumn {
+                name: name.clone(),
+                data_type: "int64",
+                format: Some("0"),
+            });
         }
-        for column in &self.columns {
-            let _ = write!(
-                text,
-                "\tcolumn {}\n\t\tdataType: {}\n",
-                tmdl_name(&column.name),
-                column.tmdl_type
-            );
-            if let Some(format) = column.format {
-                let _ = writeln!(text, "\t\tformatString: {format}");
-            }
-            let _ = write!(
-                text,
-                "\t\tsummarizeBy: none\n\t\tsourceColumn: {}\n\n",
-                tmdl_text(&column.name)
-            );
-        }
+        columns.extend(self.columns.iter().map(|column| TableColumn {
+            name: column.name.clone(),
+            data_type: column.tmdl_type,
+            format: column.format,
+        }));
         for (date, period, name) in &self.periods {
             let column = self.column(date)?;
             if column.tmdl_type != "dateTime" {
@@ -1986,40 +2670,12 @@ impl Model {
                     "La columna '{date}' no es una fecha en la copia exportada."
                 ));
             }
-            let date = dax_column(&column.name);
-            // Without the guard a blank date would become 1899.
-            let (value, data_type, format) = match period {
-                Period::Day => (
-                    format!("DATE(YEAR({date}), MONTH({date}), DAY({date}))"),
-                    "dateTime",
-                    Some("Short Date"),
-                ),
-                Period::Month if self.uses_month_axis() => (
-                    format!("DATE(YEAR({date}), MONTH({date}), 1)"),
-                    "dateTime",
-                    Some("mmm yyyy"),
-                ),
-                Period::Month => (
-                    format!("YEAR({date}) & \"-\" & FORMAT(MONTH({date}), \"00\")"),
-                    "string",
-                    None,
-                ),
-                Period::Quarter => (
-                    format!("YEAR({date}) & \" T\" & QUARTER({date})"),
-                    "string",
-                    None,
-                ),
-                Period::Year => (format!("YEAR({date})"), "int64", Some("0")),
-            };
-            let _ = write!(
-                text,
-                "\tcolumn {} = IF(ISBLANK({date}), BLANK(), {value})\n\t\tdataType: {data_type}\n",
-                tmdl_name(name)
-            );
-            if let Some(format) = format {
-                let _ = writeln!(text, "\t\tformatString: {format}");
-            }
-            text.push_str("\t\tsummarizeBy: none\n\n");
+            let (_, data_type, format) = self.period_type(*period);
+            columns.push(TableColumn {
+                name: name.clone(),
+                data_type,
+                format,
+            });
         }
         let sources = self
             .columns
@@ -2055,21 +2711,57 @@ impl Model {
                 types.join(", ")
             ),
         ];
-        let mut last = "Tipos";
+        let mut last = "Tipos".to_owned();
+        // Periods are read with the data. As calculated columns Power BI would
+        // open the project asking to refresh them by hand.
+        for (index, (date, period, name)) in self.periods.iter().enumerate() {
+            let step = format!("Periodo{}", index + 1);
+            steps.push(format!(
+                "{step} = Table.AddColumn({last}, {}, each let d = Date.From([#{}]) in if d = null then null else {}, {})",
+                m_text(name),
+                m_text(&self.column(date)?.name),
+                self.period_formula(*period),
+                self.period_type(*period).0,
+            ));
+            last = step;
+        }
         if let Some(name) = &self.row_number {
             steps.push(format!(
-                "Numeradas = Table.AddIndexColumn(Tipos, {}, 1, 1, Int64.Type)",
+                "Numeradas = Table.AddIndexColumn({last}, {}, 1, 1, Int64.Type)",
                 m_text(name)
             ));
-            last = "Numeradas";
+            last = "Numeradas".to_owned();
         }
-        let _ = write!(
-            text,
-            "\tpartition {TABLE} = m\n\t\tmode: import\n\t\tsource =\n\t\t\t\tlet\n"
-        );
-        let _ = writeln!(text, "\t\t\t\t    {}", steps.join(",\n\t\t\t\t    "));
-        let _ = write!(text, "\t\t\t\tin\n\t\t\t\t    {last}\n");
-        Ok(text)
+        Ok(ModelTable {
+            measures,
+            columns,
+            query: format!("let\n    {}\nin\n    {last}", steps.join(",\n    ")),
+        })
+    }
+
+    /// Power Query type, TMDL type and format of a period column.
+    fn period_type(&self, period: Period) -> (&'static str, &'static str, Option<&'static str>) {
+        match period {
+            Period::Day => ("type date", "dateTime", Some("Short Date")),
+            Period::Month if self.uses_month_axis() => ("type date", "dateTime", Some("mmm yyyy")),
+            Period::Month | Period::Quarter => ("type text", "string", None),
+            Period::Year => ("Int64.Type", "int64", Some("0")),
+        }
+    }
+
+    /// The period of the day `d` in Power Query.
+    fn period_formula(&self, period: Period) -> &'static str {
+        match period {
+            Period::Day => "d",
+            Period::Month if self.uses_month_axis() => "Date.StartOfMonth(d)",
+            Period::Month => {
+                "Text.From(Date.Year(d)) & \"-\" & Text.PadStart(Text.From(Date.Month(d)), 2, \"0\")"
+            }
+            Period::Quarter => {
+                "Text.From(Date.Year(d)) & \" T\" & Text.From(Date.QuarterOfYear(d))"
+            }
+            Period::Year => "Date.Year(d)",
+        }
     }
 
     /// Months are dates on a line and text on columns; a page never has both.
@@ -2079,6 +2771,137 @@ impl Model {
             .iter()
             .any(|(_, period, _)| *period == Period::Day)
     }
+}
+
+/// The table as both files describe it: TMDL in the project and TMSL (JSON) in
+/// the template.
+struct ModelTable {
+    measures: Vec<TableMeasure>,
+    columns: Vec<TableColumn>,
+    /// The Power Query that loads it.
+    query: String,
+}
+
+struct TableMeasure {
+    name: String,
+    expression: String,
+    format: Option<&'static str>,
+}
+
+struct TableColumn {
+    name: String,
+    data_type: &'static str,
+    format: Option<&'static str>,
+}
+
+const MODEL_CULTURE: &str = "es-ES";
+const COMPATIBILITY_LEVEL: u32 = 1600;
+
+impl ModelTable {
+    fn tmdl(&self) -> String {
+        let mut text = format!("table {TABLE}\n\n");
+        for measure in &self.measures {
+            let _ = writeln!(
+                text,
+                "\tmeasure {} = {}",
+                tmdl_name(&measure.name),
+                measure.expression
+            );
+            if let Some(format) = measure.format {
+                let _ = writeln!(text, "\t\tformatString: {format}");
+            }
+            text.push('\n');
+        }
+        for column in &self.columns {
+            let _ = write!(
+                text,
+                "\tcolumn {}\n\t\tdataType: {}\n",
+                tmdl_name(&column.name),
+                column.data_type
+            );
+            if let Some(format) = column.format {
+                let _ = writeln!(text, "\t\tformatString: {format}");
+            }
+            let _ = write!(
+                text,
+                "\t\tsummarizeBy: none\n\t\tsourceColumn: {}\n\n",
+                tmdl_text(&column.name)
+            );
+        }
+        let _ = writeln!(
+            text,
+            "\tpartition {TABLE} = m\n\t\tmode: import\n\t\tsource =\n\t\t\t\t{}",
+            self.query.replace('\n', "\n\t\t\t\t")
+        );
+        text
+    }
+
+    /// The whole model as the template holds it.
+    fn tmsl(&self, id: &str) -> serde_json::Value {
+        use serde_json::json;
+        let with_format = |mut value: serde_json::Value, format: Option<&str>| {
+            if let Some(format) = format {
+                value["formatString"] = json!(format);
+            }
+            value
+        };
+        json!({
+            "name": id,
+            "compatibilityLevel": COMPATIBILITY_LEVEL,
+            "model": {
+                "culture": MODEL_CULTURE,
+                "defaultPowerBIDataSourceVersion": "powerBI_V3",
+                "sourceQueryCulture": MODEL_CULTURE,
+                "tables": [{
+                    "name": TABLE,
+                    "columns": self.columns.iter().map(|column| with_format(json!({
+                        "name": column.name,
+                        "dataType": column.data_type,
+                        "sourceColumn": column.name,
+                        "summarizeBy": "none",
+                    }), column.format)).collect::<Vec<_>>(),
+                    "measures": self.measures.iter().map(|measure| with_format(json!({
+                        "name": measure.name,
+                        "expression": measure.expression,
+                    }), measure.format)).collect::<Vec<_>>(),
+                    "partitions": [{
+                        "name": TABLE,
+                        "mode": "import",
+                        "source": { "type": "m", "expression": self.query.lines().collect::<Vec<_>>() },
+                    }],
+                }],
+                "annotations": [{ "name": "__PBI_TimeIntelligenceEnabled", "value": "0" }],
+            },
+        })
+    }
+}
+
+/// The region of Windows («es-DO»): Power BI writes its figures with it, so the
+/// preview and the notes do too.
+fn system_locale() -> String {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetUserDefaultLocaleName(name: *mut u16, length: i32) -> i32;
+        }
+        let mut name = [0_u16; 85];
+        // SAFETY: the buffer is as long as it says (LOCALE_NAME_MAX_LENGTH).
+        let length = unsafe { GetUserDefaultLocaleName(name.as_mut_ptr(), name.len() as i32) };
+        // The length counts the closing zero.
+        if let Ok(length) = usize::try_from(length - 1) {
+            let name = String::from_utf16_lossy(&name[..length]);
+            // Without «es-ES_tradnl» and the like, which only Windows knows.
+            if !name.is_empty()
+                && name
+                    .chars()
+                    .all(|letter| letter.is_ascii_alphanumeric() || letter == '-')
+            {
+                return name;
+            }
+        }
+    }
+    MODEL_CULTURE.to_owned()
 }
 
 fn literal(value: &str) -> serde_json::Value {
@@ -2093,6 +2916,8 @@ fn text_literal(value: &str) -> serde_json::Value {
     literal(&format!("'{}'", value.replace('\'', "''")))
 }
 
+const TITLE_FONT: &str = "Segoe UI Semibold";
+const TEXT_FONT: &str = "Segoe UI";
 const THEME_FILE: &str = "Columnia.json";
 const FABRIC_SCHEMAS: &str = "https://developer.microsoft.com/json-schemas/fabric/";
 
@@ -2100,8 +2925,9 @@ fn report_schema(name: &str) -> String {
     format!("{FABRIC_SCHEMAS}item/report/definition/{name}/schema.json")
 }
 
-/// The card every visual sits on: its name, how it is calculated and its edges.
+/// The card every visual sits on: its name, how it is calculated and its shadow.
 fn container(
+    index: usize,
     visual: &PlannedVisual,
     model: &Model,
     colors: &ReportPaletteColors,
@@ -2116,45 +2942,71 @@ fn container(
             "padding": [{ "properties": { "left": literal("20D"), "top": literal("10D") } }],
         });
     }
-    let low_card = visual.single_title && matches!(visual.content, PlannedContent::Card { .. });
+    let card = matches!(visual.content, PlannedContent::Card { .. });
+    let low_card = visual.single_title && card;
+    // The figure the page is about stands on its colour.
+    let main = matches!(visual.content, PlannedContent::Card { main: true, .. });
+    let ink = if main { CARD_COLOR } else { INK };
+    let ink_soft = if main { CARD_COLOR } else { INK_SOFT };
     let mut container = json!({
         "title": [{ "properties": {
             "show": shown(true),
             "text": text_literal(&visual.title()),
             // A second line would push the figure out of a low card.
             "titleWrap": shown(false),
-            "fontColor": solid(INK),
-            "fontSize": literal(if low_card { "12D" } else { "13D" }),
-            "bold": shown(true),
+            "fontColor": solid(ink),
+            "fontFamily": text_literal(TITLE_FONT),
+            "fontSize": literal(if low_card { "11D" } else { "12D" }),
         } }],
-        "background": [{ "properties": { "show": shown(true), "color": solid(CARD_COLOR), "transparency": literal("0D") } }],
-        "border": [{ "properties": { "show": shown(true), "color": solid(colors.edge), "radius": literal("12D") } }],
+        "background": [{ "properties": {
+            "show": shown(true),
+            "color": solid(if main { colors.high } else { CARD_COLOR }),
+            "transparency": literal("0D"),
+        } }],
+        // The edge only gives the round corners: it has the colour of the card.
+        "border": [{ "properties": {
+            "show": shown(true),
+            "color": solid(if main { colors.high } else { CARD_COLOR }),
+            "radius": literal("14D"),
+        } }],
+        "dropShadow": [{ "properties": {
+            "show": shown(true),
+            "preset": text_literal("Custom"),
+            "position": text_literal("Outer"),
+            "color": solid(INK),
+            "angle": literal("90L"),
+            "shadowDistance": literal("3L"),
+            "shadowBlur": literal("12L"),
+            "shadowSpread": literal("0L"),
+            "transparency": literal("88L"),
+        } }],
         "padding": [{ "properties": {
             "top": literal("10D"), "bottom": literal("10D"), "left": literal("14D"), "right": literal("14D"),
         } }],
     });
-    if let Some(subtitle) = visual.subtitle() {
-        container["subTitle"] = json!([{ "properties": {
-            "show": shown(true),
-            "text": text_literal(&subtitle),
-            "fontColor": solid(INK_SOFT),
-            "fontSize": literal("10D"),
-        } }]);
-    }
-    if let PlannedContent::Card { measure, .. } = &visual.content {
-        if let Some(name) = model.change_name(measure) {
-            // The second line is a measure: it changes with the filters.
-            container["subTitle"] = json!([{ "properties": {
-                "show": shown(true),
-                "text": { "expr": { "Measure": {
-                    "Expression": { "SourceRef": { "Entity": TABLE } }, "Property": name,
-                } } },
-                "titleWrap": shown(false),
-                "fontColor": solid(INK_SOFT),
-                "fontSize": literal("10D"),
-            } }]);
-        }
-    }
+    // The second line is a measure when it holds figures: it changes with the filters.
+    let measure = match &visual.content {
+        PlannedContent::Card { measure, .. } => model.change_name(measure),
+        _ => None,
+    };
+    let text = match (
+        measure.or_else(|| model.note_name(index)),
+        visual.subtitle(),
+    ) {
+        (Some(name), _) => json!({ "expr": { "Measure": {
+            "Expression": { "SourceRef": { "Entity": TABLE } }, "Property": name,
+        } } }),
+        (None, Some(subtitle)) => text_literal(&subtitle),
+        (None, None) => return container,
+    };
+    container["subTitle"] = json!([{ "properties": {
+        "show": shown(true),
+        "text": text,
+        "titleWrap": shown(false),
+        "fontColor": solid(ink_soft),
+        "fontFamily": text_literal(TEXT_FONT),
+        "fontSize": literal("10D"),
+    } }]);
     container
 }
 
@@ -2166,13 +3018,16 @@ fn figure_properties(format: FigureFormat) -> serde_json::Value {
     })
 }
 
+/// Letters of a figure, with one separator every three digits and the sign.
+fn figure_length(value: f64, format: FigureFormat) -> usize {
+    let digits = format!("{:.*}", usize::from(format.decimals), value.abs());
+    let whole = digits.find('.').unwrap_or(digits.len());
+    digits.len() + whole.saturating_sub(1) / 3 + 1
+}
+
 /// Points of a key figure: a long one gets smaller so that all of it fits.
 fn card_font_size(value: Option<f64>, format: FigureFormat, compared: bool) -> usize {
-    let digits = value.map_or(0, |value| {
-        format!("{:.*}", usize::from(format.decimals), value.abs()).len()
-    });
-    // One separator every three digits, and the sign.
-    let length = digits + digits.saturating_sub(1) / 3 + 1;
+    let length = value.map_or(1, |value| figure_length(value, format));
     (330 / length.max(1)).clamp(12, if compared { 24 } else { 30 })
 }
 
@@ -2261,27 +3116,61 @@ fn visual_document(
                 ] }] } }] },
             })
         }
-        (PlannedContent::Card { measure, change }, VisualContent::Card { value, format, .. }) => {
-            let mut labels = figure_properties(*format);
-            labels["color"] = solid(colors.high);
-            labels["fontSize"] = literal(&format!(
+        (PlannedContent::Card { measure, main, .. }, VisualContent::Card { value, format, .. }) => {
+            let default = |properties: serde_json::Value| json!([{ "properties": properties, "selector": { "id": "default" } }]);
+            let mut figure = figure_properties(*format);
+            figure["fontColor"] = solid(if *main { CARD_COLOR } else { colors.high });
+            figure["fontFamily"] = text_literal(TITLE_FONT);
+            figure["fontSize"] = literal(&format!(
                 "{}D",
-                card_font_size(*value, *format, change.is_some())
+                card_font_size(*value, *format, visual.height > 100)
             ));
+            figure["horizontalAlignment"] = text_literal("left");
             json!({
-                "visualType": "card",
-                "query": { "queryState": { "Values": {
+                "visualType": "cardVisual",
+                "query": { "queryState": { "Data": {
                     "projections": [projection("Measure", model.measure_name(measure))]
                 } } },
                 "objects": {
-                    "labels": [{ "properties": labels }],
+                    "value": default(figure),
                     // The name is already in the title.
-                    "categoryLabels": [{ "properties": { "show": off() } }],
+                    "label": default(json!({ "show": off() })),
+                    "outline": default(json!({ "show": off() })),
+                    "fillCustom": default(json!({
+                        "show": on(),
+                        "fillColor": solid(if *main { colors.high } else { CARD_COLOR }),
+                        "transparency": literal("0D"),
+                    })),
+                    "padding": default(json!({
+                        "paddingSelection": text_literal("Custom"),
+                        "leftMargin": literal("0L"), "rightMargin": literal("0L"),
+                        "topMargin": literal("0L"), "bottomMargin": literal("0L"),
+                    })),
                 },
             })
         }
-        (PlannedContent::Bars { column, measure }, VisualContent::Bars { format, .. }) => {
+        (
+            PlannedContent::Bars {
+                column,
+                measure,
+                even,
+            },
+            VisualContent::Bars { format, .. },
+        ) => {
             let name = model.measure_name(measure);
+            // Each bar from light to dark with its own value.
+            let scale = json!([{
+                "properties": { "fill": { "solid": { "color": { "expr": { "FillRule": {
+                    "Input": field("Measure", name),
+                    "FillRule": { "linearGradient2": {
+                        "min": { "color": text_literal(colors.low)["expr"] },
+                        "max": { "color": text_literal(colors.high)["expr"] },
+                        "nullColoringStrategy": { "strategy": text_literal("asZero")["expr"] },
+                    } },
+                } } } } } },
+                "selector": { "data": [{ "dataViewWildcard": { "matchingOption": 1 } }] },
+            }]);
+            let one_color = json!([{ "properties": { "defaultColor": solid(colors.main) } }]);
             chart(
                 "clusteredBarChart",
                 &model.column(column)?.name,
@@ -2294,20 +3183,96 @@ fn visual_document(
                     "labels": outside(figures(*format)),
                     // The figures are on the bars: no key for the colour scale.
                     "legend": [{ "properties": { "show": off() } }],
-                    // Each bar from light to dark with its own value.
-                    "dataPoint": [{
-                        "properties": { "fill": { "solid": { "color": { "expr": { "FillRule": {
-                            "Input": field("Measure", name),
-                            "FillRule": { "linearGradient2": {
-                                "min": { "color": text_literal(colors.low)["expr"] },
-                                "max": { "color": text_literal(colors.high)["expr"] },
-                                "nullColoringStrategy": { "strategy": text_literal("asZero")["expr"] },
-                            } },
-                        } } } } } },
-                        "selector": { "data": [{ "dataViewWildcard": { "matchingOption": 1 } }] },
-                    }],
+                    "dataPoint": if *even { one_color } else { scale },
                 }),
             )
+        }
+        (
+            PlannedContent::Breakdown { column, measures },
+            VisualContent::Breakdown { rows, formats, .. },
+        ) => {
+            let portion = Measure::Portion(column.clone());
+            let share = model.measure_name(&portion);
+            let headed = |mut value: serde_json::Value, heading: &str| {
+                value["displayName"] = json!(heading);
+                // With one field marked, a table hides every measure.
+                if let Some(fields) = value.as_object_mut() {
+                    fields.remove("active");
+                }
+                value
+            };
+            let mut projections = vec![headed(
+                projection("Column", &model.column(column)?.name),
+                &sentence_case(column),
+            )];
+            projections.extend(std::iter::once(&portion).chain(measures).map(|measure| {
+                headed(
+                    projection("Measure", model.measure_name(measure)),
+                    &measure.heading(),
+                )
+            }));
+            let mut objects = table_objects(colors);
+            // Few rows breathe; many have to fit.
+            objects["grid"][0]["properties"]["rowPadding"] = literal(match rows.len() {
+                ..=3 => "7D",
+                4 => "4D",
+                _ => "1D",
+            });
+            // Every column fits in the card: the values take what is left.
+            let widths = std::iter::once(44)
+                .chain(formats.iter().zip(measures).enumerate().map(
+                    |(index, (format, measure))| {
+                        let longest = rows
+                            .iter()
+                            .filter_map(|row| row.values.get(index).copied().flatten())
+                            .map(|value| figure_length(value, *format))
+                            .max()
+                            .unwrap_or(0);
+                        let heading = measure.heading();
+                        let word = heading.split(' ').map(|word| word.chars().count()).max();
+                        // A cut word of the heading would wrap by letters.
+                        (longest * 7 + 12).max(word.unwrap_or(0) * 6 + 18) as u32
+                    },
+                ))
+                .collect::<Vec<_>>();
+            let left = (visual.width - 36)
+                .saturating_sub(widths.iter().sum())
+                .max(72);
+            objects["columnWidth"] = std::iter::once(left)
+                .chain(widths)
+                .zip(&projections)
+                .map(|(width, column)| {
+                    json!({
+                        "properties": { "value": literal(&format!("{width}D")) },
+                        "selector": { "metadata": column["queryRef"] },
+                    })
+                })
+                .collect();
+            let headers = &mut objects["columnHeaders"][0]["properties"];
+            headers["autoSizeColumnWidth"] = off();
+            headers["columnAdjustment"] = text_literal("none");
+            for (part, size) in [("columnHeaders", "8D"), ("values", "9D")] {
+                objects[part][0]["properties"]["fontSize"] = literal(size);
+            }
+            // Behind the figure, a bar as long as the part it is.
+            objects["columnFormatting"] = json!([{
+                "properties": { "dataBars": {
+                    "positiveColor": solid(colors.edge),
+                    "negativeColor": solid(colors.edge),
+                    "axisColor": solid(CARD_COLOR),
+                    "reverseDirection": off(),
+                    "hideText": off(),
+                } },
+                "selector": { "metadata": format!("{TABLE}.{share}") },
+            }]);
+            json!({
+                "visualType": "tableEx",
+                "query": {
+                    "queryState": { "Values": { "projections": projections } },
+                    "sortDefinition": sorted("Measure", share, "Descending"),
+                },
+                "objects": objects,
+            })
         }
         (PlannedContent::Share { column, measure }, _) => chart(
             "donutChart",
@@ -2361,20 +3326,39 @@ fn visual_document(
                 date,
                 period,
                 measure,
+                even,
             },
-            VisualContent::Line { items, format },
+            VisualContent::Line { items, format, .. },
         ) => {
             let name = model.period_name(date, *period);
+            let (top, whole) = axis_top(items);
+            let scale = FigureFormat {
+                decimals: if whole && format.unit == 1 {
+                    0
+                } else {
+                    format.decimals
+                },
+                ..*format
+            };
+            let mut values = value_axis(scale, zero_edge(items));
+            // Cut to its range, a level line would run along the edge of the card.
+            if *even && top > 0.0 {
+                values[0]["properties"]["end"] = literal(&format!("{top}D"));
+            }
             chart(
-                "areaChart",
+                if *even { "lineChart" } else { "areaChart" },
                 name,
                 measure,
                 sorted("Column", name, "Ascending"),
                 json!({
                     "categoryAxis": axis_text(json!({ "gridlineShow": off() })),
-                    "valueAxis": value_axis(*format, zero_edge(items)),
+                    "valueAxis": values,
                     "dataPoint": [{ "properties": { "defaultColor": solid(colors.main) } }],
-                    "lineStyles": [{ "properties": { "strokeWidth": literal("3L") } }],
+                    "lineStyles": [{ "properties": {
+                        "strokeWidth": literal("3L"),
+                        "showMarker": if *even { on() } else { off() },
+                        "markerSize": literal("7D"),
+                    } }],
                 }),
             )
         }
@@ -2410,29 +3394,14 @@ fn visual_document(
                     } },
                     "sortDefinition": sorted("Column", row_number, "Ascending"),
                 },
-                "objects": {
-                    "grid": [{ "properties": {
-                        "gridVertical": off(), "gridHorizontal": on(),
-                        "gridHorizontalColor": solid(GRID), "rowPadding": literal("4D"),
-                    } }],
-                    "columnHeaders": [{ "properties": {
-                        "backColor": solid(colors.desk), "fontColor": solid(INK), "bold": on(),
-                        // The columns share the whole width, as in the preview.
-                        "columnAdjustment": text_literal("growToFit"),
-                    } }],
-                    "values": [{ "properties": {
-                        "backColorPrimary": solid(CARD_COLOR), "backColorSecondary": solid("#f7faf9"),
-                        "fontColorPrimary": solid(INK), "fontColorSecondary": solid(INK),
-                    } }],
-                    "total": [{ "properties": { "totals": off() } }],
-                },
+                "objects": table_objects(colors),
             })
         }
         _ => return Err("No se pudo preparar el informe.".to_owned()),
     };
-    body["visualContainerObjects"] = container(visual, model, colors);
+    body["visualContainerObjects"] = container(index, visual, model, colors);
     body["drillFilterOtherVisuals"] = json!(true);
-    Ok(json!({
+    let mut document = json!({
         "$schema": report_schema("visualContainer/2.0.0"),
         "name": visual_id(index),
         "position": {
@@ -2440,7 +3409,51 @@ fn visual_document(
             "width": visual.width, "height": visual.height, "tabOrder": index * 1000,
         },
         "visual": body,
-    }))
+    });
+    // Rows without the value are no category: the second line counts them.
+    if let Some(column) = model.drawn_column(&visual.content)? {
+        document["filterConfig"] = json!({ "filters": [{
+            "name": format!("conValor{:02}", index + 1),
+            "field": field("Column", column),
+            "type": "Advanced",
+            "filter": {
+                "Version": 2,
+                "From": [{ "Name": "d", "Entity": TABLE, "Type": 0 }],
+                "Where": [{ "Condition": { "Not": { "Expression": { "Comparison": {
+                    "ComparisonKind": 0,
+                    "Left": { "Column": {
+                        "Expression": { "SourceRef": { "Source": "d" } }, "Property": column,
+                    } },
+                    "Right": { "Literal": { "Value": "null" } },
+                } } } } }],
+            },
+            "howCreated": "User",
+        }] });
+    }
+    Ok(document)
+}
+
+fn table_objects(colors: &ReportPaletteColors) -> serde_json::Value {
+    use serde_json::json;
+    let on = || literal("true");
+    let off = || literal("false");
+    json!({
+        "grid": [{ "properties": {
+            "gridVertical": off(), "gridHorizontal": on(),
+            "gridHorizontalColor": solid(GRID), "rowPadding": literal("4D"),
+        } }],
+        "columnHeaders": [{ "properties": {
+            "backColor": solid(colors.desk), "fontColor": solid(INK), "bold": on(),
+            "wordWrap": on(),
+            // The columns share the whole width, as in the preview.
+            "columnAdjustment": text_literal("growToFit"),
+        } }],
+        "values": [{ "properties": {
+            "backColorPrimary": solid(CARD_COLOR), "backColorSecondary": solid("#f7faf9"),
+            "fontColorPrimary": solid(INK), "fontColorSecondary": solid(INK),
+        } }],
+        "total": [{ "properties": { "totals": off() } }],
+    })
 }
 
 /// Power BI cuts a line's axis to its own range, so a flat series looks like a
@@ -2454,6 +3467,31 @@ fn zero_edge(items: &[ReportPoint]) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// The top of the scale the preview draws (`axisTicks`), and whether its steps
+/// are whole enough to be written without decimals.
+fn axis_top(items: &[ReportPoint]) -> (f64, bool) {
+    let top = items
+        .iter()
+        .fold(0.0_f64, |top, point| top.max(point.value));
+    let bottom = items
+        .iter()
+        .fold(0.0_f64, |low, point| low.min(point.value));
+    let rough = match (top - bottom) / 4.0 {
+        rough if rough > 0.0 => rough,
+        _ => 1.0,
+    };
+    let power = 10_f64.powf(rough.log10().floor());
+    let size = [1.0, 2.0, 2.5, 5.0]
+        .into_iter()
+        .find(|size| size * power >= rough)
+        .unwrap_or(10.0);
+    let step = size * power;
+    (
+        (top / step).ceil() * step,
+        step >= 5.0 && step.fract() == 0.0,
+    )
 }
 
 fn random_uuid() -> Result<String, String> {
@@ -2476,12 +3514,15 @@ fn random_uuid() -> Result<String, String> {
     ))
 }
 
-/// Every file of the project, by path relative to its folder.
+/// A path relative to the folder of the project, and its text.
+type ProjectFile = (String, String);
+
+/// Every file of the project, and the template that holds the same report.
 fn project_files(
     design: &ReportDesign,
     parquet: &Path,
     name: &str,
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<(Vec<ProjectFile>, Vec<u8>), String> {
     use serde_json::json;
     let mut plan = parquet_scan(parquet)?;
     let schema = plan
@@ -2500,7 +3541,8 @@ fn project_files(
             ));
         }
     }
-    let visuals = plan_visuals(&plan, design)??;
+    let figures = Figures::new(&plan, design);
+    let visuals = plan_visuals(&figures, design)??;
     let model = Model::new(&schema, &visuals);
     let colors = design.palette.colors();
 
@@ -2572,6 +3614,10 @@ fn project_files(
         json!({
             "name": "Columnia",
             "dataColors": colors.series,
+            "textClasses": {
+                "label": { "fontFace": TEXT_FONT }, "title": { "fontFace": TITLE_FONT },
+                "callout": { "fontFace": TITLE_FONT }, "header": { "fontFace": TITLE_FONT },
+            },
             "foreground": INK,
             "background": CARD_COLOR,
             "tableAccent": colors.main,
@@ -2601,7 +3647,7 @@ fn project_files(
         }),
     )?;
     for (index, visual) in visuals.iter().enumerate() {
-        let shown = preview_content(&plan, visual)?;
+        let shown = preview_content(&figures, visual)?;
         let document = visual_document(index, visual, &shown, &model, colors)?;
         add(
             format!(
@@ -2622,23 +3668,97 @@ fn project_files(
     let definition = "Informe.SemanticModel/definition";
     files.push((
         format!("{definition}/database.tmdl"),
-        "database\n\tcompatibilityLevel: 1600\n".to_owned(),
+        format!("database\n\tcompatibilityLevel: {COMPATIBILITY_LEVEL}\n"),
     ));
     files.push((
         format!("{definition}/model.tmdl"),
         format!(
-            "model Model\n\tculture: es-ES\n\tdefaultPowerBIDataSourceVersion: powerBI_V3\n\tsourceQueryCulture: es-ES\n\nannotation __PBI_TimeIntelligenceEnabled = 0\n\nref table {TABLE}\n"
+            "model Model\n\tculture: {MODEL_CULTURE}\n\tdefaultPowerBIDataSourceVersion: powerBI_V3\n\tsourceQueryCulture: {MODEL_CULTURE}\n\nannotation __PBI_TimeIntelligenceEnabled = 0\n\nref table {TABLE}\n"
         ),
     ));
-    files.push((
-        format!("{definition}/tables/{TABLE}.tmdl"),
-        model.tmdl(&windows_path(parquet))?,
-    ));
-    Ok(files)
+    let table = model.table(&visuals, &windows_path(parquet))?;
+    files.push((format!("{definition}/tables/{TABLE}.tmdl"), table.tmdl()));
+    let template = template_file(&table.tmsl(&random_uuid()?), &files)
+        .map_err(|error| format!("No se pudo preparar el informe: {error}"))?;
+    Ok((files, template))
 }
 
-/// Writes the project in a new folder beside the export and returns its
-/// `.pbip`. A folder the person already has is never touched.
+/// The same report as a Power BI template (`.pbit`). A project opens without
+/// data and asks to refresh; a template loads them on its own. Microsoft does
+/// not document its parts, so the project always goes beside it.
+fn template_file(
+    model: &serde_json::Value,
+    project: &[ProjectFile],
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    use serde_json::json;
+    use std::io::Write as _;
+    const CONTENT_TYPES: &str = "\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"json\" ContentType=\"\" /><Override PartName=\"/Version\" ContentType=\"\" /><Override PartName=\"/DataModelSchema\" ContentType=\"\" /><Override PartName=\"/DiagramLayout\" ContentType=\"\" /><Override PartName=\"/Settings\" ContentType=\"application/json\" /><Override PartName=\"/Metadata\" ContentType=\"application/json\" /></Types>";
+    let wide = |text: String| {
+        text.encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>()
+    };
+    let diagram = "Todas las tablas";
+    let mut parts = vec![
+        // The version of a package whose report is in the PBIR format.
+        ("Version".to_owned(), wide("1.32".to_owned())),
+        ("[Content_Types].xml".to_owned(), CONTENT_TYPES.into()),
+        (
+            "DataModelSchema".to_owned(),
+            wide(serde_json::to_string_pretty(model)?),
+        ),
+        (
+            "DiagramLayout".to_owned(),
+            wide(
+                json!({
+                    "version": "1.1.0",
+                    "diagrams": [{
+                        "ordinal": 0, "scrollPosition": { "x": 0, "y": 0 }, "nodes": [],
+                        "name": diagram, "zoomValue": 100, "pinKeyFieldsToTop": false,
+                        "showExtraHeaderInfo": false, "hideKeyFieldsWhenCollapsed": false,
+                        "tablesLocked": false,
+                    }],
+                    "selectedDiagram": diagram,
+                    "defaultDiagram": diagram,
+                })
+                .to_string(),
+            ),
+        ),
+        (
+            "Settings".to_owned(),
+            wide(
+                json!({
+                    "Version": 4,
+                    "ReportSettings": {},
+                    "QueriesSettings": {
+                        "TypeDetectionEnabled": true, "RelationshipImportEnabled": true,
+                        "Version": "2.130.0.0",
+                    },
+                })
+                .to_string(),
+            ),
+        ),
+        (
+            "Metadata".to_owned(),
+            wide(json!({ "Version": 5, "AutoCreatedRelationships": [] }).to_string()),
+        ),
+    ];
+    parts.extend(project.iter().filter_map(|(path, text)| {
+        let part = path.strip_prefix("Informe.Report/")?;
+        (part.starts_with("StaticResources/") || part.starts_with("definition/"))
+            .then(|| (format!("Report/{part}"), text.clone().into_bytes()))
+    }));
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let mut archive = ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, bytes) in parts {
+        archive.start_file(name, options)?;
+        archive.write_all(&bytes)?;
+    }
+    Ok(archive.finish()?.into_inner())
+}
+
+/// Writes the project in a new folder beside the export, with its template, and
+/// returns its `.pbip`. A folder the person already has is never touched.
 pub(super) fn write_report_project(
     export: &Path,
     design: &ReportDesign,
@@ -2655,7 +3775,7 @@ pub(super) fn write_report_project(
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_else(|| "datos".to_owned());
-    let files = project_files(design, &export, &name)?;
+    let (files, template) = project_files(design, &export, &name)?;
     // Neither Explorer nor Power BI opens a path with the verbatim prefix.
     let shown = PathBuf::from(windows_path(&export));
     let parent = shown
@@ -2683,7 +3803,10 @@ pub(super) fn write_report_project(
             }
             fs::write(path, text)?;
         }
-        Ok(())
+        fs::write(
+            folder.join(format!("{name}.{TEMPLATE_EXTENSION}")),
+            &template,
+        )
     };
     if let Err(error) = write() {
         // Created just above, so nothing of the person's is inside.
@@ -2691,6 +3814,13 @@ pub(super) fn write_report_project(
         return Err(format!("No se pudo guardar el informe: {error}"));
     }
     Ok(folder.join(format!("{name}.pbip")))
+}
+
+const TEMPLATE_EXTENSION: &str = "pbit";
+
+/// The file to open: the template, which loads its data on its own.
+pub(super) fn report_template(project: &Path) -> PathBuf {
+    project.with_extension(TEMPLATE_EXTENSION)
 }
 
 pub(super) fn report_result(project: &Path, opened: bool) -> PowerBiReport {

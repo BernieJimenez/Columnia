@@ -226,7 +226,7 @@ export async function installTauriMock(page: Page, options: TauriMockOptions): P
           if (!report) break;
           return report;
         }
-        case "create_power_bi_report": return { folderName: "ventas-informe", fileName: "ventas.pbip", opened: true };
+        case "create_power_bi_report": return { folderName: "ventas-informe", fileName: "ventas.pbit", opened: true };
         case "export_dataset":
           if (!fixture.exportResult) break;
           return fixture.exportResult;

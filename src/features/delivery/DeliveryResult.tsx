@@ -252,10 +252,12 @@ export function DeliveryResult({
           <p>
             <strong>Informe creado</strong> en la carpeta {powerBiState.report.folderName}, junto a la copia.{" "}
             {powerBiState.report.opened
-              ? "Power BI Desktop se está abriendo: pulsa «Actualizar ahora» allí para cargar los datos."
-              : `Power BI Desktop no está instalado. Cuando lo tengas, abre ${powerBiState.report.fileName} y pulsa «Actualizar ahora».`}
+              ? "Power BI Desktop se está abriendo y carga los datos solo. Guarda allí el informe para conservarlo."
+              : `Power BI Desktop no está instalado. Cuando lo tengas, abre ${powerBiState.report.fileName}.`}
           </p>
-          <p>El informe lee los datos de esta copia: no la muevas ni la borres.</p>
+          <p>
+            El informe lee los datos de esta copia: no la muevas ni la borres. Si Power BI no acepta la plantilla, abre en esa carpeta el proyecto .pbip y pulsa «Actualizar ahora».
+          </p>
         </div>
       )}
       {powerBiState.kind === "error" && (

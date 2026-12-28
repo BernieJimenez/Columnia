@@ -1,8 +1,8 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import type { DatasetPreview, ExportResult } from "../src/bridge";
 import { axeViolations } from "./support/axe";
-import { REPORTS } from "./support/reports";
+import { EVEN_SUMMARY, REPORTS } from "./support/reports";
 import { installTauriMock, recordedCalls } from "./support/tauri-mock";
 
 const dataset = {
@@ -25,14 +25,34 @@ const exportResult = {
 
 const VARIANTS = ["Resumen", "Evolución en el tiempo", "Comparar categorías", "Tabla de detalle"];
 
-async function openDesigner(page: Page) {
-  await installTauriMock(page, { dataset, exportResult, reports: REPORTS });
+async function openDesigner(page: Page, reports = REPORTS) {
+  await installTauriMock(page, { dataset, exportResult, reports });
   await page.goto("/");
   await page.getByRole("button", { name: "Elegir archivo" }).click();
   await page.getByRole("button", { name: "Continuar a Entregar" }).click();
   await page.getByRole("radio", { name: "Power BI" }).check();
   await page.getByRole("button", { name: "Diseñar el informe" }).click();
   return page.getByRole("dialog", { name: "Diseñar el informe" });
+}
+
+/** What the page cuts: a card, or a key figure that would read as another number. */
+function clippedVisuals(dialog: Locator) {
+  return dialog.evaluate((root) => {
+    const panel = root.querySelector(".sheet-dialog__panel")!;
+    const problems = panel.scrollWidth > panel.clientWidth ? ["el diálogo se desplaza en horizontal"] : [];
+    for (const figure of root.querySelectorAll<HTMLElement>(".report-visual")) {
+      if (figure.scrollHeight > figure.clientHeight + 1) problems.push(`«${figure.querySelector("figcaption strong")?.textContent}» se recorta`);
+    }
+    // A key figure that lost a digit would read as another number.
+    for (const figure of root.querySelectorAll<HTMLElement>(".report-card")) {
+      const text = document.createRange();
+      text.selectNodeContents(figure);
+      const card = figure.getBoundingClientRect();
+      const { left, right } = text.getBoundingClientRect();
+      if (left < card.left - 1 || right > card.right + 1) problems.push(`«${figure.textContent}» no cabe a lo ancho`);
+    }
+    return problems;
+  });
 }
 
 test("diseña un informe de Power BI, accesible y sin recortes en cada variante", async ({ page }, testInfo) => {
@@ -47,22 +67,7 @@ test("diseña un informe de Power BI, accesible y sin recortes en cada variante"
       await expect(dialog.getByRole("region", { name: "Vista previa" })).toHaveAttribute("aria-busy", "false");
       await expect(dialog.getByRole("figure").first()).toBeVisible();
       violations.push(...await axeViolations(page, label));
-      const clipped = await dialog.evaluate((root) => {
-        const panel = root.querySelector(".sheet-dialog__panel")!;
-        const problems = panel.scrollWidth > panel.clientWidth ? ["el diálogo se desplaza en horizontal"] : [];
-        for (const figure of root.querySelectorAll<HTMLElement>(".report-visual")) {
-          if (figure.scrollHeight > figure.clientHeight + 1) problems.push(`«${figure.querySelector("figcaption strong")?.textContent}» se recorta`);
-        }
-        // A key figure that lost a digit would read as another number.
-        for (const figure of root.querySelectorAll<HTMLElement>(".report-card")) {
-          const text = document.createRange();
-          text.selectNodeContents(figure);
-          const card = figure.getBoundingClientRect();
-          const { left, right } = text.getBoundingClientRect();
-          if (left < card.left - 1 || right > card.right + 1) problems.push(`«${figure.textContent}» no cabe a lo ancho`);
-        }
-        return problems;
-      });
+      const clipped = await clippedVisuals(dialog);
       expect(clipped, label).toEqual([]);
       // Every choice is in sight on a laptop: a cut list hides that there are more.
       if (width === 1280) {
@@ -71,6 +76,19 @@ test("diseña un informe de Power BI, accesible y sin recortes en cada variante"
       }
       await testInfo.attach(label, { body: await page.screenshot(), contentType: "image/png" });
     }
+  }
+  expect(violations, violations.join("\n")).toEqual([]);
+});
+
+test("un Resumen de promedios casi iguales cabe entero y es accesible", async ({ page }, testInfo) => {
+  const dialog = await openDesigner(page, { ...REPORTS, summary: EVEN_SUMMARY });
+  const violations: string[] = [];
+  for (const [width, height] of [[1280, 800], [1920, 1032], [320, 720]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(dialog.getByRole("table")).toHaveCount(2);
+    violations.push(...await axeViolations(page, `${width} px`));
+    expect(await clippedVisuals(dialog), `${width} px`).toEqual([]);
+    await testInfo.attach(`${width} px`, { body: await page.screenshot(), contentType: "image/png" });
   }
   expect(violations, violations.join("\n")).toEqual([]);
 });

@@ -68,10 +68,14 @@ El menú **Más**, arriba a la derecha, abre el resto:
    La vista previa usa todas tus filas. También puedes pulsar el título o un
    gráfico para cambiarlo ahí mismo, y elegir el color arriba.
 3. Pulsa **Usar este diseño** y después **Exportar y crear el informe**.
-4. En Power BI, pulsa **Actualizar ahora** para cargar los datos.
+4. Power BI se abre con el informe y carga los datos solo. Guárdalo allí para
+   conservar tus cambios.
 
-El informe queda en la carpeta `<nombre>-informe`, junto a la copia Parquet de
-la que lee los datos: no muevas ni borres esa copia.
+En la carpeta `<nombre>-informe`, junto a la copia Parquet, quedan la plantilla
+que se abre (`.pbit`) y el mismo informe como proyecto (`.pbip`). Los dos leen
+los datos de esa copia: no la muevas ni la borres. Si tu versión de Power BI no
+acepta la plantilla, abre el proyecto y pulsa **Actualizar ahora**: un proyecto
+se abre siempre sin datos.
 
 ## Guardar el trabajo
 

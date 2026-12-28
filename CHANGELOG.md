@@ -29,8 +29,8 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
   tabla de detalle. Columnia propone la medida, la fecha y las columnas, y todo
   se puede cambiar viendo el resultado. Al exportar, crea junto a la copia
   Parquet una carpeta `<nombre>-informe` con un proyecto de Power BI
-  (`.pbip`) con esa página, sus gráficos y sus medidas, y lo abre. Los datos
-  aparecen al pulsar «Actualizar ahora» en Power BI. Las columnas con datos
+  (`.pbip`) y una plantilla (`.pbit`) con esa página, sus gráficos y sus
+  medidas, y abre la plantilla. Las columnas con datos
   personales no se ofrecen para los gráficos, y una carpeta que ya existe no se
   toca.
   Cada variante se elige por la miniatura de su página, y todos los controles
@@ -38,6 +38,29 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
   pulsándolos en la propia página, y el informe puede ser verde, azul, grafito
   o cálido. Las cifras del resumen dicen cuánto cambian entre los dos últimos
   periodos completos («nov 2025: +12 % vs oct»).
+- El informe de Power BI se abre ya con sus datos y sin avisos. Antes salían dos:
+  «Una o varias columnas calculadas deben actualizarse manualmente», porque el
+  mes o el año de cada fila era una columna calculada, y ahora se lee con los
+  datos; y «Algunas de las tablas tienen datos incompletos», que Power BI
+  enseña siempre al abrir un proyecto `.pbip` sin datos guardados. Por eso
+  Columnia abre una plantilla `.pbit`, que los carga sola, y deja también el
+  proyecto en la carpeta. Comprobado en Power BI Desktop 2.160 con 2 millones de
+  filas; Microsoft no documenta cómo crear una plantilla desde fuera, así que una
+  versión futura podría no aceptarla.
+- El «Resumen» del informe dice algo también cuando los promedios casi no
+  cambian (menos de un 5 % entre el mayor y el menor). En lugar de barras iguales
+  y bloques planos, enseña las filas de cada periodo, un anillo con el reparto,
+  una tabla por categoría con todos los promedios y una línea fina con su nota
+  («Casi igual todos los meses: de 49.94 a 50.01»). El eje sigue partiendo de
+  cero: no exagera diferencias que no lo son.
+- Los gráficos del informe ya no tienen una categoría «(En blanco)»: dejan fuera
+  las filas sin ese dato y dicen cuántas son. También avisan si el último mes está
+  a medias («jul 2023 solo llega al día 1»).
+- Acabado nuevo del informe: tarjetas con sombra, la cifra principal sobre el
+  color de la página, cifras alineadas con su título y, bajo un promedio que no
+  cambia, entre qué valores se mueve. Más nombres de columna salen en español
+  («cpu_usage», «Uso de CPU»), y la vista previa escribe los números con el
+  formato regional de Windows, como Power BI.
 - Entregar avisa si la clave elegida para «Actualizar por clave» no sirve:
   al marcar una columna con nulos dice cuántos tiene, y con una sola columna
   clave, cuántas filas repiten un valor. El script se detendría sin tocar la
