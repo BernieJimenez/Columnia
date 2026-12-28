@@ -49,7 +49,7 @@ Elige destino y formato y guarda una copia; el original no se modifica.
 
 ![Gráficos con indicadores, barras e histograma](docs/images/gallery/04-graficos.png)
 
-![Consulta SQL agrupada y resultados dentro de Columnia](docs/images/gallery/06-sql-local.png)
+![Consulta SQL de solo lectura y sus resultados dentro de Columnia](docs/images/gallery/06-sql-local.png)
 
 Las capturas usan datos sintéticos y no contienen información personal ni datos de producción.
 
