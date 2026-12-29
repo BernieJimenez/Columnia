@@ -149,9 +149,10 @@ export function ReusableTaskPanel({
   }
 
   const catalogReady = reusableTasks.catalogState === "ready";
-  // Nothing saved and nothing to save from: no row at all.
-  if (draft === null && !pendingTaskId && !deletedTaskName
-    && (reusableTasks.catalogState === "unavailable" || (catalogReady && reusableTasks.tasks.length === 0))) return null;
+  // Nothing saved and nothing to save from: no row at all, nor one that shows
+  // up for an instant while the catalog is read.
+  if (draft === null && !pendingTaskId && !deletedTaskName && reusableTasks.tasks.length === 0
+    && (catalogReady || reusableTasks.catalogState === "unavailable" || reusableTasks.catalogState === "loading")) return null;
 
   const summaryDetail = !catalogReady
     ? ""

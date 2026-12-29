@@ -445,6 +445,12 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Cambiado
 
+- Un CSV con coma decimal se abre sin preguntar, porque Limpiar ya sabe leerla.
+  Cargar solo pregunta si todas las comas de una columna podrían ser también de
+  miles, como «1,234».
+- Un proyecto guardado con un análisis anterior a esta versión lo vuelve a
+  calcular al abrirse, y así Limpiar propone también lo que ha aprendido desde
+  entonces.
 - Logo nuevo: una tabla con su columna central en ámbar. El icono de Windows y
   la barra lateral usan ahora el mismo dibujo; antes eran dos distintos.
 - Limpiar reconoce más formas de decir «sin dato»: «sin información», «no aplica»,
@@ -477,6 +483,8 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Corregido
 
+- Cargar ya no enseña un instante «Reutilizar una tarea» cuando no hay ninguna
+  tarea guardada.
 - `supply-chain:check` ya no cuenta un aviso «sin mantenimiento» y otro de
   memoria cuando no hay ninguno.
 - En Limpiar, la tabla de «Ver» ya no se sale de su tarjeta ni queda debajo de

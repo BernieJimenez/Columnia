@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
@@ -103,6 +103,15 @@ beforeEach(() => {
 });
 
 describe("ReusableTaskPanel", () => {
+  it("no aparece mientras lee el catálogo ni cuando está vacío", async () => {
+    let answer!: (tasks: never[]) => void;
+    bridge.listReusableTasks.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    render(<ReusableTaskPanel connected blocked={false} schema={null} draft={null} onApply={vi.fn()} />);
+    expect(screen.queryByText("Reutilizar una tarea")).not.toBeInTheDocument();
+    await act(async () => answer([]));
+    expect(screen.queryByText("Reutilizar una tarea")).not.toBeInTheDocument();
+  });
+
   it("muestra las conversiones guardadas como borrador y conserva la confirmación existente", async () => {
     bridge.openReusableTask.mockResolvedValue(taskWithConversionPolicy);
     const onApply = vi.fn();

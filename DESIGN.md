@@ -268,7 +268,7 @@ Un archivo sin dudas se abre sin preguntar (`directLoadDecision` en
 `loadModel.ts`) y Limpiar lo dice en una línea discreta (`DirectLoadNotice`) con
 «Corregir la lectura», que se retira con el primer cambio. El diálogo se abre
 solo si hay algo que decidir: varias hojas o una oculta, encabezados vacíos,
-repetidos o que parecen un dato, fila de título, una sola columna, coma decimal,
+repetidos o que parecen un dato, fila de título, una sola columna, comas que pueden ser de miles o decimales,
 texto mal decodificado, tipos que no convierten, esquema distinto del guardado o
 un archivo que necesita aviso de recursos.
 

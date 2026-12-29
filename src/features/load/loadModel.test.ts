@@ -407,9 +407,15 @@ describe("decisión de carga directa", () => {
     ["fila de título", review(["Informe anual", "column_2", "column_3"], [["a", "b", "c"]], ["Informe anual", null, null])],
     ["carácter de sustituci\u00f3n en un nombre", review(["cliente", "ciudad\uFFFD"])],
     ["mojibake en una celda", review(["cliente", "ciudad"], [["Ana", "BogotÃ¡"]])],
-    ["coma decimal", review(["cliente", "total"], [["Ana", "1.234,56"], ["Eva", "12,5"]])],
+    ["una coma que puede ser de miles o decimal", review(["cliente", "total"], [["Ana", "1,234"], ["Eva", "12,500"], ["Luis", "7"]])],
   ])("pregunta por %s", (_, header) => {
     expect(direct(source(), {}, header)).toBe("review");
+  });
+
+  it("no pregunta por los números que Limpiar ya sabe leer", () => {
+    for (const totals of [["1.234,56", "12,5"], ["1,234", "8,75"], ["1,234", "1,234.50"], ["RD$ 1,234", "RD$ 950"], ["0,125", "0,250"]]) {
+      expect(direct(source(), {}, review(["cliente", "total"], totals.map((total) => ["Ana", total]))), totals.join()).toBe("load");
+    }
   });
 
   it("no confunde una coma decimal aislada ni un nombre con número final", () => {

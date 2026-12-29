@@ -380,6 +380,8 @@ export interface DatasetProfile {
   temporalSeries?: TemporalSeriesSummary[];
   /** How and when it was computed; absent in profiles saved before 2026-11-01. */
   provenance?: ProfileProvenance;
+  /** The rules it was computed with; absent in profiles saved before 2026-12-29. */
+  rulesVersion?: number;
 }
 
 /** Polars in memory, or by blocks with Polars and DuckDB; both read every row. */

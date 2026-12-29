@@ -1907,6 +1907,7 @@ where
         categorical_group_summaries,
         temporal_series,
         provenance: None,
+        rules_version: Some(PROFILE_RULES_VERSION),
     })
 }
 
@@ -3009,6 +3010,7 @@ where
         categorical_group_summaries,
         temporal_series,
         provenance: None,
+        rules_version: Some(PROFILE_RULES_VERSION),
     })
 }
 

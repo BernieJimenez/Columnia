@@ -160,6 +160,19 @@ export function usesDecimalComma({ columns, rows }: DelimitedHeaderModePreview):
   });
 }
 
+/**
+ * Limpiar reads decimal commas on its own, so they are no reason to ask. Only
+ * a column where every comma could also group thousands («1,234») still is.
+ */
+function hasUnsettledComma({ columns, rows }: DelimitedHeaderModePreview): boolean {
+  return columns.some((_, index) => {
+    const values = rows.map((row) => row[index]?.trim()).filter(Boolean) as string[];
+    const unsettled = values.filter((value) => /^[-+]?[1-9]\d{0,2},\d{3}$/.test(value)).length;
+    const settled = values.some((value) => !/^[-+]?(\d+|[1-9]\d{0,2},\d{3})$/.test(value) && /^[-+(]?[\d.,]+\)?$/.test(value));
+    return unsettled * 2 > values.length && !settled;
+  });
+}
+
 function delimitedDoubt({ firstRow, generated }: DelimitedHeaderReview): boolean {
   const names = firstRow.columns.map((column) => column.name);
   // One column usually means the separator was not detected.
@@ -168,7 +181,7 @@ function delimitedDoubt({ firstRow, generated }: DelimitedHeaderReview): boolean
     || headerDoubt(generated.rows[0] ?? [])
     || looksLikeTitleRow(firstRow.columns)
     || firstRow.rows.some((row) => row.some((cell) => cell != null && BROKEN_TEXT.test(cell)))
-    || usesDecimalComma(firstRow);
+    || hasUnsettledComma(firstRow);
 }
 
 export function beginDatasetLoad(current: DatasetStatus): DatasetStatus {

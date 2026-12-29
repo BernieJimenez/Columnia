@@ -1170,6 +1170,24 @@ pub struct DatasetProfile {
     /// How and when it was computed; absent in profiles saved before 2026-11-01.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     provenance: Option<ProfileProvenance>,
+    /// The rules it was computed with; absent in profiles saved before 2026-12-29.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rules_version: Option<u32>,
+}
+
+/// Raise it when the profile learns to detect something the proposal offers: a
+/// project saved with other rules is then analysed again when it opens.
+const PROFILE_RULES_VERSION: u32 = 1;
+
+impl DatasetProfile {
+    pub(crate) fn has_current_rules(&self) -> bool {
+        self.rules_version == Some(PROFILE_RULES_VERSION)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn project_test_forget_rules(&mut self) {
+        self.rules_version = None;
+    }
 }
 
 /// How a profile was computed (2026-11-01), so Revisar can say it: with

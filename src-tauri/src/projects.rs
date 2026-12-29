@@ -1722,7 +1722,9 @@ impl ProjectStore {
         stored.summary.storage_bytes = self.stored_project_storage_bytes(&stored).ok();
         ensure_project_open_not_cancelled(is_cancelled())?;
         let workspace = decode_workspace(&stored)?;
-        let mut profile = decode_profile(&stored)?;
+        // Saved with older rules it lacks what the proposal offers today:
+        // it is dropped and computed again, like one of another generation.
+        let mut profile = decode_profile(&stored)?.filter(DatasetProfile::has_current_rules);
         ensure_project_open_not_cancelled(is_cancelled())?;
         let candidate = if let Some(generation_name) = stored.generation_name.as_deref() {
             let generation = self.generation_path(&stored.summary.id, generation_name)?;
@@ -4173,6 +4175,44 @@ mod tests {
         let result = reopened
             .open(&DatasetState::default(), project.id)
             .expect("un snapshot cambiado debe seguir abriendo el proyecto");
+        assert!(result.profile.is_none());
+        assert_eq!(result.dataset.row_count, 2);
+    }
+
+    #[test]
+    fn a_profile_saved_with_older_rules_is_left_to_compute_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("data");
+        let store = ProjectStore::initialize(root.clone()).unwrap();
+        let (state, _) = active_state(directory.path(), &[1, 2], "antiguo.csv");
+        let mut profile = state.project_test_cache_profile().unwrap();
+        let project = store
+            .save(
+                &state,
+                None,
+                "Antiguo".to_owned(),
+                ProjectWorkspace::default(),
+            )
+            .unwrap();
+        let opened = |store: &ProjectStore| {
+            store
+                .open(&DatasetState::default(), project.id.clone())
+                .expect("el proyecto debe abrirse")
+        };
+        assert!(opened(&store).profile.is_some());
+
+        profile.project_test_forget_rules();
+        let saved = serde_json::to_string(&profile).unwrap();
+        assert!(!saved.contains("rulesVersion"));
+        store
+            .connection()
+            .unwrap()
+            .execute(
+                "UPDATE projects SET profile_json = ?1 WHERE id = ?2",
+                params![saved, project.id],
+            )
+            .unwrap();
+        let result = opened(&ProjectStore::initialize(root).unwrap());
         assert!(result.profile.is_none());
         assert_eq!(result.dataset.row_count, 2);
     }
