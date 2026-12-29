@@ -43,6 +43,17 @@ fn parse_time(text: &str) -> Option<NaiveTime> {
         .ok()
 }
 
+/// The year of four digits, or of two following Excel's rule.
+fn full_year(text: &str, two_digit_years: bool) -> Option<i32> {
+    let year = text.parse::<i32>().ok()?;
+    match text.len() {
+        4 => Some(year),
+        2 if two_digit_years && year < 30 => Some(2000 + year),
+        2 if two_digit_years => Some(1900 + year),
+        _ => None,
+    }
+}
+
 /// Separators a date may use between its three parts.
 pub(super) const DATE_SEPARATORS: &[char] = &['/', '-', '.'];
 
@@ -79,19 +90,78 @@ pub(super) fn parse_calendar_date(
     if day_text.len() > 2 || month_text.len() > 2 {
         return None;
     }
-    let year = year_text.parse::<i32>().ok()?;
-    let year = match (order, year_text.len()) {
-        (_, 4) => year,
-        (DateOrder::Dmy | DateOrder::Mdy, 2) if two_digit_years && year < 30 => 2000 + year,
-        (DateOrder::Dmy | DateOrder::Mdy, 2) if two_digit_years => 1900 + year,
-        _ => return None,
-    };
+    let year = full_year(year_text, two_digit_years && order != DateOrder::Iso)?;
     NaiveDate::from_ymd_opt(year, month_text.parse().ok()?, day_text.parse().ok()?)
+}
+
+/// Longest date worth reading: «24 de septiembre de 2025 10:30:00.000».
+const MAX_NAMED_DATE_BYTES: usize = 40;
+
+/// The month a Spanish or English name or its usual abbreviation says.
+fn named_month(text: &str) -> Option<u32> {
+    let text = text.to_lowercase();
+    Some(match text.as_str() {
+        "ene" | "enero" | "jan" | "january" => 1,
+        "feb" | "febrero" | "february" => 2,
+        "mar" | "marzo" | "march" => 3,
+        "abr" | "abril" | "apr" | "april" => 4,
+        "may" | "mayo" => 5,
+        "jun" | "junio" | "june" => 6,
+        "jul" | "julio" | "july" => 7,
+        "ago" | "agosto" | "aug" | "august" => 8,
+        "sep" | "sept" | "set" | "septiembre" | "setiembre" | "september" => 9,
+        "oct" | "octubre" | "october" => 10,
+        "nov" | "noviembre" | "november" => 11,
+        "dic" | "diciembre" | "dec" | "december" => 12,
+        _ => return None,
+    })
+}
+
+/// «9 jul 2025», «09-jul-25» and «9 de julio de 2025» day first; «Jul 9, 2025»
+/// month first. The name leaves no doubt about the order.
+fn parse_named_month_date(value: &str, order: DateOrder) -> Option<NaiveDateTime> {
+    if order == DateOrder::Iso
+        || value.len() > MAX_NAMED_DATE_BYTES
+        || !value.bytes().any(|byte| byte.is_ascii_digit())
+        || !value.bytes().any(|byte| byte.is_ascii_alphabetic())
+    {
+        return None;
+    }
+    let (date_text, time) = match value.rsplit_once(' ') {
+        Some((date, time)) if time.contains(':') => (date, parse_time(time)?),
+        _ => (value, NaiveTime::MIN),
+    };
+    let mut parts = date_text
+        .split([' ', '-', '/', '.', ','])
+        .filter(|part| !part.is_empty() && !matches!(*part, "de" | "del"));
+    let (first, second, year_text) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    let (day_text, month_text) = match order {
+        DateOrder::Dmy => (first, second),
+        DateOrder::Mdy => (second, first),
+        DateOrder::Iso => return None,
+    };
+    let is_number = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    if day_text.len() > 2 || !is_number(day_text) || !is_number(year_text) {
+        return None;
+    }
+    let year = full_year(year_text, true)?;
+    if !super::PLAUSIBLE_DATE_YEARS.contains(&year) {
+        return None;
+    }
+    let date = NaiveDate::from_ymd_opt(year, named_month(month_text)?, day_text.parse().ok()?)?;
+    Some(date.and_time(time))
 }
 
 /// Parses one value with one order; `None` when it is not a date in it.
 pub(super) fn parse_ordered_date(value: &str, order: DateOrder) -> Option<NaiveDateTime> {
     let value = value.trim();
+    parse_numeric_date(value, order).or_else(|| parse_named_month_date(value, order))
+}
+
+fn parse_numeric_date(value: &str, order: DateOrder) -> Option<NaiveDateTime> {
     let (date_text, time_text) = match value.split_once(['T', ' ']) {
         Some((date, time)) => (date, Some(time.trim())),
         None => (value, None),
@@ -228,6 +298,63 @@ mod tests {
             tally.observe(value);
         }
         tally.finish()
+    }
+
+    #[test]
+    fn dates_with_the_month_in_letters_have_one_order() {
+        let day_first = [
+            "9 jul 2025",
+            "28-ENE-25",
+            "1 de septiembre de 2025",
+            "3/Dic./2025 10:30",
+        ];
+        assert_eq!(
+            infer(&day_first),
+            Some(DateInference::Single {
+                order: DateOrder::Dmy,
+                has_time: true
+            })
+        );
+        let read = |value, order| parse_ordered_date(value, order).map(|date| date.to_string());
+        assert_eq!(
+            day_first.map(|value| read(value, DateOrder::Dmy).unwrap()),
+            [
+                "2025-07-09 00:00:00",
+                "2025-01-28 00:00:00",
+                "2025-09-01 00:00:00",
+                "2025-12-03 10:30:00"
+            ]
+        );
+        assert_eq!(
+            read("Jul 9, 2025", DateOrder::Mdy).as_deref(),
+            Some("2025-07-09 00:00:00")
+        );
+        // A «T» or a «Z» beside the time is no month.
+        assert_eq!(
+            read("13/02/2024T10:30:00", DateOrder::Dmy).as_deref(),
+            Some("2024-02-13 10:30:00")
+        );
+        assert_eq!(
+            read("12/13/2010 8:26Z", DateOrder::Mdy).as_deref(),
+            Some("2010-12-13 08:26:00")
+        );
+        // The name also settles the numeric dates beside it.
+        assert_eq!(
+            infer(&["05/06/2025", "9 jul 2025"]),
+            Some(DateInference::Single {
+                order: DateOrder::Dmy,
+                has_time: false
+            })
+        );
+        for value in [
+            "31 feb 2025",
+            "9 foo 2025",
+            "jul 2025",
+            "sala 3 mar 2025",
+            "9 jul 0025",
+        ] {
+            assert_eq!(infer(&[value]), None, "{value}");
+        }
     }
 
     #[test]

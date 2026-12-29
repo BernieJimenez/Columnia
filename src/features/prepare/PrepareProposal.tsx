@@ -81,6 +81,10 @@ const STEP_QUESTIONS: Record<ProposalItemId, { one: StepQuestion; many: StepQues
     one: { question: "¿Convertimos a número la columna que solo tiene números?", yes: "Sí, convertirla", no: "No, dejarla como texto" },
     many: { question: "¿Convertimos a número las columnas que solo tienen números?", yes: "Sí, convertirlas", no: "No, dejarlas como texto" },
   },
+  textNumbers: {
+    one: { question: "¿Convertimos a número la columna que tiene algún texto?", yes: "Sí, y dejar esos textos como nulos", no: "No, dejarla como texto" },
+    many: { question: "¿Convertimos a número las columnas que tienen algún texto?", yes: "Sí, y dejar esos textos como nulos", no: "No, dejarlas como texto" },
+  },
   dates: {
     one: { question: "¿Convertimos a fecha la columna que solo tiene fechas?", yes: "Sí, convertirla", no: "No, dejarla como texto" },
     many: { question: "¿Convertimos a fecha las columnas que solo tienen fechas?", yes: "Sí, convertirlas", no: "No, dejarlas como texto" },
@@ -120,6 +124,7 @@ const ITEM_ICONS: Record<ProposalItemId, IconName> = {
   trim: "trim",
   variants: "combine",
   types: "number",
+  textNumbers: "number",
   dates: "calendar",
   duplicates: "copies",
   impute: "fill",
@@ -130,6 +135,7 @@ const ITEM_TONES: Record<ProposalItemId, string> = {
   trim: "blue",
   variants: "green",
   types: "violet",
+  textNumbers: "graphite",
   dates: "red",
   duplicates: "amber",
   impute: "pink",
@@ -355,7 +361,7 @@ export function PrepareProposal({
             </label>
           ))}
         </fieldset>
-        {current?.id === "variants" && details(current, currentTitle, false)}
+        {(current?.id === "variants" || current?.id === "textNumbers") && details(current, currentTitle, false)}
         {current?.id === "dates" && value && hasAmbiguousDates(current) && dateOrderQuestion(current)}
         <div className="prepare-proposal__actions">
           <button
@@ -429,7 +435,7 @@ export function PrepareProposal({
     ))).values()];
     // Every filled column and every joined value keeps its row: the person
     // decides on that list.
-    const rows = item.id === "impute" || item.id === "variants" ? unique : unique.slice(0, MAX_BEFORE_AFTER_ROWS);
+    const rows = item.id === "impute" || item.id === "variants" || item.id === "textNumbers" ? unique : unique.slice(0, MAX_BEFORE_AFTER_ROWS);
     if (rows.length === 0) return hint;
     return (
       <>
@@ -446,7 +452,7 @@ export function PrepareProposal({
                 <td className="prepare-proposal__before">
                   {example.before === null ? <MissingValue /> : <CellText value={example.before} />}
                 </td>
-                <td><strong>{example.after}</strong></td>
+                <td>{example.after === null ? <MissingValue /> : <strong>{example.after}</strong>}{example.after === null && example.cells ? ` · ${example.cells}` : null}</td>
               </tr>
             ))}
           </tbody>

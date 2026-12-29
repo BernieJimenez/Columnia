@@ -15,7 +15,7 @@ import { formatDecimal } from "../../format";
 import { isNumericType, isTextType } from "../../dataTypes";
 import { ROW_AUDIT_COLUMN } from "../../rowAudit";
 
-export type ProposalItemId = "sentinels" | "trim" | "variants" | "types" | "dates" | "duplicates" | "impute";
+export type ProposalItemId = "sentinels" | "trim" | "variants" | "types" | "textNumbers" | "dates" | "duplicates" | "impute";
 
 export type DateOrder = DateColumnPlan["order"];
 
@@ -30,7 +30,9 @@ interface ProposalDateColumn {
 interface ProposalExample {
   column: string;
   before: string | null;
-  after: string;
+  /** Null: the cell becomes a null, in `cells` cells. */
+  after: string | null;
+  cells?: string;
 }
 
 /** A column the imputation will fill: its gaps and the «sin dato» markers that become gaps. */
@@ -47,7 +49,7 @@ export interface ProposalItem {
   /** What the person must know before accepting; always visible on the row. */
   warning?: string;
   examples: ProposalExample[];
-  /** Only for "impute" and "types": the exact columns sent to the engine. */
+  /** Only for "impute", "types" and "textNumbers": the exact columns sent to the engine. */
   columns?: ProposalColumn[];
   /** Only for "dates". */
   dateColumns?: ProposalDateColumn[];
@@ -99,6 +101,9 @@ function isImputable(column: ColumnProfile, rowCount: number): boolean {
   if (column.name === ROW_AUDIT_COLUMN) return false;
   const missing = column.nullCount + (column.sentinelCount ?? 0);
   if (missing === 0 || rowCount === 0 || missing / rowCount > MAX_IMPUTED_SHARE) return false;
+  // Numbers and dates written as text have their own change; their most
+  // frequent text would be a poor gap filler.
+  if (column.writtenNumber || (isTextType(column.dataType) && column.dateOrder)) return false;
   if (column.privacySignal || column.suggestedType === "date" || looksLikeIdentifier(column.name)) return false;
   const observed = rowCount - column.nullCount;
   if (isNumericType(column.dataType)) return observed > 0 && column.median !== null;
@@ -165,20 +170,71 @@ export function proposalImputeFigures(profile: DatasetProfile): ProposalImputeFi
   };
 }
 
-/**
- * A text column the engine can type without losing anything (RV18 / FUN-07):
- * every value is a number and it is not a key or personal data. Rust checks
- * it again (and skips leading-zero codes) before converting.
- */
-function isTypeable(column: ColumnProfile): boolean {
+/** A text column that may hold quantities: not a key, personal data or dates. */
+function mayBeQuantity(column: ColumnProfile): boolean {
   return (
     column.name !== ROW_AUDIT_COLUMN
     && isTextType(column.dataType)
-    && (column.suggestedType === "integer" || column.suggestedType === "decimal")
-    && column.invalidTypeCount === 0
     && !column.privacySignal
     && !looksLikeIdentifier(column.name)
   );
+}
+
+/**
+ * A text column the engine can type without losing anything (RV18 / FUN-07):
+ * every value is a number, plain or written with a currency, thousands or
+ * percent signs. Rust checks it again (and skips leading-zero codes) before
+ * converting.
+ */
+function isTypeable(column: ColumnProfile): boolean {
+  const plain = (column.suggestedType === "integer" || column.suggestedType === "decimal")
+    && column.invalidTypeCount === 0;
+  return mayBeQuantity(column) && (plain || column.writtenNumber?.invalidCount === 0);
+}
+
+/** «5374.5» of the engine as the interface writes numbers: «5.374,5». */
+function shownNumber(text: string): string {
+  return formatDecimal(Number(text), text.split(".")[1]?.length ?? 0);
+}
+
+/** What «Convertir a número» does to one column, with a real value when it is written with signs. */
+function typeExample(column: ColumnProfile): ProposalExample {
+  const sample = column.writtenNumber?.sample;
+  return sample
+    ? { column: column.name, before: sample.before, after: shownNumber(sample.after) }
+    : { column: column.name, before: "Texto", after: column.suggestedType === "integer" ? "Entero" : "Decimal" };
+}
+
+/** Whether the proposal offers this column as numbers written with signs or among a few texts. */
+export function isOfferedAsWrittenNumber(column: ColumnProfile): boolean {
+  return column.writtenNumber !== undefined && !column.dateOrder && mayBeQuantity(column);
+}
+
+/** Columns of numbers with a few texts, which are lost: the person decides (never checked by itself). */
+function textNumbersItem(columns: ColumnProfile[]): ProposalItem | null {
+  const listed = columns.flatMap((column) => {
+    const written = column.writtenNumber;
+    return isOfferedAsWrittenNumber(column) && written && written.invalidCount > 0 ? [{ column, written }] : [];
+  });
+  if (listed.length === 0) return null;
+  const texts = listed.reduce((sum, { written }) => sum + written.invalidCount, 0);
+  const shown = listed.reduce((sum, { written }) => (
+    sum + written.invalidExamples.reduce((cells, example) => cells + example.cellCount, 0)
+  ), 0);
+  const first = listed[0]?.written.invalidExamples[0]?.value;
+  return {
+    id: "textNumbers",
+    title: `Convertir ${columnsPhrase(listed.map(({ column }) => column.name))} a número sin ${plural(texts, "texto", "textos")}`,
+    warning: `${first === undefined ? "Esos textos" : texts === 1 ? `«${first}»` : `Textos como «${first}»`} ${texts === 1 ? "pasa a ser nulo" : "pasan a ser nulos"}.`,
+    hint: `Casi todos sus valores son números.${texts > shown ? ` Además de estos hay ${plural(texts - shown, "celda más con texto", "celdas más con texto")}.` : ""}`,
+    columns: listed.map(({ column }) => ({ name: column.name, missing: 0, sentinels: column.sentinelCount ?? 0 })),
+    examples: listed.flatMap(({ column, written }) => written.invalidExamples.map((example) => ({
+      column: column.name,
+      before: example.value,
+      after: null,
+      cells: plural(example.cellCount, "celda", "celdas"),
+    }))),
+  };
 }
 
 /** Text columns whose every value is a date (RV18); keys and personal data stay as they are. */
@@ -211,8 +267,28 @@ function sampleValue(dataset: DatasetPreview, name: string): string | null {
   return null;
 }
 
+const MONTH_STARTS = [["ene", "jan"], ["feb"], ["mar"], ["abr", "apr"], ["may"], ["jun"], ["jul"], ["ago", "aug"], ["sep", "set"], ["oct"], ["nov"], ["dic", "dec"]];
+
+/** Same rule as the engine for two-digit years (Excel's): 00-29 is 20xx. */
+function fullYear(year: string): string {
+  return year.length === 2 ? `${Number(year) < 30 ? "20" : "19"}${year}` : year;
+}
+
+/** «9 jul 2025» or «Jul 9, 2025»: the engine already said it is a date in this order. */
+function namedMonthDate(value: string, order: DateOrder): string | null {
+  const [, date = "", time] = /^(.*?)(?: (\d{1,2}:\d{2})[\d:.]*)?$/.exec(value.trim()) ?? [];
+  const parts = date.split(/[ ,./-]+/).filter((part) => part !== "" && part !== "de" && part !== "del");
+  const [first = "", second = "", year = ""] = parts;
+  const [day, name] = order === "mdy" ? [second, first] : [first, second];
+  const month = MONTH_STARTS.findIndex((starts) => starts.some((start) => name.toLowerCase().startsWith(start))) + 1;
+  if (parts.length !== 3 || month === 0) return null;
+  return `${fullYear(year)}-${String(month).padStart(2, "0")}-${day.padStart(2, "0")}${time ? ` ${time.padStart(5, "0")}` : ""}`;
+}
+
 /** How a date value reads once typed, in an order nobody can misread: 2010-12-01 08:26. */
 export function dateExample(value: string, order: DateOrder): string | null {
+  const named = namedMonthDate(value, order);
+  if (named) return named;
   const [datePart = "", timePart] = value.trim().split(/[T ]/, 2);
   const separator = datePart.match(/[/.-]/)?.[0];
   if (!separator) return null;
@@ -222,9 +298,7 @@ export function dateExample(value: string, order: DateOrder): string | null {
     ? [parts[0], parts[1], parts[2]]
     : order === "dmy" ? [parts[2], parts[1], parts[0]] : [parts[2], parts[0], parts[1]];
   const pad = (text: string) => text.padStart(2, "0");
-  // Same rule as the engine for two-digit years (Excel's): 00-29 is 20xx.
-  const fullYear = year.length === 2 ? `${Number(year) < 30 ? "20" : "19"}${year}` : year;
-  const date = `${fullYear}-${pad(month)}-${pad(day)}`;
+  const date = `${fullYear(year)}-${pad(month)}-${pad(day)}`;
   if (!timePart) return date;
   const [hours = "00", minutes] = timePart.split(":");
   return `${date} ${pad(hours)}:${pad(minutes ?? "00")}`;
@@ -370,17 +444,19 @@ export function buildPrepareProposal(profile: DatasetProfile, dataset: DatasetPr
     items.push({
       id: "types",
       title: `Convertir ${columnsPhrase(typeable.map((column) => column.name))} a número`,
-      hint: "Todos sus valores son números; así se suman, ordenan y exportan como números. Los identificadores no se tocan.",
+      hint: `Todos sus valores son números; así se suman, ordenan y exportan como números.${typeable.some((column) => column.writtenNumber?.percent) ? " Un porcentaje queda como fracción: 25 % es 0,25." : ""} Los identificadores no se tocan.`,
       // A column whose only non-numbers are «sin dato» markers types once
       // those markers become gaps, so it depends on that change.
       columns: typeable.map((column) => ({ name: column.name, missing: 0, sentinels: column.sentinelCount ?? 0 })),
-      examples: typeable.slice(0, MAX_EXAMPLES).map((column) => ({
-        column: column.name,
-        before: "Texto",
-        after: column.suggestedType === "integer" ? "Entero" : "Decimal",
-      })),
+      // Real values first: they show how a currency or a comma was read.
+      examples: [...typeable]
+        .sort((left, right) => Number(Boolean(right.writtenNumber)) - Number(Boolean(left.writtenNumber)))
+        .map(typeExample),
     });
   }
+
+  const textNumbers = textNumbersItem(columns);
+  if (textNumbers) items.push(textNumbers);
 
   const dated = columns.filter(isDateable);
   if (dated.length > 0) {
@@ -449,6 +525,8 @@ export function defaultProposalSelection(items: ProposalItem[]): ProposalSelecti
     variants: false,
     // Typing changes no value, only how it is stored.
     types: present.has("types"),
+    // The texts among the numbers are lost: the person opts in explicitly.
+    textNumbers: false,
     // Dates whose order is known change no value either; ambiguous ones wait for an answer.
     dates: items.some((item) => item.id === "dates" && resolvedDateColumns(item, null).length > 0),
     duplicates: present.has("duplicates"),
@@ -490,6 +568,9 @@ export function proposalItemTitle(
       ? "Quitar filas duplicadas: no queda ninguna tras los demás cambios"
       : `Quitar ${plural(preview.removedRowCount, "fila duplicada", "filas duplicadas")}`;
   }
+  if (item.id === "textNumbers" && item.columns && typedColumns(item, selection).length === 0) {
+    return "Convertir a número sin sus textos: requiere convertir los marcadores «sin dato»";
+  }
   if (item.id !== "impute" || !item.columns) return item.title;
   if (preview) {
     return preview.imputedCellCount === 0
@@ -512,7 +593,7 @@ export function imputationExamples(preview: SafeCorrectionsPreview): ProposalExa
 export function selectedProposalCount(items: ProposalItem[], selection: ProposalSelection): number {
   // «Convertir a número» with every column waiting on the markers changes nothing.
   return items.filter((item) => selection[item.id]
-    && !(item.id === "types" && item.columns && typedColumns(item, selection).length === 0)).length;
+    && !((item.id === "types" || item.id === "textNumbers") && item.columns && typedColumns(item, selection).length === 0)).length;
 }
 
 export function proposalOptions(
@@ -530,22 +611,24 @@ export function proposalOptions(
     normalizeColumnNames,
     removeDuplicates: on("duplicates"),
     imputeMissing: on("impute"),
-    ...(on("types") ? { castColumns: typedColumnsOf(items, selection) } : {}),
+    ...(on("types") ? { castColumns: typedColumnsOf("types", items, selection) } : {}),
+    ...(on("textNumbers") ? { nullifyColumns: typedColumnsOf("textNumbers", items, selection) } : {}),
     ...(dateColumns.length > 0 ? { dateColumns } : {}),
     ...(on("variants") ? { mergeValues: items.find((item) => item.id === "variants")?.merges ?? [] } : {}),
     ...(on("impute") ? { imputeColumns: items.find((item) => item.id === "impute")?.columns?.map((column) => column.name) ?? [] } : {}),
   };
 }
 
-function typedColumnsOf(items: ProposalItem[], selection: ProposalSelection): string[] {
-  const item = items.find((candidate) => candidate.id === "types");
+function typedColumnsOf(id: "types" | "textNumbers", items: ProposalItem[], selection: ProposalSelection): string[] {
+  const item = items.find((candidate) => candidate.id === id);
   return item ? typedColumns(item, selection) : [];
 }
 
 /**
  * Why a proposed change is not part of «Aplicar N cambios» although Columnia
  * proposed it: said under the list, so «propone 6» and «Aplicar 4» agree.
- * Changes the person unchecked need no reason.
+ * Changes the person unchecked need no reason, nor does «textNumbers»: its own
+ * row says which texts are lost.
  */
 export function uncheckedProposalNote(
   items: ProposalItem[],

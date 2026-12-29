@@ -7,6 +7,7 @@
 
 use super::column_typing::{fill_column, typed_date_column, Fill};
 use super::date_inference::{parse_ordered_date, DateOrder};
+use super::written_numbers::{number_column, NumberCast, NumberColumnCheck};
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
@@ -14,6 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 /// as numbers, the date columns and the columns whose gaps it fills.
 pub(super) struct SourceStagePlan {
     pub(super) numbers: Vec<String>,
+    /// Those of `numbers` whose few texts the person accepted to lose.
+    pub(super) nullify: Vec<String>,
     pub(super) dates: Vec<DateColumnPlan>,
     pub(super) impute: Option<Vec<String>>,
 }
@@ -21,18 +24,23 @@ pub(super) struct SourceStagePlan {
 #[derive(Default)]
 pub(super) struct SourceStageOutcome {
     pub(super) typed_column_count: usize,
+    /// Texts among numbers that became null.
+    pub(super) nullified_cell_count: usize,
     pub(super) dated_column_count: usize,
     pub(super) imputed_cell_count: usize,
 }
 
-fn duckdb_cast_target(kind: NumericCastKind) -> crate::duckdb_query::NumericCastTarget {
-    match kind {
+fn duckdb_cast_target(cast: NumberCast) -> Option<crate::duckdb_query::NumericCastTarget> {
+    let NumberCast::Plain(kind) = cast else {
+        return None;
+    };
+    Some(match kind {
         NumericCastKind::Integer => crate::duckdb_query::NumericCastTarget::Integer,
         NumericCastKind::IntegerFromDecimal => {
             crate::duckdb_query::NumericCastTarget::IntegerFromDecimal
         }
         NumericCastKind::Decimal => crate::duckdb_query::NumericCastTarget::Decimal,
-    }
+    })
 }
 
 struct DateTarget {
@@ -50,7 +58,7 @@ const SOURCE_CHECKS_DECIDED: &str = "Todas las columnas tienen veredicto.";
 /// What a pass over a block asks of a candidate column.
 enum ColumnCheck {
     /// The column types as numbers when every value converts.
-    Number(NumericCastCheck),
+    Number(Box<NumberColumnCheck>),
     /// Every non-null value read with `order`, and whether one has a time.
     Date {
         order: DateOrder,
@@ -69,11 +77,11 @@ struct CandidateCheck {
 }
 
 impl CandidateCheck {
-    fn number(name: &str, slot: usize) -> Self {
+    fn number(name: &str, slot: usize, nullify_invalid: bool) -> Self {
         Self {
             name: name.to_owned(),
             slot,
-            check: ColumnCheck::Number(NumericCastCheck::new()),
+            check: ColumnCheck::Number(Box::new(NumberColumnCheck::new(nullify_invalid))),
         }
     }
 
@@ -126,11 +134,11 @@ impl CandidateCheck {
         }
     }
 
-    /// The numeric kind the column takes, if it is a number candidate that
+    /// The numbers the column becomes, if it is a number candidate that
     /// qualifies.
-    fn numeric_kind(&self) -> Option<NumericCastKind> {
+    fn number_cast(&self) -> Option<NumberCast> {
         match &self.check {
-            ColumnCheck::Number(check) => check.kind(),
+            ColumnCheck::Number(check) => check.cast(),
             ColumnCheck::Date { .. } => None,
         }
     }
@@ -337,18 +345,21 @@ where
 
 fn convert_block(
     block: &DataFrame,
-    numbers: &[(String, NumericCastKind)],
+    numbers: &[(String, NumberCast)],
     dates: &[DateTarget],
     fills: &[(String, Fill<'static>)],
-) -> Result<(DataFrame, usize), String> {
+) -> Result<(DataFrame, usize, usize), String> {
     let mut converted = block.clone();
-    for (name, kind) in numbers {
+    let mut nullified = 0usize;
+    for (name, cast) in numbers {
         let values = block
             .column(name)
             .and_then(|column| column.str().cloned())
             .map_err(|error| format!("No se pudo leer la columna '{name}': {error}"))?;
+        let column = number_column(name, &values, *cast);
+        nullified += column.null_count() - values.null_count();
         converted
-            .replace(name, numeric_cast_column(name, &values, *kind))
+            .replace(name, column)
             .map_err(|error| format!("No se pudo convertir la columna '{name}': {error}"))?;
     }
     // Fills read the typed columns.
@@ -378,7 +389,7 @@ fn convert_block(
             .replace(name, column)
             .map_err(|error| format!("No se pudo imputar la columna '{name}': {error}"))?;
     }
-    Ok((converted, filled))
+    Ok((converted, filled, nullified))
 }
 
 /// Writes `input` with the dates and fills of `plan` to `output`. Returns
@@ -413,7 +424,11 @@ where
             continue;
         }
         let slot = slot_of(&mut names, name);
-        checks.push(CandidateCheck::number(name, slot));
+        checks.push(CandidateCheck::number(
+            name,
+            slot,
+            plan.nullify.contains(name),
+        ));
     }
     for date in &plan.dates {
         let order = DateOrder::from_label(&date.order)
@@ -429,7 +444,7 @@ where
     check_candidate_columns(input, row_count, &mut checks, &names, is_cancelled)?;
     let numbers = checks
         .iter()
-        .filter_map(|check| Some((check.name.clone(), check.numeric_kind()?)))
+        .filter_map(|check| Some((check.name.clone(), check.number_cast()?)))
         .collect::<Vec<_>>();
     let dates = checks
         .iter()
@@ -454,11 +469,14 @@ where
             .find(|(typed, _)| typed == name)
             .map(|(_, kind)| *kind);
         let data_type = match typed {
-            Some(NumericCastKind::Decimal) => DataType::Float64,
+            // The same column keeps its gaps in memory: DuckDB cannot read
+            // «RD$ 5» to find its median.
+            Some(NumberCast::Written(_)) => continue,
+            Some(NumberCast::Plain(NumericCastKind::Decimal)) => DataType::Float64,
             Some(_) => DataType::Int64,
             None => column.dtype().clone(),
         };
-        let cast = typed.map(duckdb_cast_target);
+        let cast = typed.and_then(duckdb_cast_target);
         if data_type == DataType::String {
             texts.push(name.as_str());
         } else if data_type == DataType::Int64 || data_type.is_primitive_numeric() {
@@ -504,13 +522,14 @@ where
         return Ok(None);
     }
 
-    let (empty, _) = convert_block(&schema, &numbers, &dates, &fills)?;
+    let (empty, _, _) = convert_block(&schema, &numbers, &dates, &fills)?;
     let file = File::create(output)
         .map_err(|error| format!("No se pudo preparar la versión corregida: {error}"))?;
     let mut writer = ParquetWriter::new(file)
         .batched(empty.schema())
         .map_err(|error| format!("No se pudo preparar la versión corregida: {error}"))?;
     let mut imputed_cell_count = 0usize;
+    let mut nullified_cell_count = 0usize;
     for_each_parquet_block_prefetched(
         input,
         row_count,
@@ -518,8 +537,10 @@ where
         |start, block| {
             ensure_not_cancelled(is_cancelled())?;
             progress(start as f64 / row_count.max(1) as f64);
-            let (mut converted, filled) = convert_block(block, &numbers, &dates, &fills)?;
+            let (mut converted, filled, nullified) =
+                convert_block(block, &numbers, &dates, &fills)?;
             imputed_cell_count += filled;
+            nullified_cell_count += nullified;
             converted.align_chunks_par();
             writer
                 .write_batch(&converted)
@@ -531,6 +552,7 @@ where
         .map_err(|error| format!("No se pudo cerrar la versión corregida: {error}"))?;
     Ok(Some(SourceStageOutcome {
         typed_column_count: numbers.len(),
+        nullified_cell_count,
         dated_column_count: dates.len(),
         imputed_cell_count,
     }))

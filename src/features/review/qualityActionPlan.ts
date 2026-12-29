@@ -1,7 +1,7 @@
 import type { ColumnProfile, DatasetProfile } from "../../bridge";
 import { plural } from "../../plural";
 import { isRowAuditColumn } from "../../rowAudit";
-import { proposalImputeCells, type ProposalItem } from "../prepare/proposalModel";
+import { isOfferedAsWrittenNumber, proposalImputeCells, type ProposalItem } from "../prepare/proposalModel";
 import { COMMA_DECIMAL_SETTING, commaDecimalColumns, nonFiniteColumns } from "./reviewModel";
 
 export type QualityActionTarget = "missingValues" | "duplicates" | "incompatibleTypes";
@@ -106,7 +106,8 @@ export function buildUncorrectedIssues(
     });
   }
 
-  const invalidColumns = columns.filter((column) => (column.invalidTypeCount ?? 0) > 0);
+  // Numbers among a few texts are already offered in the proposal, with those texts.
+  const invalidColumns = columns.filter((column) => (column.invalidTypeCount ?? 0) > 0 && !isOfferedAsWrittenNumber(column));
   const invalidCount = invalidColumns.reduce((total, column) => total + Math.max(0, column.invalidTypeCount ?? 0), 0);
   if (invalidCount > 0) {
     issues.push({

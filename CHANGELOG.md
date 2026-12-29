@@ -12,6 +12,19 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Añadido
 
+- Limpiar convierte a número las columnas escritas para leerse: moneda
+  («RD$ 5,374.50», «1.234,50 €»), miles, coma decimal, porcentajes y negativos
+  entre paréntesis. Antes se quedaban como texto y no llegaban como cifras a los
+  gráficos ni a Power BI. «Ver» enseña un valor real y el número que será; un
+  porcentaje queda como fracción («26.9%» es 0,269). Sigue siendo texto lo que
+  se puede leer de dos formas («1,234» sin nada que lo aclare), lo que mezcla
+  dos monedas y los códigos.
+- Limpiar propone, sin marcar, convertir a número las columnas con unos pocos
+  textos entre los números, como «ver nota»: dice qué textos pasarían a ser
+  nulos y en cuántas celdas. Aparece si al menos el 90 % de los valores son
+  números.
+- Limpiar convierte a fecha las columnas con el mes en letra, en español o en
+  inglés: «9 jul 2025», «28-ENE-25», «1 de septiembre de 2025» o «Jul 9, 2025».
 - Limpiar propone unir los valores escritos de varias formas, como «Medellín»,
   «MEDELLÍN» y «medellin», que antes contaban como valores distintos en los
   gráficos y al agrupar. Solo une los que se distinguen por mayúsculas, tildes o
@@ -464,6 +477,8 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Corregido
 
+- `supply-chain:check` ya no cuenta un aviso «sin mantenimiento» y otro de
+  memoria cuando no hay ninguno.
 - En Limpiar, la tabla de «Ver» ya no se sale de su tarjeta ni queda debajo de
   «Así quedarán tus datos».
 - Una columna con cifras como «1.234» o «12.500» ya no se convierte sola en 1,234

@@ -90,11 +90,12 @@ export type ProfileStatus =
 /**
  * Text columns whose values are, at least 90 %, numbers with a decimal comma:
  * the profile does not read them as numbers, so Review suggests the import
- * convention (PROD-04).
+ * convention (PROD-04). The columns Limpiar already offers to convert are left out.
  */
 export function commaDecimalColumns(profile: DatasetProfile): string[] {
   return profile.columns
     .filter((column) => {
+      if (column.writtenNumber) return false;
       const count = column.commaDecimalCount ?? 0;
       const filled = profile.rowCount - column.nullCount - (column.emptyCount ?? 0);
       return count > 0 && filled > 0 && count * 100 >= filled * 90;

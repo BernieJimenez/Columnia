@@ -132,6 +132,7 @@ export function previewSafeCorrections(options: SafeCorrectionOptions): Promise<
     castColumns: options.castColumns ?? null,
     dateColumns: options.dateColumns ?? null,
     mergeValues: options.mergeValues ?? null,
+    nullifyColumns: options.nullifyColumns ?? null,
   });
 }
 
@@ -150,6 +151,7 @@ export function applySafeCorrections(
     castColumns: options.castColumns ?? null,
     dateColumns: options.dateColumns ?? null,
     mergeValues: options.mergeValues ?? null,
+    nullifyColumns: options.nullifyColumns ?? null,
     onProgress: progressChannel(onProgress),
   });
 }

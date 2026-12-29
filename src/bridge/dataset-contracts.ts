@@ -310,6 +310,18 @@ export interface TemporalAggregationSeries {
   truncated: boolean;
 }
 
+/** Numbers behind currencies, thousands, percent signs or a few texts; every row was read. */
+interface WrittenNumber {
+  /** Cells that are no number and would become null. */
+  invalidCount: number;
+  /** The first of those texts, up to five. */
+  invalidExamples: Array<{ value: string; cellCount: number }>;
+  /** A real value and the number it becomes, with a decimal point. */
+  sample: { before: string; after: string } | null;
+  /** «26,9 %» becomes 0.269. */
+  percent: boolean;
+}
+
 interface ValueVariantGroup {
   /** The most repeated form, the one the others would become. */
   value: string;
@@ -351,6 +363,7 @@ export interface ColumnProfile {
   /** Cells like «1.234» of a column where nothing says if the point groups thousands or marks decimals; it stays text. */
   ambiguousThousandsCount?: number;
   /** Values written in more than one way: only capitals, accents or inner spaces differ. */
+  writtenNumber?: WrittenNumber;
   valueVariants?: ValueVariantGroup[];
   /** NaN or infinite values left out of the statistics and charts (FUN-43). */
   nonFiniteCount?: number;
@@ -541,6 +554,8 @@ export interface SafeCorrectionsResult {
   renames: ColumnRename[];
   /** Text columns typed as numbers by the same plan (RV18). */
   typedColumnCount: number;
+  /** Texts among numbers that became null, in `nullifyColumns`. */
+  nullifiedCellCount: number;
   /** Text columns typed as dates by the same plan (RV18). */
   datedColumnCount: number;
   /** Cells filled by the optional imputation of the same plan. */
@@ -602,6 +617,8 @@ export interface SafeCorrectionOptions {
   dateColumns?: DateColumnPlan[];
   /** Values to rewrite, exactly as listed; compared without the spaces around them. */
   mergeValues?: ValueMerge[];
+  /** Columns to type as numbers although their few texts become null. */
+  nullifyColumns?: string[];
 }
 
 export interface ValueMerge {

@@ -377,6 +377,54 @@ describe("identifier names (FUN-22)", () => {
   });
 });
 
+describe("números escritos con moneda, miles, porcentaje o algún texto", () => {
+  const written = { invalidCount: 0, invalidExamples: [], sample: { before: "RD$ 5,374.50", after: "5374.5" }, percent: false };
+  const money = profile({
+    columns: [
+      column({ name: "monto", writtenNumber: written }),
+      column({ name: "descuento", writtenNumber: { ...written, sample: { before: "26.9%", after: "0.269" }, percent: true } }),
+      column({ name: "cantidad", writtenNumber: {
+        invalidCount: 7, invalidExamples: [{ value: "ver nota", cellCount: 4 }, { value: "?!", cellCount: 1 }], sample: null, percent: false,
+      } }),
+      column({ name: "codigo", writtenNumber: written }),
+      column({ name: "telefono", privacySignal: "phone", writtenNumber: written }),
+    ],
+  });
+
+  it("enseña el valor real y el número que será, sin tocar claves ni datos personales", () => {
+    const items = buildPrepareProposal(money, dataset);
+    const types = items.find(({ id }) => id === "types")!;
+    expect(types.title).toBe("Convertir 2 columnas a número");
+    expect(types.hint).toContain("25 % es 0,25");
+    expect(types.examples).toEqual([
+      { column: "monto", before: "RD$ 5,374.50", after: "5374,5" },
+      { column: "descuento", before: "26.9%", after: "0,269" },
+    ]);
+    const options = proposalOptions(items, defaultProposalSelection(items));
+    expect(options.castColumns).toEqual(["monto", "descuento"]);
+    expect(options.nullifyColumns).toBeUndefined();
+  });
+
+  it("propone sin marcar la columna que perdería textos y dice cuáles", () => {
+    const items = buildPrepareProposal(money, dataset);
+    const item = items.find(({ id }) => id === "textNumbers")!;
+    expect(item.title).toBe("Convertir «cantidad» a número sin 7 textos");
+    expect(item.warning).toBe("Textos como «ver nota» pasan a ser nulos.");
+    expect(item.hint).toContain("hay 2 celdas más con texto");
+    expect(item.examples[0]).toEqual({ column: "cantidad", before: "ver nota", after: null, cells: "4 celdas" });
+    const selection = defaultProposalSelection(items);
+    expect(selection.textNumbers).toBe(false);
+    expect(proposalOptions(items, { ...selection, textNumbers: true }).nullifyColumns).toEqual(["cantidad"]);
+  });
+
+  it("lee las fechas con el mes en letra como el motor", () => {
+    expect(dateExample("9 jul 2025", "dmy")).toBe("2025-07-09");
+    expect(dateExample("1 de septiembre de 2025", "dmy")).toBe("2025-09-01");
+    expect(dateExample("28-ENE-25 8:30", "dmy")).toBe("2025-01-28 08:30");
+    expect(dateExample("Dec 3, 2025", "mdy")).toBe("2025-12-03");
+  });
+});
+
 describe("unir valores escritos de otra forma", () => {
   const withVariants = profile({
     columns: [

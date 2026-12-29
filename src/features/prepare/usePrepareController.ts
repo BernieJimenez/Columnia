@@ -532,7 +532,7 @@ export function usePrepareController({
 
   async function applyRecommendedCorrections(options: SafeCorrectionOptions) {
     if (activeDataset === null) return;
-    const castsColumns = (options.castColumns?.length ?? 0) > 0 || (options.dateColumns?.length ?? 0) > 0;
+    const castsColumns = (options.castColumns?.length ?? 0) > 0 || (options.nullifyColumns?.length ?? 0) > 0 || (options.dateColumns?.length ?? 0) > 0;
     const mergesValues = (options.mergeValues?.length ?? 0) > 0;
     if (!options.trimText && !options.normalizeSentinels && !options.normalizeColumnNames && !options.removeDuplicates && !options.imputeMissing && !castsColumns && !mergesValues) return;
     setChangeStatus({ kind: "working", action: "safe" });
@@ -569,6 +569,9 @@ export function usePrepareController({
           : null,
         result.typedColumnCount > 0
           ? `${result.typedColumnCount.toLocaleString("es-ES")} ${result.typedColumnCount === 1 ? "columna convertida" : "columnas convertidas"} a número`
+          : null,
+        result.nullifiedCellCount > 0
+          ? plural(result.nullifiedCellCount, "texto dejado como nulo", "textos dejados como nulos")
           : null,
         result.datedColumnCount > 0
           ? `${result.datedColumnCount.toLocaleString("es-ES")} ${result.datedColumnCount === 1 ? "columna convertida" : "columnas convertidas"} a fecha`

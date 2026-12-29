@@ -90,8 +90,8 @@ try {
         try {
             $CargoAuditDocument = Get-Content -Encoding UTF8 -LiteralPath $CargoAuditStdoutPath -Raw | ConvertFrom-Json
             $Results.cargoAudit.vulnerabilityCount = @($CargoAuditDocument.vulnerabilities.list).Count
-            $Results.cargoAudit.unmaintainedCount = @($CargoAuditDocument.warnings.unmaintained).Count
-            $Results.cargoAudit.unsoundCount = @($CargoAuditDocument.warnings.unsound).Count
+            $Results.cargoAudit.unmaintainedCount = @($CargoAuditDocument.warnings.unmaintained | Where-Object { $null -ne $_ }).Count
+            $Results.cargoAudit.unsoundCount = @($CargoAuditDocument.warnings.unsound | Where-Object { $null -ne $_ }).Count
             $Results.cargoAudit.ignoredAdvisories = @($CargoAuditDocument.settings.ignore)
         }
         catch {

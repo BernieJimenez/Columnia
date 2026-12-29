@@ -756,7 +756,7 @@ describe("usePrepareController", () => {
       dataset, affectedRowCount: 0, changedCellCount: 0, changedColumns: [],
     });
     vi.spyOn(bridge, "applySafeCorrections").mockResolvedValue({
-      dataset, changedCellCount: 0, affectedRowCount: 0, removedRowCount: 0, renamedColumnCount: 0, renames: [], typedColumnCount: 0, datedColumnCount: 0, mergedCellCount: 0, imputedCellCount: 0,
+      dataset, changedCellCount: 0, affectedRowCount: 0, removedRowCount: 0, renamedColumnCount: 0, renames: [], typedColumnCount: 0, datedColumnCount: 0, nullifiedCellCount: 0, mergedCellCount: 0, imputedCellCount: 0,
     });
     vi.spyOn(bridge, "applyTransformRecipe").mockResolvedValue({
       dataset, changed: false, renamedColumnCount: 0, convertedColumnCount: 0,
@@ -813,7 +813,7 @@ describe("usePrepareController", () => {
 
   it("marca un plan sin efecto con un campo, no por el texto del mensaje (FUN-46)", async () => {
     vi.spyOn(bridge, "applySafeCorrections").mockResolvedValue({
-      dataset, changedCellCount: 0, affectedRowCount: 0, removedRowCount: 0, renamedColumnCount: 0, renames: [], typedColumnCount: 0, datedColumnCount: 0, mergedCellCount: 0, imputedCellCount: 0,
+      dataset, changedCellCount: 0, affectedRowCount: 0, removedRowCount: 0, renamedColumnCount: 0, renames: [], typedColumnCount: 0, datedColumnCount: 0, nullifiedCellCount: 0, mergedCellCount: 0, imputedCellCount: 0,
     });
     render(<ControllerHarness onDatasetChanged={vi.fn()} onProfileInvalidated={vi.fn()} onDeliveryInvalidated={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Solo tipos" }));
@@ -822,7 +822,7 @@ describe("usePrepareController", () => {
 
   it("aplica un plan que solo convierte columnas a número (RV18)", async () => {
     const apply = vi.spyOn(bridge, "applySafeCorrections").mockResolvedValue({
-      dataset, changedCellCount: 0, affectedRowCount: 0, removedRowCount: 0, renamedColumnCount: 0, renames: [], typedColumnCount: 1, datedColumnCount: 0, mergedCellCount: 0, imputedCellCount: 0,
+      dataset, changedCellCount: 0, affectedRowCount: 0, removedRowCount: 0, renamedColumnCount: 0, renames: [], typedColumnCount: 1, datedColumnCount: 0, nullifiedCellCount: 0, mergedCellCount: 0, imputedCellCount: 0,
     });
     const callbacks = {
       onDatasetChanged: vi.fn(), onProfileInvalidated: vi.fn(), onDeliveryInvalidated: vi.fn(),
@@ -881,7 +881,7 @@ describe("usePrepareController", () => {
     vi.spyOn(bridge, "normalizeColumnNames").mockResolvedValue({ dataset, renamedColumnCount: 1, renames: [{ from: " Nombre ", to: "nombre" }] });
     vi.spyOn(bridge, "trimTextValues").mockResolvedValue({ dataset, affectedRowCount: 1, changedCellCount: 1, changedColumns: [{ name: "nombre", changedCellCount: 1 }] });
     vi.spyOn(bridge, "normalizeTextValues").mockResolvedValue({ dataset, affectedRowCount: 1, changedCellCount: 1, changedColumns: [{ name: "nombre", changedCellCount: 1 }] });
-    vi.spyOn(bridge, "applySafeCorrections").mockResolvedValue({ dataset, changedCellCount: 1, affectedRowCount: 1, removedRowCount: 0, renamedColumnCount: 0, renames: [], typedColumnCount: 0, datedColumnCount: 0, mergedCellCount: 0, imputedCellCount: 0 });
+    vi.spyOn(bridge, "applySafeCorrections").mockResolvedValue({ dataset, changedCellCount: 1, affectedRowCount: 1, removedRowCount: 0, renamedColumnCount: 0, renames: [], typedColumnCount: 0, datedColumnCount: 0, nullifiedCellCount: 0, mergedCellCount: 0, imputedCellCount: 0 });
     const callbacks = {
       onDatasetChanged: vi.fn(),
       onProfileInvalidated: vi.fn(),
@@ -996,7 +996,7 @@ describe("usePrepareController", () => {
   it("«Rellenar» de una columna dice cuántos nulos rellenó y dónde, o que no quedaba ninguno", async () => {
     const result = {
       dataset, changedCellCount: 0, renamedColumnCount: 0, removedRowCount: 0,
-      typedColumnCount: 0, datedColumnCount: 0, mergedCellCount: 0, imputedCellCount: 7,
+      typedColumnCount: 0, datedColumnCount: 0, nullifiedCellCount: 0, mergedCellCount: 0, imputedCellCount: 7,
     } as Awaited<ReturnType<typeof bridge.applySafeCorrections>>;
     const apply = vi.spyOn(bridge, "applySafeCorrections").mockResolvedValue(result);
     vi.spyOn(bridge, "getHistoryState").mockResolvedValue(history);

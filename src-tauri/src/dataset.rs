@@ -116,6 +116,7 @@ mod recipe_source_projection;
 mod source_stage;
 mod temporal_profile;
 mod value_variants;
+mod written_numbers;
 pub(crate) use automation::*;
 use csv_formula_safety::csv_formula_safe_column_names;
 #[cfg(test)]
@@ -274,6 +275,7 @@ use value_variants::{
     may_have_variants, merge_values_expression, merge_values_in_frame, mergeable,
     value_variant_groups, ValueMerge, ValueVariantGroup,
 };
+use written_numbers::{number_column, NumberCast, NumberColumnCheck, WrittenNumber};
 pub(crate) mod samples;
 
 use crate::dataset_fingerprints::{
@@ -1137,6 +1139,10 @@ pub struct ColumnProfile {
     /// point groups thousands or marks decimals; the column stays text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ambiguous_thousands_count: Option<usize>,
+    /// The numbers a text column holds behind currencies, thousands, percent
+    /// signs or a few texts, when they all read one way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    written_number: Option<WrittenNumber>,
     /// Values the column writes in more than one way («Medellín», «medellin»).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     value_variants: Option<Vec<ValueVariantGroup>>,
@@ -1357,6 +1363,8 @@ pub struct SafeCorrectionsResult {
     renames: Vec<ColumnRename>,
     /// Text columns typed as numbers by the same plan (RV18).
     typed_column_count: usize,
+    /// Texts among numbers that became null, in the columns the person chose.
+    nullified_cell_count: usize,
     /// Text columns typed as dates by the same plan (RV18).
     dated_column_count: usize,
     /// Cells filled by the optional conservative imputation of the same plan.
@@ -5936,6 +5944,7 @@ fn source_backed_safe_corrections(
         &cancellation,
         &mut |_, _| {},
         &[],
+        &[],
     )
 }
 
@@ -6007,6 +6016,7 @@ fn source_backed_safe_corrections_with_cancellation(
     cancellation: &PrepareCancellation,
     report: &mut dyn FnMut(&'static str, u8),
     merges: &[ValueMerge],
+    nullify_columns: &[String],
 ) -> Result<Option<SafeCorrectionsResult>, String> {
     // REN-14: a large file takes minutes; each step says what it does.
     report("Revisando el archivo", 2);
@@ -6155,7 +6165,7 @@ fn source_backed_safe_corrections_with_cancellation(
     // stage that follows the DuckDB corrections, with the same check as in
     // memory (`NumericCastCheck`); loading 5 GB to type one column failed for
     // lack of RAM.
-    let cast_candidates = cast_columns.map(<[String]>::to_vec).unwrap_or_default();
+    let cast_candidates = number_candidates(cast_columns, nullify_columns);
     let staged_work = !cast_candidates.is_empty()
         || date_columns.is_some_and(|plans| !plans.is_empty())
         || impute_columns.is_some();
@@ -6174,6 +6184,7 @@ fn source_backed_safe_corrections_with_cancellation(
             renamed_column_count: 0,
             renames,
             typed_column_count: 0,
+            nullified_cell_count: 0,
             dated_column_count: 0,
             imputed_cell_count: 0,
         }));
@@ -6237,6 +6248,7 @@ fn source_backed_safe_corrections_with_cancellation(
     };
     let stage_plan = SourceStagePlan {
         numbers: cast_candidates.iter().map(|name| renamed(name)).collect(),
+        nullify: nullify_columns.iter().map(|name| renamed(name)).collect(),
         dates: date_columns
             .unwrap_or_default()
             .iter()
@@ -6331,6 +6343,7 @@ fn source_backed_safe_corrections_with_cancellation(
         renamed_column_count: renames.len(),
         renames,
         typed_column_count: stage_outcome.typed_column_count,
+        nullified_cell_count: stage_outcome.nullified_cell_count,
         dated_column_count: stage_outcome.dated_column_count,
         imputed_cell_count: stage_outcome.imputed_cell_count,
     }))
@@ -6451,16 +6464,48 @@ pub(super) fn numeric_cast_column(
     }
 }
 
-/// Types the listed text columns only when every non-empty value is a number
-/// (RV18 / FUN-07). Unlike `cast_inferred_numeric_columns` nothing becomes
-/// null: a column with one non-numeric value or a leading-zero code is kept.
-/// Returns the typed frame and how many columns it converted.
+#[cfg(test)]
 fn cast_fully_numeric_columns(
     frame: &DataFrame,
     columns: &[String],
 ) -> Result<(DataFrame, usize), String> {
+    cast_number_columns(frame, columns, &[]).map(|cast| (cast.frame, cast.typed_column_count))
+}
+
+/// The columns a plan tries to type as numbers: the listed ones and those
+/// whose texts the person accepted to lose.
+fn number_candidates(cast_columns: Option<&[String]>, nullify_columns: &[String]) -> Vec<String> {
+    let mut names = cast_columns.unwrap_or_default().to_vec();
+    for name in nullify_columns {
+        if !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    names
+}
+
+struct CastNumbers {
+    frame: DataFrame,
+    typed_column_count: usize,
+    nullified_cell_count: usize,
+    /// Columns typed from written numbers («RD$ 5»), whose gaps stay.
+    written: Vec<String>,
+}
+
+/// Types the listed text columns only when every non-empty value is a number,
+/// plain or written with currency, thousands or percent signs (RV18 / FUN-07).
+/// Unlike `cast_inferred_numeric_columns` nothing becomes null, except in the
+/// columns of `nullify`: a column with one non-numeric value or a leading-zero
+/// code is kept.
+fn cast_number_columns(
+    frame: &DataFrame,
+    columns: &[String],
+    nullify: &[String],
+) -> Result<CastNumbers, String> {
     let mut cast = frame.clone();
     let mut typed_column_count = 0;
+    let mut nullified_cell_count = 0;
+    let mut written = Vec::new();
     for name in columns {
         let Ok(column) = frame.column(name) else {
             continue;
@@ -6471,18 +6516,31 @@ fn cast_fully_numeric_columns(
         let values = column
             .str()
             .map_err(|error| format!("No se pudo leer la columna '{name}': {error}"))?;
-        let mut check = NumericCastCheck::new();
+        let mut check = NumberColumnCheck::new(nullify.contains(name));
         for value in values.iter().flatten() {
             check.observe(value);
+            if check.is_rejected() {
+                break;
+            }
         }
-        let Some(kind) = check.kind() else {
+        let Some(kind) = check.cast() else {
             continue;
         };
-        cast.replace(name, numeric_cast_column(name, values, kind))
+        if matches!(kind, NumberCast::Written(_)) {
+            written.push(name.clone());
+        }
+        let typed = number_column(name, values, kind);
+        nullified_cell_count += typed.null_count() - values.null_count();
+        cast.replace(name, typed)
             .map_err(|error| format!("No se pudo convertir la columna '{name}': {error}"))?;
         typed_column_count += 1;
     }
-    Ok((cast, typed_column_count))
+    Ok(CastNumbers {
+        frame: cast,
+        typed_column_count,
+        nullified_cell_count,
+        written,
+    })
 }
 
 /// FUN-57: a decimal becomes a number only when f64 holds it exactly, that is
@@ -7674,6 +7732,8 @@ pub(super) struct SafeCorrectionPlanFrame {
     pub(super) renames: Vec<ColumnRename>,
     /// Text columns the plan typed as numbers (RV18).
     pub(super) typed_column_count: usize,
+    /// Texts among numbers that became null.
+    pub(super) nullified_cell_count: usize,
     /// Text columns the plan typed as dates (RV18).
     pub(super) dated_column_count: usize,
     pub(super) imputed_cell_count: usize,
@@ -7819,6 +7879,7 @@ pub(super) fn safe_corrected_plan_frame(
     cast_columns: Option<&[String]>,
     date_columns: Option<&[DateColumnPlan]>,
     merges: &[ValueMerge],
+    nullify_columns: &[String],
 ) -> Result<SafeCorrectionPlanFrame, String> {
     let (
         corrected,
@@ -7847,10 +7908,16 @@ pub(super) fn safe_corrected_plan_frame(
             })
             .collect::<Vec<_>>()
     };
-    let (corrected, typed_column_count) = match cast_columns {
-        Some(listed) => cast_fully_numeric_columns(&corrected, &renamed(listed))?,
-        None => (corrected, 0),
-    };
+    let CastNumbers {
+        frame: corrected,
+        typed_column_count,
+        nullified_cell_count,
+        written,
+    } = cast_number_columns(
+        &corrected,
+        &renamed(&number_candidates(cast_columns, nullify_columns)),
+        &renamed(nullify_columns),
+    )?;
     let (corrected, dated_column_count) = match date_columns {
         Some(plans) => {
             let followed = plans
@@ -7865,7 +7932,11 @@ pub(super) fn safe_corrected_plan_frame(
         None => (corrected, 0),
     };
     let (frame, imputed_cell_count, imputations) = if impute_missing {
-        let renamed_columns = impute_columns.map(renamed);
+        let renamed_columns = impute_columns.map(|listed| {
+            let mut names = renamed(listed);
+            names.retain(|name| !written.contains(name));
+            names
+        });
         let (imputed, _, imputed_cells, changed_columns, fill_values) =
             impute_missing_values_in_columns(&corrected, renamed_columns.as_deref())?;
         // FUN-62: a filled row joins the trimmed ones; rows in both count once.
@@ -7908,6 +7979,7 @@ pub(super) fn safe_corrected_plan_frame(
         removed_row_count,
         renames,
         typed_column_count,
+        nullified_cell_count,
         dated_column_count,
         imputed_cell_count,
         imputations,
@@ -13056,6 +13128,7 @@ pub async fn preview_safe_corrections(
     cast_columns: Option<Vec<String>>,
     date_columns: Option<Vec<DateColumnPlan>>,
     merge_values: Option<Vec<ValueMerge>>,
+    nullify_columns: Option<Vec<String>>,
 ) -> Result<SafeCorrectionsPreview, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<DatasetState>();
@@ -13085,6 +13158,7 @@ pub async fn preview_safe_corrections(
             cast_columns.as_deref(),
             date_columns.as_deref(),
             merge_values.as_deref().unwrap_or_default(),
+            nullify_columns.as_deref().unwrap_or_default(),
         )?;
         let sample = correction_sample(&frame, &plan, CORRECTION_SAMPLE_ROWS)?;
         Ok(SafeCorrectionsPreview {
@@ -13119,6 +13193,7 @@ fn apply_safe_corrections_to_dataset(
     cancellation: &PrepareCancellation,
     report: &mut dyn FnMut(&'static str, u8),
     merge_values: Vec<ValueMerge>,
+    nullify_columns: Vec<String>,
 ) -> Result<SafeCorrectionsResult, String> {
     // A large file runs the whole plan on disk (REN-14); the in-memory plan
     // below publishes one revision for the rest.
@@ -13143,6 +13218,7 @@ fn apply_safe_corrections_to_dataset(
             cancellation,
             report,
             &merge_values,
+            &nullify_columns,
         )? {
             return Ok(result);
         }
@@ -13158,6 +13234,7 @@ fn apply_safe_corrections_to_dataset(
         removed_row_count,
         renames,
         typed_column_count,
+        nullified_cell_count,
         dated_column_count,
         imputed_cell_count,
         ..
@@ -13172,6 +13249,7 @@ fn apply_safe_corrections_to_dataset(
         cast_columns.as_deref(),
         date_columns.as_deref(),
         &merge_values,
+        &nullify_columns,
     )?;
     cancellation.ensure()?;
     let renamed_column_count = renames.len();
@@ -13213,6 +13291,7 @@ fn apply_safe_corrections_to_dataset(
         renamed_column_count,
         renames,
         typed_column_count,
+        nullified_cell_count,
         dated_column_count,
         imputed_cell_count,
     })
@@ -13231,6 +13310,7 @@ pub async fn apply_safe_corrections(
     cast_columns: Option<Vec<String>>,
     date_columns: Option<Vec<DateColumnPlan>>,
     merge_values: Option<Vec<ValueMerge>>,
+    nullify_columns: Option<Vec<String>>,
     on_progress: Channel<OperationProgress>,
 ) -> Result<SafeCorrectionsResult, String> {
     let normalize_sentinels = normalize_sentinels.unwrap_or(false);
@@ -13257,6 +13337,7 @@ pub async fn apply_safe_corrections(
             &cancellation,
             &mut |stage, percent| send_progress(&on_progress, "prepare", stage, percent),
             merge_values.unwrap_or_default(),
+            nullify_columns.unwrap_or_default(),
         )
     })
     .await

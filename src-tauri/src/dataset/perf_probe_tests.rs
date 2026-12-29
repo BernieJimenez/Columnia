@@ -155,6 +155,7 @@ fn perf_probe_interactive_path() {
             Some(&cast),
             None,
             &[],
+            &[],
         )
         .expect("plan")
     });
@@ -643,6 +644,7 @@ fn perf_probe_apply_proposal() {
             }
         },
         &[],
+        &[],
     )
     .expect("la propuesta debe aplicarse")
     .expect("el archivo debe procesarse en disco");
@@ -728,11 +730,14 @@ fn probe_proposal(profile: &DatasetProfile) -> ProbeProposal {
         .iter()
         .filter(|column| {
             probe_is_text(&column.data_type)
-                && matches!(
+                && ((matches!(
                     column.suggested_type.as_deref(),
                     Some("integer" | "decimal")
-                )
-                && column.invalid_type_count == Some(0)
+                ) && column.invalid_type_count == Some(0))
+                    || column
+                        .written_number
+                        .as_ref()
+                        .is_some_and(|written| written.invalid_count == 0))
                 && column.privacy_signal.is_none()
                 && !probe_looks_like_identifier(&column.name)
         })
@@ -762,6 +767,8 @@ fn probe_proposal(profile: &DatasetProfile) -> ProbeProposal {
                 return false;
             }
             if column.privacy_signal.is_some()
+                || column.written_number.is_some()
+                || (probe_is_text(&column.data_type) && column.date_order.is_some())
                 || column.suggested_type.as_deref() == Some("date")
                 || probe_looks_like_identifier(&column.name)
             {
@@ -943,6 +950,7 @@ fn perf_probe_full_flow() {
                 (!proposal.dates.is_empty()).then_some(proposal.dates),
                 &PrepareCancellation::disabled(),
                 &mut |_, _| {},
+                Vec::new(),
                 Vec::new(),
             )?;
             step("propuesta aplicada");

@@ -1,4 +1,5 @@
 use super::date_inference::{DateInference, DateTally};
+use super::written_numbers::{WrittenNumber, WrittenNumberTally};
 use super::*;
 
 pub(super) struct TextStatistics {
@@ -23,6 +24,27 @@ pub(super) struct TextStatistics {
     pub(super) points: PointReading,
     /// Cells like «1.234» when nothing says how to read them.
     pub(super) ambiguous_thousands_count: Option<usize>,
+    /// Numbers written with currency, thousands or percent signs, or with a
+    /// few texts among them.
+    pub(super) written_number: Option<WrittenNumber>,
+}
+
+impl TextStatistics {
+    /// The type variants must respect: a column that already reads whole as
+    /// numbers or dates has no spellings to join.
+    fn typed_as(&self) -> Option<&'static str> {
+        if self.date_inference.is_some() {
+            Some("date")
+        } else if self
+            .written_number
+            .as_ref()
+            .is_some_and(|written| written.invalid_count == 0)
+        {
+            Some("decimal")
+        } else {
+            self.suggested_type
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -330,7 +352,7 @@ pub(super) fn mojibake_byte(character: char) -> Option<u8> {
 
 /// Longest text still checked as a marker, boolean, number or date. Numbers,
 /// dates and «sin dato» markers are far shorter; anything longer is free text.
-const SHORT_VALUE_BYTES: usize = 64;
+pub(super) const SHORT_VALUE_BYTES: usize = 64;
 
 /// Characters in `value`; for ASCII that is its byte length.
 fn text_length(value: &str) -> usize {
@@ -612,6 +634,7 @@ struct TextTally {
     untrimmed_count: usize,
     comma_decimal_count: usize,
     points: PointReading,
+    written: WrittenNumberTally,
     /// How many cells hold each word marker; lone ones are data (FUN-19).
     word_markers: HashMap<String, usize>,
     /// Non-dates allowed before date parsing stops (REN-01).
@@ -646,6 +669,7 @@ impl TextTally {
         self.untrimmed_count += later.untrimmed_count;
         self.comma_decimal_count += later.comma_decimal_count;
         self.points.merge(later.points);
+        self.written.merge(later.written);
         for (marker, count) in later.word_markers {
             *self.word_markers.entry(marker).or_insert(0) += count;
         }
@@ -676,6 +700,7 @@ impl TextTally {
         self.comma_decimal_count += count * usize::from(short && is_comma_decimal_number(trimmed));
         if !trimmed.is_empty() && !is_sentinel {
             self.date_tally.observe(trimmed);
+            self.written.observe(trimmed, count);
         }
         if !trimmed.is_empty() {
             self.boolean_count += count
@@ -727,6 +752,11 @@ impl TextTally {
             .values()
             .filter(|count| **count == 1)
             .count();
+        // A lone word marker is data (FUN-19): a text among the numbers.
+        for (marker, _) in self.word_markers.iter().filter(|(_, count)| **count == 1) {
+            self.written.observe(marker, 1);
+        }
+        let written_number = self.written.proposal();
         self.sentinel_count -= lone_markers;
         self.marker_count -= lone_markers;
         let average_length =
@@ -761,7 +791,11 @@ impl TextTally {
             untrimmed_count: self.untrimmed_count,
             comma_decimal_count: self.comma_decimal_count,
             points: self.points,
-            ambiguous_thousands_count: self.points.ambiguous_count(self.decimal_count, typed_count),
+            ambiguous_thousands_count: self
+                .points
+                .ambiguous_count(self.decimal_count, typed_count)
+                .filter(|_| written_number.is_none()),
+            written_number,
         }
     }
 }
@@ -958,6 +992,10 @@ where
         ambiguous_thousands_count: text_statistics
             .as_ref()
             .and_then(|statistics| statistics.ambiguous_thousands_count),
+        written_number: text_statistics
+            .as_ref()
+            .filter(|_| privacy_signal(column.name()).is_none())
+            .and_then(|statistics| statistics.written_number.clone()),
         value_variants: column_value_variants(column, text_statistics.as_ref(), unique_count)?,
         non_finite_count: non_finite_count(column)?,
     })
@@ -974,7 +1012,7 @@ fn column_value_variants(
         return Ok(None);
     };
     let signal = privacy_signal(column.name());
-    if !may_have_variants(signal, statistics.suggested_type, unique_count) {
+    if !may_have_variants(signal, statistics.typed_as(), unique_count) {
         return Ok(None);
     }
     let values = column
@@ -1029,6 +1067,7 @@ pub(super) struct SourceTextAccumulator {
     untrimmed_count: usize,
     comma_decimal_count: usize,
     points: PointReading,
+    written: WrittenNumberTally,
     /// How many cells hold each word marker; lone ones are data (FUN-19).
     word_markers: HashMap<String, usize>,
     /// REN-01: the last date text read and what it gave (date and month-first
@@ -1059,6 +1098,7 @@ impl SourceTextAccumulator {
             untrimmed_count: 0,
             comma_decimal_count: 0,
             points: PointReading::default(),
+            written: WrittenNumberTally::default(),
             word_markers: HashMap::new(),
             last_date: None,
         }
@@ -1142,6 +1182,7 @@ impl SourceTextAccumulator {
         self.untrimmed_count += later.untrimmed_count;
         self.comma_decimal_count += later.comma_decimal_count;
         self.points.merge(later.points);
+        self.written.merge(later.written);
         for (marker, count) in later.word_markers {
             *self.word_markers.entry(marker).or_insert(0) += count;
         }
@@ -1196,6 +1237,7 @@ impl SourceTextAccumulator {
         }
         if !is_sentinel {
             self.date_tally.observe(trimmed);
+            self.written.observe(trimmed, 1);
         }
         self.boolean_count = self.boolean_count.saturating_add(usize::from(matches!(
             normalized.as_str(),
@@ -1245,6 +1287,11 @@ impl SourceTextAccumulator {
             .values()
             .filter(|count| **count == 1)
             .count();
+        // A lone word marker is data (FUN-19): a text among the numbers.
+        for (marker, _) in self.word_markers.iter().filter(|(_, count)| **count == 1) {
+            self.written.observe(marker, 1);
+        }
+        let written_number = self.written.proposal();
         self.sentinel_count -= lone_markers;
         self.marker_count -= lone_markers;
         let categorical_candidates = std::mem::take(&mut self.categorical_candidates).into_counts();
@@ -1282,7 +1329,9 @@ impl SourceTextAccumulator {
                 points: self.points,
                 ambiguous_thousands_count: self
                     .points
-                    .ambiguous_count(self.decimal_count, typed_count),
+                    .ambiguous_count(self.decimal_count, typed_count)
+                    .filter(|_| written_number.is_none()),
+                written_number,
             },
             categorical_candidates,
         )
@@ -1572,13 +1621,17 @@ impl SourceColumnAccumulator {
                 ambiguous_thousands_count: text
                     .as_ref()
                     .and_then(|statistics| statistics.ambiguous_thousands_count),
+                written_number: text
+                    .as_ref()
+                    .filter(|_| privacy_signal(&self.name).is_none())
+                    .and_then(|statistics| statistics.written_number.clone()),
                 value_variants: text
                     .as_ref()
                     .zip(categorical_candidates.as_ref())
                     .filter(|(statistics, _)| {
                         may_have_variants(
                             privacy_signal(&self.name),
-                            statistics.suggested_type,
+                            statistics.typed_as(),
                             unique_count,
                         )
                     })

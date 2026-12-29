@@ -544,6 +544,36 @@ describe("«Así quedarán tus datos»", () => {
   });
 });
 
+describe("números con algún texto", () => {
+  const textNumbers: ProposalItem = {
+    id: "textNumbers",
+    title: "Convertir «cantidad» a número sin 4 textos",
+    warning: "Textos como «ver nota» pasan a ser nulos.",
+    hint: "Casi todos sus valores son números.",
+    columns: [{ name: "cantidad", missing: 0, sentinels: 0 }],
+    examples: [{ column: "cantidad", before: "ver nota", after: null, cells: "4 celdas" }],
+  };
+
+  it("viene sin marcar, enseña el texto que pasa a nulo y envía la columna al marcarla", () => {
+    const onApply = vi.fn();
+    render(
+      <PrepareProposal items={[textNumbers]} columnCount={1} busy={false} canUndo={false} result={null}
+        onApply={onApply} onUndo={vi.fn()} onDismissResult={vi.fn()} />,
+    );
+    const box = screen.getByRole("checkbox", { name: textNumbers.title });
+    expect(box).not.toBeChecked();
+    expect(screen.getByText(textNumbers.warning!)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: `Ver antes y después: ${textNumbers.title}` }));
+    const [, row] = within(screen.getByRole("table")).getAllByRole("row");
+    expect(row).toHaveTextContent("ver nota");
+    expect(row).toHaveTextContent(/valor ausente · 4 celdas/);
+
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar 1 cambio" }));
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ nullifyColumns: ["cantidad"] }));
+  });
+});
+
 describe("unir valores escritos de otra forma", () => {
   const spellings = Array.from({ length: 12 }, (_, index) => ({ from: `ciudad ${index}`, to: `Ciudad ${index}` }));
   const variants: ProposalItem = {

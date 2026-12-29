@@ -647,6 +647,20 @@ async function readVariants(page) {
   return { rows, cellsBefore: await cellsWith(page, rows) };
 }
 
+// The columns of numbers with a few texts: unchecked by default; checking the
+// row turns exactly the announced texts into nulls.
+async function readTextNumbers(page) {
+  const box = page.locator("#prepare-item-textNumbers");
+  if ((await box.count()) === 0) return null;
+  if (await box.isChecked()) throw new Error("text_numbers_checked_by_default");
+  await page.locator("[aria-controls='prepare-detail-textNumbers']").click();
+  const columns = new Set(await page.locator("#prepare-detail-textNumbers tbody th").allInnerTexts());
+  const title = await page.locator("label[for='prepare-item-textNumbers']").innerText();
+  await box.check();
+  await capturePhase(page, "3-numeros-con-textos");
+  return { columns: [...columns], texts: countIn(title.match(/([\d.,]+) textos?$/)?.[1] ?? "") };
+}
+
 /** How many cells still hold one of the listed spellings. */
 async function cellsWith(page, rows) {
   let total = 0;
@@ -994,6 +1008,7 @@ async function runPrepareFlowSteps(page) {
   const proposal = await page.locator(".prepare-proposal__item label").allInnerTexts();
   const fillPreview = await readFillPreview(page);
   const variants = await readVariants(page);
+  const textNumbers = await readTextNumbers(page);
   const cleanedPreview = await readCleanedPreview(page);
   const applyLabel = (await apply.textContent())?.trim() ?? "";
   const typesBefore = await columnTypes(page);
@@ -1028,6 +1043,18 @@ async function runPrepareFlowSteps(page) {
   const announcedChecks = await announcedVersusApplied(page, { proposal, fillPreview, typesBefore, resultText });
   if (variants) {
     checksOfVariants(announcedChecks, variants, await cellsWith(page, variants.rows));
+  }
+  if (textNumbers) {
+    const typesNow = await columnTypes(page);
+    announcedChecks.push({
+      change: "text-numbers",
+      announced: textNumbers.columns.length,
+      applied: textNumbers.columns.filter((name) => /^(i|u|f)\d+$/.test(typesNow[name] ?? "")).length,
+    });
+    const nulls = resultText.match(/([\d.,]+) textos? entre números/);
+    announcedChecks.push({ change: "text-numbers-nulls", announced: textNumbers.texts, applied: nulls ? countIn(nulls[1]) : 0 });
+    const typesCheck = announcedChecks.find(({ change }) => change === "types");
+    if (typesCheck) typesCheck.announced += textNumbers.columns.length;
   }
   const mismatches = announcedChecks.filter((check) => check.announced !== check.applied);
   const reportDirectory = process.env.COLUMNIA_PROBE_REPORT_DIR;
