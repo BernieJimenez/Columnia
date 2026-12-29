@@ -1,0 +1,8 @@
+/* Whether the data behind the figures can be trusted: one line, or a list to open. */
+.data-checks { margin: 0; padding: 4px 14px; border: 1px solid var(--warning); border-radius: var(--radius-control); background: var(--surface); color: var(--text-primary); font-size: .85rem; }
+.data-checks > summary { display: flex; align-items: center; justify-content: space-between; min-height: 40px; font-weight: 600; cursor: pointer; }
+.data-checks > summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.data-checks ul { display: grid; gap: 8px; margin: 0; padding: 0 0 10px; list-style: none; }
+.data-checks li { line-height: 1.45; overflow-wrap: anywhere; }
+.data-checks button { margin-bottom: 10px; }
+.data-checks--clear { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--text-secondary); }

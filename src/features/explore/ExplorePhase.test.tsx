@@ -702,6 +702,22 @@ describe("ExplorePhase", () => {
     expect(screen.getByRole("button", { name: "Suma de precio" })).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("says what in the data can make the figures mislead, and where to fix it", async () => {
+    const extreme = { kind: "extremes", column: "precio", count: 1, average: false, value: 9e6, usual: 900, figure: 10e6, without: 1e6, key: null } as const;
+    const getPanel = vi.spyOn(bridge, "getExplorePanel").mockResolvedValue({ ...money(), checks: [extreme] });
+    const onGoToPrepare = vi.fn();
+    render(<ExplorePhase dataset={dataset} datasetRevision={1} profileReady onGoToPrepare={onGoToPrepare} />);
+    const notice = (await screen.findByText("1 aviso sobre los datos")).closest("details")!;
+    // One line until the person opens it.
+    expect(notice).not.toHaveAttribute("open");
+    expect(notice).toHaveTextContent("precio: un valor muy por encima de lo normal: 9.000.000");
+    fireEvent.click(within(notice).getByText("Corregir en Limpiar"));
+    expect(onGoToPrepare).toHaveBeenCalledOnce();
+    getPanel.mockResolvedValue({ ...money(), checks: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Número de filas" }));
+    expect(await screen.findByText("Datos revisados: nada raro en lo que se mide.")).toBeInTheDocument();
+  });
+
   it("goes from the measure to the rows and back without losing it", async () => {
     const getPanel = vi.spyOn(bridge, "getExplorePanel").mockImplementation((_filters, layout) =>
       Promise.resolve(layout?.metric?.kind === "rows" ? panel(8) : money()));

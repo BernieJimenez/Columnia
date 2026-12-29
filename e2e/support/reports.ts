@@ -42,6 +42,12 @@ function preview(template: ReportPreview["design"]["template"], visuals: ReportV
     height: 720,
     visuals,
     unavailable: null,
+    // Long enough to make the desk scroll: the page must keep its width.
+    checks: [
+      { kind: "extremes", column: "total", count: 2, average: false, value: 2_360_457, usual: 239_451, figure: 4_961_009, without: 2_600_552, key: null },
+      { kind: "negatives", column: "total", count: 120, average: false, value: -48_000, usual: null, figure: 4_961_009, without: 5_009_009, key: null },
+      { kind: "duplicates", column: null, count: 12, average: false, value: null, usual: null, figure: null, without: null, key: null },
+    ],
     leftOut: [],
     locale: "es-DO",
     options: { measures: ["total"], dates: ["fecha"], categories: ["ciudad", "canal"], textDates: ["alta"], textNumbers: [], palettes: PALETTES },

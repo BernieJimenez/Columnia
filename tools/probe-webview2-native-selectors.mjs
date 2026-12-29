@@ -596,10 +596,15 @@ async function readCleanedPreview(page) {
 
 /** The previewed rows must be, in order, rows of the cleaned dataset: the table never promises something else. */
 async function previewedRowsAreApplied(page, previewed) {
-  const { rows } = await invoke(page, "get_dataset_page", { offset: 0, limit: 200 });
+  const limit = 200;
   let next = 0;
-  for (const row of rows) {
-    if (next < previewed.length && JSON.stringify(row.map((cell) => cell?.trim() ?? null)) === JSON.stringify(previewed[next])) next += 1;
+  // The examples are the rows that change, which can be anywhere in the file.
+  for (let offset = 0; next < previewed.length; offset += limit) {
+    const { rows } = await invoke(page, "get_dataset_page", { offset, limit });
+    for (const row of rows) {
+      if (next < previewed.length && JSON.stringify(row.map((cell) => cell?.trim() ?? null)) === JSON.stringify(previewed[next])) next += 1;
+    }
+    if (rows.length < limit) break;
   }
   return next === previewed.length;
 }
@@ -639,8 +644,10 @@ async function readVariants(page) {
   await page.locator("[aria-controls='prepare-detail-variants']").click();
   const rows = [];
   for (const row of await page.locator("#prepare-detail-variants tbody tr").all()) {
-    const [column, from, after] = await row.locator("th, td").allInnerTexts();
-    rows.push({ column, from, to: after.split(" · ")[0], cells: countIn(after.split(" · ").at(-1)) });
+    const [column, , after] = await row.locator("th, td").allInnerTexts();
+    // `textContent` keeps «2500  rpm» with its two spaces, which is the spelling.
+    const from = await row.locator("td").first().textContent();
+    rows.push({ column, from: from.trim(), to: after.split(" · ")[0], cells: countIn(after.split(" · ").at(-1)) });
   }
   await box.check();
   await capturePhase(page, "3-unir-valores");
@@ -667,12 +674,14 @@ async function cellsWith(page, rows) {
   for (const column of new Set(rows.map((row) => row.column))) {
     const spellings = new Set(rows.filter((row) => row.column === column).map((row) => row.from));
     const quoted = `"${column.replaceAll('"', '""')}"`;
-    const answer = await invoke(page, "query_dataset", {
-      query: `SELECT ${quoted}, COUNT(*) AS total FROM dataset GROUP BY ${quoted} LIMIT 200`,
-      engine: "polars",
-    });
-    for (const [value, count] of answer.rows) {
-      if (spellings.has((value ?? "").trim())) total += Number(count);
+    // One question per spelling: grouping the column would stop at 200 values.
+    // Before trimming, a cell may carry a space on either side and counts too.
+    for (const spelling of [...spellings].flatMap((text) => [text, ` ${text}`, `${text} `, ` ${text} `])) {
+      const answer = await invoke(page, "query_dataset", {
+        query: `SELECT COUNT(*) AS total FROM dataset WHERE ${quoted} = '${spelling.replaceAll("'", "''")}'`,
+        engine: "polars",
+      });
+      total += Number(answer.rows[0]?.[0] ?? 0);
     }
   }
   return total;

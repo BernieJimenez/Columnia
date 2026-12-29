@@ -14,6 +14,7 @@ import {
   type ReportVisual,
 } from "../../bridge";
 import { errorMessage } from "../../bridge/errors";
+import { DataChecks } from "../../components/DataChecks";
 import { Icon } from "../../components/Icon";
 import { ModalDialog } from "../../components/ModalDialog";
 import {
@@ -284,6 +285,7 @@ export function ReportDesigner({ design, seed = null, onUse, onClose }: ReportDe
               </div>
             </ReportLocale>
           )}
+          {status.kind !== "error" && preview?.unavailable === null && <div className="report-designer__checks"><DataChecks checks={preview.checks} open /></div>}
           {status.kind !== "error" && leftOut.length > 0 && (
             <p className="report-designer__note">
               {leftOut.length === 1 ? "No sale" : "No salen"} en la página: {leftOut.slice(0, NAMED_COLUMNS).join(", ")}

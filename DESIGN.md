@@ -418,7 +418,10 @@ Siguen las barras por categoría, cada una un botón que filtra todo el panel, c
 su cifra y su parte del total; sin partes si son medias o hay negativos, que van
 rayados. Con una medida, el histograma queda en un plegable («Distribución
 de…»); contando filas, va a la vista. La tendencia, el histograma y un gráfico
-de barras que queda solo ocupan la fila entera (`.explore__panel--wide`). Al
+de barras que queda solo ocupan la fila entera (`.explore__panel--wide`). Entre
+las cifras y los gráficos, «N avisos sobre los datos» (`DataChecks`) es una línea
+que se abre; sin avisos, una línea discreta lo dice. El diseñador del informe la
+lleva abierta bajo la página. Al
 final, «Crear informe de Power BI» lleva al diseñador con lo que se ve. Los filtros activos son botones junto a un resumen («N filas de T
 cumplen los filtros»), que es la única región `role="status"` y anuncia también
 «Filtro quitado», «Filtros quitados» y el filtro que se pierde al cambiar de

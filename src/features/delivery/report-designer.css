@@ -33,10 +33,11 @@
 /* A measure names its column last: it needs the whole width to be read. */
 .sheet-dialog__panel .report-designer__field--wide { grid-template-columns: minmax(0, 1fr); }
 .sheet-dialog__panel .report-designer__field select { min-width: 0; border-radius: var(--radius-control); background: var(--surface-raised); text-overflow: ellipsis; }
-/* The desk under the page. */
-.report-designer__stage { min-width: 0; min-height: 0; padding: 20px 28px; overflow: auto; border-left: 1px solid var(--border-subtle); background: var(--surface-subtle); }
+.report-designer__checks { margin-top: 14px; }
+/* The desk under the page. Its sides leave the page its 900 px in a window of 1280, scrollbar included. */
+.report-designer__stage { min-width: 0; min-height: 0; padding: 20px 18px; overflow: auto; border-left: 1px solid var(--border-subtle); background: var(--surface-subtle); }
 .report-designer__stage[aria-busy="true"] .report-page { opacity: .6; }
-.report-designer__stage :is(.report-designer__blank, .report-designer__note) { box-sizing: border-box; max-width: calc((100dvh - 290px) * 16 / 9); margin-inline: auto; }
+.report-designer__stage :is(.report-designer__blank, .report-designer__checks, .report-designer__note) { box-sizing: border-box; max-width: calc((100dvh - 290px) * 16 / 9); margin-inline: auto; }
 /* The place of the page while there is none. */
 .report-designer__blank { display: grid; place-items: center; aspect-ratio: 16 / 9; padding: 24px; border: 1px dashed var(--control-border); border-radius: var(--radius-control); background: var(--surface); text-align: center; }
 .report-designer__blank p { max-width: 44ch; margin: 0; color: var(--text-secondary); }
@@ -195,7 +196,7 @@
   .report-designer__controls { padding: 16px; overflow: visible; }
   .report-designer__templates { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
   .report-designer__stage { padding: 16px; overflow: visible; border: 0; }
-  .report-designer__stage :is(.report-designer__blank, .report-designer__note) { max-width: none; }
+  .report-designer__stage :is(.report-designer__blank, .report-designer__checks, .report-designer__note) { max-width: none; }
   .report-desk { max-width: none; }
   .report-designer__header { flex-wrap: wrap; }
   .report-designer__header > div { flex: 1 1 0; }

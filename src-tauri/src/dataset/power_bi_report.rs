@@ -268,6 +268,8 @@ impl ReportDesign {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportPreview {
+    /// What in the data can make its figures mislead.
+    pub(super) checks: Vec<super::data_checks::DataCheck>,
     design: ReportDesign,
     width: u32,
     height: u32,
@@ -1426,7 +1428,9 @@ fn summary_cards(design: &ReportDesign) -> Vec<Measure> {
             let distinct = design.categories.iter().take(room.min(2)).cloned();
             cards.extend(distinct.map(Measure::Distinct));
         }
-        ReportMetric::Sum { column } | ReportMetric::Average { column } if room >= 2 => {
+        // The total of an average says nothing: adding up the prices of every
+        // car gave a figure of thousands of millions.
+        ReportMetric::Sum { column } if room >= 2 => {
             cards.push(Measure::Sum(column.clone()));
             cards.push(Measure::Average(column.clone()));
         }
@@ -2057,6 +2061,18 @@ fn number_kind(column: &str) -> NumberKind {
     ]) {
         return NumberKind::Label;
     }
+    // «Tiempo» alone is a clock, and a district is a place with a number.
+    if is(&["district", "distrito", "tract"])
+        || matches!(names.as_slice(), [only] if ["time", "tiempo", "hora", "hour"].contains(&only.as_str()))
+    {
+        return NumberKind::Label;
+    }
+    // «TotalWorkingYears» is the total of one person: adding people up is not.
+    if is(&[
+        "years", "años", "age", "edad", "rating", "score", "level", "nivel",
+    ]) {
+        return NumberKind::Level;
+    }
     let total = starts(&["total"]);
     let relative = is(&[
         "precio",
@@ -2283,6 +2299,15 @@ pub(super) fn report_preview(
     } else {
         Vec::new()
     };
+    let checks = if unavailable.is_none() {
+        let measured = std::iter::once(&design.metric)
+            .chain(&design.other_metrics)
+            .cloned()
+            .collect::<Vec<_>>();
+        super::data_checks::data_checks(&plan, profile, &measured, &design.categories)?
+    } else {
+        Vec::new()
+    };
     let visuals = planned
         .into_iter()
         .enumerate()
@@ -2307,6 +2332,7 @@ pub(super) fn report_preview(
         })
         .collect::<Result<Vec<_>, String>>()?;
     Ok(ReportPreview {
+        checks,
         left_out,
         design,
         width: PAGE_WIDTH,

@@ -25843,19 +25843,18 @@ fn report_preview_proposes_a_summary_without_personal_columns() {
     );
     assert_eq!(visuals[1]["title"], "Filas");
     assert_eq!(visuals[1]["content"]["value"], 8.0);
-    assert_eq!(visuals[2]["title"], "Total de precio");
-    assert_eq!(visuals[2]["content"]["value"], 3600.0);
-    assert_eq!(visuals[3]["title"], "Precio promedio");
-    assert_eq!(visuals[3]["content"]["value"], 450.0);
-    assert_eq!(visuals[4]["title"], "Precio promedio por mes");
+    // The total of the prices would say nothing: only the average is shown.
+    assert_eq!(visuals[2]["title"], "Precio promedio");
+    assert_eq!(visuals[2]["content"]["value"], 450.0);
+    assert_eq!(visuals[3]["title"], "Precio promedio por mes");
     assert_eq!(
-        visuals[4]["content"]["items"][0],
+        visuals[3]["content"]["items"][0],
         serde_json::json!({ "label": "2025-01", "value": 150.0 })
     );
     // Averages by state, largest first: TX 700, CA 400, FL 333.3.
-    assert_eq!(visuals[5]["title"], "Precio promedio por estado");
+    assert_eq!(visuals[4]["title"], "Precio promedio por estado");
     assert_eq!(
-        visuals[5]["content"]["items"][0],
+        visuals[4]["content"]["items"][0],
         serde_json::json!({ "label": "TX", "value": 700.0 })
     );
     // An average is not a whole to split in parts.
@@ -27535,4 +27534,130 @@ fn explore_adds_up_the_measure_like_the_report() {
     assert!(rows["categories"][0]["bars"][0].get("amount").is_none());
     let unknown = serde_json::json!({ "metric": { "kind": "sum", "column": "ciudad" } });
     assert!(panel(&[], unknown).unwrap_err().contains("ciudad"));
+}
+
+#[test]
+fn the_report_warns_when_the_data_and_not_the_sum_is_wrong() {
+    let rows = 1_000usize;
+    let order = (0..rows)
+        .map(|row| format!("P{}", row / 4))
+        .collect::<Vec<_>>();
+    let frame = df!(
+        "pedido_id" => order,
+        // The total of the order on each of its four lines.
+        "importe_pedido" => (0..rows).map(|row| 100.0 + (row / 4) as f64).collect::<Vec<_>>(),
+        "km" => (0..rows).map(|row| if row == 7 { 2_360_457.0 } else { 50_000.0 + (row % 90) as f64 * 1_000.0 }).collect::<Vec<_>>(),
+        "autonomia" => (0..rows).map(|row| if row % 5 < 3 { 0.0 } else { 200.0 + (row % 50) as f64 }).collect::<Vec<_>>(),
+        "cantidad" => (0..rows).map(|row| if row % 50 == 0 { -20.0 } else { 1.0 + (row % 7) as f64 }).collect::<Vec<_>>(),
+        "peso" => (0..rows).map(|row| if row % 100 == 50 { 99_999.0 } else { 60.0 + (row % 30) as f64 }).collect::<Vec<_>>(),
+        "altura" => (0..rows).map(|row| 150.0 + (row % 40) as f64).collect::<Vec<_>>(),
+        // Three very expensive cars of one brand.
+        "precio" => (0..rows).map(|row| if row < 3 { 400.0 } else { 100.0 + (row % 60) as f64 }).collect::<Vec<_>>(),
+        "marca" => (0..rows).map(|row| if row < 3 { "Ferrari" } else { ["Kia", "Seat"][row % 2] }).collect::<Vec<_>>(),
+        // A long tail is how money is, and scores go both ways.
+        "gasto" => (0..rows).map(|row| ((row % 200) as f64 / 20.0).exp()).collect::<Vec<_>>(),
+        "z" => (0..rows).map(|row| if row == 3 { 90.0 } else { (row % 11) as f64 - 5.0 }).collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let profile = profile_dataset(&frame).unwrap();
+    let checks = |kind: &str, column: &str| {
+        let metric: power_bi_report::ReportMetric =
+            serde_json::from_value(serde_json::json!({ "kind": kind, "column": column })).unwrap();
+        data_checks::data_checks(
+            &frame.clone().lazy(),
+            &profile,
+            &[metric],
+            &["marca".to_owned()],
+        )
+        .unwrap()
+    };
+    let only = |kind: &str, column: &str| {
+        let mut found = checks(kind, column);
+        assert_eq!(found.len(), 1, "{column}: {found:?}");
+        found.remove(0)
+    };
+    let repeated = only("sum", "importe_pedido");
+    assert_eq!((repeated.kind.as_str(), repeated.count), ("repeated", rows));
+    assert_eq!(repeated.key.as_deref(), Some("pedido_id"));
+    assert_eq!(repeated.figure, repeated.without.map(|once| once * 4.0));
+
+    let extreme = only("average", "km");
+    assert_eq!((extreme.kind.as_str(), extreme.count), ("extremes", 1));
+    assert_eq!(extreme.value, Some(2_360_457.0));
+    assert!(extreme.without.unwrap() < extreme.figure.unwrap());
+
+    let zeros = only("average", "autonomia");
+    assert_eq!((zeros.kind.as_str(), zeros.count), ("zeros", 600));
+    assert_eq!(zeros.value, Some(0.6));
+    assert!(zeros.without.unwrap() > 200.0);
+    // Added up, zeros take nothing away.
+    assert!(checks("sum", "autonomia").is_empty());
+
+    let negatives = only("sum", "cantidad");
+    assert_eq!(
+        (negatives.kind.as_str(), negatives.count),
+        ("negatives", 20)
+    );
+    assert_eq!(negatives.value, Some(-400.0));
+
+    let codes = only("average", "peso");
+    assert_eq!((codes.kind.as_str(), codes.count), ("codes", 10));
+    assert_eq!(codes.value, Some(99_999.0));
+    assert!(codes.without.unwrap() < 100.0);
+
+    for (kind, column) in [("average", "altura"), ("sum", "gasto"), ("average", "z")] {
+        assert!(
+            checks(kind, column).is_empty(),
+            "{column}: {:?}",
+            checks(kind, column)
+        );
+    }
+
+    let few = only("average", "precio");
+    assert_eq!((few.kind.as_str(), few.count), ("few", 3));
+    assert_eq!(
+        (few.column.as_deref(), few.key.as_deref()),
+        (Some("marca"), Some("Ferrari"))
+    );
+    assert_eq!(few.figure, Some(400.0));
+
+    let doubled = frame.vstack(&frame.head(Some(5))).unwrap();
+    let profile = profile_dataset(&doubled).unwrap();
+    let found = data_checks::data_checks(&doubled.lazy(), &profile, &[], &[]).unwrap();
+    assert_eq!((found[0].kind.as_str(), found[0].count), ("duplicates", 5));
+}
+
+#[test]
+fn the_report_does_not_add_up_what_is_averaged() {
+    let frame = df!(
+        "precio_venta" => (0..60).map(|row| 1_000 + row * 7).collect::<Vec<i64>>(),
+        "TotalWorkingYears" => (0..60).map(|row| row % 40).collect::<Vec<i64>>(),
+        "EmployeeCount" => vec![1_i64; 60],
+        "Legislative District" => (0..60).map(|row| row % 49).collect::<Vec<i64>>(),
+        "tipo" => (0..60).map(|row| ["a", "b"][row % 2]).collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let profile = profile_dataset(&frame).unwrap();
+    let request = serde_json::from_value(serde_json::json!({ "template": "summary" })).unwrap();
+    let preview = power_bi_report::report_preview(frame.lazy(), &profile, request).unwrap();
+    let value = serde_json::to_value(preview).unwrap();
+    let cards = value["visuals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|visual| visual["content"]["kind"] == "card")
+        .map(|visual| visual["title"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert!(
+        cards.iter().all(|title| !title.starts_with("Total de")),
+        "{cards:?}"
+    );
+    assert!(
+        cards.iter().any(|title| title.contains("promedio")),
+        "{cards:?}"
+    );
+    assert_eq!(value["checks"], serde_json::json!([]));
+    assert!(!value["design"]
+        .to_string()
+        .contains("\"Legislative District\",\"kind"));
 }

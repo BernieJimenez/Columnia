@@ -675,6 +675,8 @@ export interface ExplorePanel {
   histogram: ExploreHistogram | null;
   trend: ExploreTrend | null;
   options: ExploreOptions;
+  /** Of the metric, over every row; absent while there are filters. */
+  checks?: DataCheck[];
 }
 
 export interface ExploreKpi {
@@ -826,7 +828,27 @@ export interface ReportVisual {
   content: ReportVisualContent;
 }
 
+/** What in the data can make a figure mislead; every row was read. */
+export interface DataCheck {
+  kind: "extremes" | "codes" | "zeros" | "negatives" | "repeated" | "few" | "duplicates";
+  column: string | null;
+  /** The rows it speaks of. */
+  count: number;
+  /** Whether the figure is an average; else a sum. */
+  average: boolean;
+  /** The largest extreme, the code, the part of zeros or what the negatives add up to. */
+  value: number | null;
+  /** Almost every value stays under this one. */
+  usual: number | null;
+  /** The figure as shown and without those rows. */
+  figure: number | null;
+  without: number | null;
+  /** "repeated": the column whose rows carry the same amount. "few": the value of `column` whose average comes from few rows. */
+  key: string | null;
+}
+
 export interface ReportPreview {
+  checks: DataCheck[];
   design: ReportDesign;
   width: number;
   height: number;

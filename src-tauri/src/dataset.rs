@@ -47,6 +47,7 @@ mod comparison_io;
 mod comparison_reader;
 #[path = "dataset/csv_formula_safety.rs"]
 mod csv_formula_safety;
+mod data_checks;
 mod date_inference;
 
 /// LIM-08: the years a parsed date must fall in to count as a plausible date,

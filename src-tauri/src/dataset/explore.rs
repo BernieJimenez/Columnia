@@ -2,6 +2,7 @@
 //! chosen from the quality profile and every figure is computed over all
 //! rows; each chart applies every filter except its own column (crossfilter).
 
+use super::data_checks::{data_checks, DataCheck};
 use super::power_bi_report::{metric_changes, proposed_metric, ReportMetric};
 use super::*;
 use chrono::Datelike;
@@ -142,6 +143,10 @@ pub struct ExplorePanel {
     histogram: Option<ExploreHistogram>,
     trend: Option<ExploreTrend>,
     options: ExploreOptions,
+    /// What in the data can make the metric mislead, over every row: absent
+    /// while there are filters, which answer another question.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    checks: Option<Vec<DataCheck>>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -353,7 +358,7 @@ fn plan_panel(profile: &DatasetProfile) -> PanelPlan {
                 && repeats
             {
                 numeric_categories.push(entry);
-            } else if !identifier {
+            } else if !identifier && column.unique_count > 1 {
                 measures.push(column.name.clone());
             }
         } else if column.unique_count >= 2
@@ -1005,6 +1010,16 @@ pub(super) fn explore_panel(
         }
     };
 
+    let checks = if filters.is_empty() {
+        Some(data_checks(
+            &plan,
+            profile,
+            std::slice::from_ref(&metric),
+            &categories,
+        )?)
+    } else {
+        None
+    };
     let categories = categories
         .iter()
         .map(|column| {
@@ -1025,6 +1040,7 @@ pub(super) fn explore_panel(
         None => None,
     };
     Ok(ExplorePanel {
+        checks,
         row_count,
         total_row_count,
         metric,

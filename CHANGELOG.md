@@ -12,6 +12,13 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Añadido
 
+- Gráficos y el informe de Power BI revisan los datos que miden y avisan si algo
+  en ellos puede engañar: unos pocos valores muy por encima de lo normal, muchos
+  ceros que quizá son «sin dato», códigos como 99999, filas negativas, un total
+  repetido en cada línea de su pedido, una media que sale de muy pocas filas o
+  filas duplicadas. Cada aviso dice cuánto
+  sería la cifra sin eso, y solo sale si la cambia. Si no hay nada, lo dice en
+  una línea.
 - Gráficos suma lo que elijas, no solo cuenta filas. Arriba se elige qué medir
   («Suma de ventas», «Número de filas» y, en «Más», cualquier otra suma o media)
   y cambia todo el panel: el total con su comparación («nov 2025: -7 % vs oct»),
@@ -492,6 +499,10 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Corregido
 
+- El informe de Power BI ya no enseña el total de lo que se promedia: «Total de
+  precio», sumando el precio de cada coche, salía en miles de millones sin
+  significar nada. Tampoco suma los años de cada empleado, ni promedia distritos
+  o columnas con un solo valor.
 - Cargar ya no enseña un instante «Reutilizar una tarea» cuando no hay ninguna
   tarea guardada.
 - `supply-chain:check` ya no cuenta un aviso «sin mantenimiento» y otro de

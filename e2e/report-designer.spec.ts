@@ -40,6 +40,13 @@ function clippedVisuals(dialog: Locator) {
   return dialog.evaluate((root) => {
     const panel = root.querySelector(".sheet-dialog__panel")!;
     const problems = panel.scrollWidth > panel.clientWidth ? ["el diálogo se desplaza en horizontal"] : [];
+    const stage = root.querySelector(".report-designer__stage")!;
+    // Under 1280 px it scrolls on purpose: its text stops shrinking.
+    // This browser hides the scrollbars; the real window shows one of 15 px.
+    const sides = getComputedStyle(stage);
+    const room = stage.getBoundingClientRect().width - 15 - parseFloat(sides.paddingLeft) - parseFloat(sides.paddingRight) - parseFloat(sides.borderLeftWidth);
+    const least = parseFloat(getComputedStyle(root.querySelector(".report-desk")!).minWidth);
+    if (window.innerWidth >= 1280 && least > room) problems.push("la página se desplaza en horizontal");
     for (const figure of root.querySelectorAll<HTMLElement>(".report-visual")) {
       if (figure.scrollHeight > figure.clientHeight + 1) problems.push(`«${figure.querySelector("figcaption strong")?.textContent}» se recorta`);
     }

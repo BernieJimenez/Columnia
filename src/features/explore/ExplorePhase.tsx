@@ -38,6 +38,7 @@ import {
   wholeOf,
 } from "./exploreModel";
 import "./explore.css";
+import { DataChecks } from "../../components/DataChecks";
 import { Icon } from "../../components/Icon";
 import { plural } from "../../plural";
 import { errorMessage } from "../../bridge/errors";
@@ -567,6 +568,9 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
             )}
           </dl>
 
+          {panel.checks && !noCharts && (
+            <DataChecks key={metricKey(metric)} checks={panel.checks} {...(onGoToPrepare ? { onFix: onGoToPrepare } : {})} />
+          )}
           <div className="explore__grid">
             {panel.trend && hasTrend && (() => {
               const trend = panel.trend;

@@ -57,7 +57,7 @@ function answer(request: ReportRequest): ReportPreview {
     width: 1280,
     height: 720,
     visuals,
-    unavailable: null,
+    unavailable: null, checks: [],
     leftOut: ["id", "correo"],
     locale: "es-ES",
     options,
