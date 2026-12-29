@@ -40,7 +40,8 @@ El menú **Más**, arriba a la derecha, abre el resto:
 
 - **Datos y análisis**: la tabla, el perfil de cada columna y «Comparar con otro
   archivo».
-- **Gráficos**: indicadores, barras, histograma y tendencia; con
+- **Gráficos**: elige qué medir (una suma, una media o las filas) y mira su
+  total, su tendencia y sus barras; con
   **Personalizar** eliges las columnas.
 - **Consulta SQL**: consulta el dataset sin cambiarlo.
 - **Corregir columna por columna**, **Limpiar texto y filas**, **Transformar

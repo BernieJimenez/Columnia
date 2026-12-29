@@ -112,6 +112,7 @@ import {
   type SqlQueryHistoryEntry,
   type DatasetSourceInspection,
   type ExploreFilter,
+  type ReportRequest,
   type ImportOrigin,
   type ImportProfile,
   type ExportFormat,
@@ -339,6 +340,8 @@ export function App() {
   // UX-09: the Explorar filters of this data revision, saved with the project.
   const [exploreFilters, setExploreFilters] = useState<{ revision: number; filters: ExploreFilter[] }>({ revision: 0, filters: [] });
   const [exploreSession, setExploreSession] = useState(0);
+  // What Gráficos showed when the person asked for its report, until Entregar opens it.
+  const [reportSeed, setReportSeed] = useState<Omit<ReportRequest, "template"> | null>(null);
   const changeExploreFilters = useCallback((filters: ExploreFilter[]) => {
     setExploreFilters({ revision: datasetRevisionRef.current, filters });
   }, []);
@@ -1861,12 +1864,18 @@ export function App() {
                 initialFilters={exploreFilters.revision === datasetRevision ? exploreFilters.filters : undefined}
                 onFiltersChange={changeExploreFilters}
                 onGoToPrepare={() => setActivePhase("prepare")}
+                onCreateReport={(seed) => {
+                  setReportSeed(seed);
+                  goToStep("deliver");
+                }}
               />
             )}
 
             {activePhase === "deliver" && readyDataset && (
               <DeliveryPhase
                 dataset={readyDataset.dataset}
+                reportSeed={reportSeed}
+                onReportSeedUsed={() => setReportSeed(null)}
                 onReviewPreparation={() => setActivePhase("prepare")}
                 personalDataColumns={personalDataColumnNames(
                   profileStatus.kind === "ready" ? profileStatus.profile.columns : null,

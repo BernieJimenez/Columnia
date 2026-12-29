@@ -549,6 +549,36 @@ describe("señales de datos personales en Entregar", () => {
     expect(screen.getByRole("button", { name: "Diseñar el informe" })).toBeInTheDocument();
   });
 
+  it("abre el diseñador con lo que enseñaba Gráficos, una sola vez", async () => {
+    const preview = vi.spyOn(bridge, "getReportPreview").mockReturnValue(new Promise(() => {}));
+    const onReportSeedUsed = vi.fn();
+    const onExportFormatChange = vi.fn();
+    const seed = { metric: { kind: "sum", column: "total" } as const, date: "fecha", categories: ["ciudad"] };
+    const phase = (reportSeed: typeof seed | null) => (
+      <DeliveryPhase
+        dataset={dataset}
+        columnProfiles={[]}
+        contract={{ kind: "without_contract", confirmation: "confirmed", gate: { kind: "idle" } } as DeliveryContractState}
+        exportState={{ kind: "idle" }}
+        reportSeed={reportSeed}
+        onReportSeedUsed={onReportSeedUsed}
+        onExportFormatChange={onExportFormatChange}
+        onContractAction={vi.fn()}
+        onExport={vi.fn()}
+        onCancelExport={vi.fn()}
+      />
+    );
+    const view = render(phase(seed));
+    expect(await screen.findByRole("dialog", { name: "Diseñar el informe" })).toBeInTheDocument();
+    expect(preview).toHaveBeenCalledExactlyOnceWith({ ...seed, template: "summary" });
+    expect(onReportSeedUsed).toHaveBeenCalledOnce();
+    expect(onExportFormatChange).toHaveBeenLastCalledWith("parquet");
+    view.rerender(phase(null));
+    fireEvent.click(screen.getByRole("button", { name: "Cerrar" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Power BI" })).toBeChecked();
+  });
+
   it("Power BI es un destino propio con CSV, Excel y Parquet", () => {
     render(<DeliveryHarness onExport={vi.fn()} />);
     // A file export never opens Power BI.

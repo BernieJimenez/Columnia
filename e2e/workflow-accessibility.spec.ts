@@ -19,6 +19,7 @@ const dataset = {
 const explore = {
   rowCount: dataset.rowCount,
   totalRowCount: dataset.rowCount,
+  metric: { kind: "rows" },
   kpis: [{ kind: "count", column: null, value: dataset.rowCount }],
   categories: [{
     column: "cliente",

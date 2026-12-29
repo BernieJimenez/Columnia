@@ -407,13 +407,19 @@ llevan `position: relative` para que sus textos ocultos no ensanchen la página.
 
 **Gráficos** (`src/features/explore/ExplorePhase.tsx`, `explore.css`), en «Más» →
 «Ver», es opcional. Muestra un
-panel que Columnia arma con todas las filas: una franja de cifras
-(`.explore__kpis`) y debajo una cuadrícula de gráficos (`.explore__grid`) de dos
-columnas. Hay barras por categoría («Filas por valor», cada barra es un botón
-que filtra todo el panel), un histograma («Distribución») y una tendencia
-(«Filas en el tiempo»). El histograma y la tendencia ocupan la fila entera
-(`.explore__panel--wide`), y un gráfico de barras que queda solo en su fila
-también. Los filtros activos son botones junto a un resumen («N filas de T
+panel que Columnia arma con todas las filas. Junto al título se elige qué medir
+(`.explore__metric`): la cantidad propuesta, «Número de filas» y, en «Más», una
+lista nativa con las demás sumas y medias; todo el panel la sigue. Debajo van
+las cifras, una tarjeta cada una (`.explore__kpis`), con la medida primero sobre
+el acento, y una cuadrícula de gráficos (`.explore__grid`) de dos columnas. La
+tendencia (`.explore__curve`) abre la cuadrícula: una línea con un botón por
+periodo encima, el punto y su cifra al señalarlo, y un hueco donde no hay cifra.
+Siguen las barras por categoría, cada una un botón que filtra todo el panel, con
+su cifra y su parte del total; sin partes si son medias o hay negativos, que van
+rayados. Con una medida, el histograma queda en un plegable («Distribución
+de…»); contando filas, va a la vista. La tendencia, el histograma y un gráfico
+de barras que queda solo ocupan la fila entera (`.explore__panel--wide`). Al
+final, «Crear informe de Power BI» lleva al diseñador con lo que se ve. Los filtros activos son botones junto a un resumen («N filas de T
 cumplen los filtros»), que es la única región `role="status"` y anuncia también
 «Filtro quitado», «Filtros quitados» y el filtro que se pierde al cambiar de
 medida, fecha o gráfico. Al quitar un filtro el foco va al siguiente, al

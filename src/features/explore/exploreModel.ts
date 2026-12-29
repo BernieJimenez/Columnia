@@ -1,4 +1,5 @@
-import type { ExploreFilter, ExploreKpi, ExploreLayout, ExplorePanel } from "../../bridge";
+import type { ExploreCategoryChart, ExploreFilter, ExploreKpi, ExploreLayout, ExplorePanel, ExplorePoint, ReportMetric } from "../../bridge";
+import { plural } from "../../plural";
 
 export const MAX_CHARTS = 6;
 
@@ -139,7 +140,7 @@ export function histogramYears(histogram: Pick<Histogram, "integer" | "bins">): 
  * from («100 a 149», years as years), so it needs that histogram.
  */
 export function filterLabel(filter: ExploreFilter, histogram?: Pick<Histogram, "column" | "integer" | "bins"> | null): string {
-  if (filter.period) return `${filter.column}: ${filter.period}`;
+  if (filter.period) return `${filter.column}: ${periodLabel(filter.period)}`;
   if (filter.range) {
     const { min, max, exclusiveMax } = filter.range;
     const label = histogram?.column === filter.column
@@ -152,10 +153,130 @@ export function filterLabel(filter: ExploreFilter, histogram?: Pick<Histogram, "
 
 export function kpiLabel(kpi: ExploreKpi): string {
   if (kpi.kind === "count") return "Filas";
+  if (kpi.kind === "sum") return `Total de ${kpi.column}`;
   return kpi.kind === "median" ? `Mediana de ${kpi.column}` : `Media de ${kpi.column}`;
 }
 
 export function kpiValue(kpi: ExploreKpi): string {
   if (kpi.value === null) return "sin valores numéricos";
-  return formatNumber(kpi.value, kpi.kind === "count" ? 0 : 2);
+  return formatAmount(kpi.value);
+}
+
+const MONTH = new Intl.DateTimeFormat("es-ES", { month: "short", timeZone: "UTC" });
+
+/** «2025-07» reads «jul 2025» and «2025-07-09», «9 jul 2025». */
+export function periodLabel(period: string): string {
+  const [year, month, day] = period.split("-");
+  if (!month) return period;
+  const name = MONTH.format(new Date(Date.UTC(Number(year), Number(month) - 1, 1)));
+  return `${day ? `${Number(day)} ` : ""}${name} ${year}`;
+}
+
+/** Cents only matter in small figures. */
+export function formatAmount(value: number): string {
+  return formatNumber(value, Math.abs(value) >= 1000 ? 0 : 2);
+}
+
+/** A figure for an axis or a label over the chart: «5,3 M», «12 mil». */
+export function compactAmount(value: number): string {
+  const size = Math.abs(value);
+  if (size >= 1e6) return `${formatNumber(value / 1e6, size >= 1e8 ? 0 : 1)} M`;
+  if (size >= 1e4) return `${formatNumber(value / 1e3, size >= 1e5 ? 0 : 1)} mil`;
+  return formatNumber(value, size >= 100 ? 0 : 2);
+}
+
+export function metricLabel(metric: ReportMetric): string {
+  if (metric.kind === "rows") return "Número de filas";
+  return metric.kind === "sum" ? `Suma de ${metric.column}` : `Media de ${metric.column}`;
+}
+
+/** A metric as the value of an option, and back. */
+export function metricKey(metric: ReportMetric): string {
+  return metric.kind === "rows" ? "rows" : `${metric.kind}:${metric.column}`;
+}
+
+export function metricFromKey(key: string): ReportMetric {
+  const at = key.indexOf(":");
+  const kind = key.slice(0, at);
+  return kind === "sum" || kind === "average" ? { kind, column: key.slice(at + 1) } : { kind: "rows" };
+}
+
+/** What a bar or a point is worth; `null` when its rows have no number. */
+export function figureOf(item: { count: number; amount?: number }, metric: ReportMetric): number | null {
+  return metric.kind === "rows" ? item.count : item.amount ?? null;
+}
+
+/** «28.395.614 (6.268 filas)», or only the rows when they are what is counted. */
+export function figureText(item: { count: number; amount?: number }, metric: ReportMetric): string {
+  const rows = plural(item.count, "fila", "filas");
+  if (metric.kind === "rows") return rows;
+  return `${item.amount === undefined ? "sin números" : formatAmount(item.amount)} (${rows})`;
+}
+
+/**
+ * What every bar of a chart adds up to, for its parts of the whole. `null`
+ * when they are not parts: averages, or figures below zero.
+ */
+export function wholeOf(chart: ExploreCategoryChart, metric: ReportMetric): number | null {
+  if (metric.kind === "average") return null;
+  const values = chart.bars.map((bar) => figureOf(bar, metric) ?? 0);
+  const others = metric.kind === "rows" ? chart.otherCount : chart.otherAmount ?? 0;
+  if (others < 0 || values.some((value) => value < 0)) return null;
+  const whole = values.reduce((sum, value) => sum + value, others);
+  return whole > 0 ? whole : null;
+}
+
+export function percentOf(value: number, whole: number): string {
+  const percent = (value / whole) * 100;
+  return percent > 0 && percent < 1 ? "<1 %" : `${Math.round(percent)} %`;
+}
+
+/** The value of a chart with the largest figure, for its card. */
+export function leadingBar(chart: ExploreCategoryChart | undefined, metric: ReportMetric): { value: string; share: string | null } | null {
+  const first = chart?.bars[0];
+  const figure = first && figureOf(first, metric);
+  if (!chart || !first || first.value === null || figure == null || chart.bars.length < 2) return null;
+  // A tie has no leader.
+  if (figureOf(chart.bars[1]!, metric) === figure) return null;
+  const whole = wholeOf(chart, metric);
+  return { value: first.value, share: whole === null ? null : percentOf(figure, whole) };
+}
+
+/** The most periods a trend shows once its empty ones are filled in. */
+const MAX_FILLED_PERIODS = 400;
+
+/** The periods without rows, which the engine leaves out, so time keeps its pace. */
+export function filledPeriods(points: ExplorePoint[], metric: ReportMetric): ExplorePoint[] {
+  const known = new Map(points.map((point) => [point.period, point]));
+  const parts = (points[0]?.period ?? "").split("-").map(Number);
+  const last = points.at(-1)?.period;
+  if (points.length < 2 || !last || parts.some((part) => !Number.isInteger(part))) return points;
+  const filled: ExplorePoint[] = [];
+  for (let step = 0; step < MAX_FILLED_PERIODS; step += 1) {
+    const [year = 0, month, day] = parts;
+    const date = new Date(Date.UTC(
+      year + (month === undefined ? step : 0),
+      (month ?? 1) - 1 + (month !== undefined && day === undefined ? step : 0),
+      (day ?? 1) + (day === undefined ? 0 : step),
+    ));
+    const period = date.toISOString().slice(0, day !== undefined ? 10 : month !== undefined ? 7 : 4);
+    filled.push(known.get(period) ?? { period, count: 0, ...(metric.kind === "sum" ? { amount: 0 } : {}) });
+    if (period === last) return filled;
+  }
+  return points;
+}
+
+/** The scale of a trend: from zero, or from below it, up to a round mark over the peak. */
+export function trendScale(values: (number | null)[]): { lower: number; upper: number; ticks: number[] } {
+  const known = values.filter((value) => value !== null);
+  const low = Math.min(0, ...known);
+  const high = Math.max(0, ...known);
+  const span = high - low || 1;
+  const magnitude = 10 ** Math.floor(Math.log10(span));
+  // Three to five steps of 1, 2, 2.5 or 5 times a power of ten.
+  const step = [0.2, 0.25, 0.5, 1, 2, 2.5].map((factor) => factor * magnitude).find((size) => span / size <= 4) ?? magnitude * 5;
+  const from = Math.floor(low / step);
+  const to = Math.max(from + 1, Math.ceil(high / step));
+  const ticks = Array.from({ length: to - from + 1 }, (_, index) => Number(((from + index) * step).toPrecision(12)));
+  return { lower: ticks[0]!, upper: ticks.at(-1)!, ticks };
 }

@@ -2,12 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 
 import { getExplorePanel } from "../../bridge";
-import type { DatasetPreview, ExploreFilter, ExploreLayout, ExplorePanel } from "../../bridge";
+import type { DatasetPreview, ExploreFilter, ExploreLayout, ExplorePanel, ReportMetric } from "../../bridge";
+import { isNumericType } from "../../dataTypes";
 import {
   MAX_CHARTS,
   axisTicks,
   binLabel,
+  compactAmount,
+  figureOf,
+  figureText,
+  filledPeriods,
   filterLabel,
+  formatAmount,
   histogramYears,
   formatNumber,
   ignoredRowsText,
@@ -16,14 +22,23 @@ import {
   isValueSelected,
   kpiLabel,
   kpiValue,
+  leadingBar,
+  metricFromKey,
+  metricKey,
+  metricLabel,
+  percentOf,
+  periodLabel,
   toggleChart,
   toggleExpanded,
   togglePeriod,
   toggleRange,
   toggleValue,
+  trendScale,
   valueLabel,
+  wholeOf,
 } from "./exploreModel";
 import "./explore.css";
+import { Icon } from "../../components/Icon";
 import { plural } from "../../plural";
 import { errorMessage } from "../../bridge/errors";
 
@@ -37,6 +52,15 @@ interface ExplorePhaseProps {
   onFiltersChange?: (filters: ExploreFilter[]) => void;
   /** Opens Limpiar, where text dates are interpreted; without it the notice only explains. */
   onGoToPrepare?: () => void;
+  /** Opens the Power BI report with what this panel shows. */
+  onCreateReport?: (seed: ReportSeed) => void;
+}
+
+/** What Gráficos hands over to «Diseñar el informe». */
+interface ReportSeed {
+  metric?: ReportMetric;
+  date?: string;
+  categories: string[];
 }
 
 type PanelState =
@@ -51,7 +75,7 @@ type PanelState =
 function ChartTable({ caption, headers, rows }: {
   caption: string;
   headers: [string, string];
-  rows: [string, number][];
+  rows: [string, string][];
 }) {
   return (
     <details className="explore__table">
@@ -64,7 +88,7 @@ function ChartTable({ caption, headers, rows }: {
         </thead>
         <tbody>
           {rows.map(([label, count]) => (
-            <tr key={label}><th scope="row">{label}</th><td>{formatNumber(count)}</td></tr>
+            <tr key={label}><th scope="row">{label}</th><td>{count}</td></tr>
           ))}
         </tbody>
       </table>
@@ -73,17 +97,18 @@ function ChartTable({ caption, headers, rows }: {
   );
 }
 
-/** ACC-18: more than 24 monthly or daily periods read better by year. */
-function trendTableRows(points: { period: string; count: number }[]): { byYear: boolean; rows: [string, number][] } {
-  if (points.length <= 24 || !points.every((point) => /^\d{4}-/.test(point.period))) {
-    return { byYear: false, rows: points.map((point) => [point.period, point.count]) };
+/** ACC-18: more than 24 monthly or daily periods read better by year; averages cannot be added up. */
+function trendTableRows(points: { period: string; count: number; amount?: number }[], metric: ReportMetric): { byYear: boolean; rows: [string, string][] } {
+  const written = (value: number | null) => (value === null ? "sin números" : formatAmount(value));
+  if (points.length <= 24 || metric.kind === "average" || !points.every((point) => /^\d{4}-/.test(point.period))) {
+    return { byYear: false, rows: points.map((point) => [periodLabel(point.period), written(figureOf(point, metric))]) };
   }
   const years = new Map<string, number>();
   for (const point of points) {
     const year = point.period.slice(0, 4);
-    years.set(year, (years.get(year) ?? 0) + point.count);
+    years.set(year, (years.get(year) ?? 0) + (figureOf(point, metric) ?? 0));
   }
-  return { byYear: true, rows: [...years.entries()] };
+  return { byYear: true, rows: [...years.entries()].map(([year, value]) => [year, written(value)]) };
 }
 
 /**
@@ -201,7 +226,7 @@ const ANNOUNCEMENT_MS = 6000;
 type FocusTarget = { chip: string } | { chart: string; index?: number } | "customize";
 
 
-export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFilters, onFiltersChange, onGoToPrepare }: ExplorePhaseProps) {
+export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFilters, onFiltersChange, onGoToPrepare, onCreateReport }: ExplorePhaseProps) {
   const [filters, setFilters] = useState<ExploreFilter[]>(initialFilters ?? []);
   useEffect(() => { onFiltersChange?.(filters); }, [filters, onFiltersChange]);
   // «Personalizar»: empty means Columnia chooses the charts.
@@ -213,7 +238,9 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
   const [announcement, setAnnouncement] = useState<{ text: string; filters: ExploreFilter[]; undo?: () => void } | null>(null);
   const rootRef = useRef<HTMLElement>(null);
   const pendingFocus = useRef<FocusTarget | null>(null);
-  const custom = Object.keys(layout).length > 0;
+  // The measure is a question to the panel, not a choice of charts.
+  const custom = layout.categories !== undefined || layout.date !== undefined || layout.expanded !== undefined;
+  const touched = custom || layout.metric !== undefined;
   const [shownRevision, setShownRevision] = useState(datasetRevision);
   if (shownRevision !== datasetRevision) {
     // New data: filters and chosen columns may no longer exist.
@@ -334,7 +361,42 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
     });
   }
 
+  const metric: ReportMetric = panel?.metric ?? { kind: "rows" };
+  // «Suma de total» beside «Número de filas»: the last quantity chosen, or the one Columnia proposes.
+  const [lastQuantity, setLastQuantity] = useState<ReportMetric | null>(null);
+  if (metric.kind !== "rows" && metricKey(metric) !== (lastQuantity ? metricKey(lastQuantity) : null)) setLastQuantity(metric);
+  const measures = panel?.options.measures ?? [];
+  const quantity: ReportMetric | null = lastQuantity?.kind !== "rows" && lastQuantity && measures.includes(lastQuantity.column)
+    ? lastQuantity
+    : measures[0] === undefined ? null : { kind: "sum", column: measures[0] };
+  const metrics: ReportMetric[] = [{ kind: "rows" }, ...measures.flatMap((column): ReportMetric[] => [
+    { kind: "sum", column },
+    { kind: "average", column },
+  ])];
+  function chooseMetric(next: ReportMetric) {
+    const shown = panel?.histogram?.column;
+    const column = next.kind === "rows" ? shown : next.column;
+    changeLayout(
+      { ...layout, metric: next, ...(column === undefined ? {} : { measure: column }) },
+      column === shown ? null : shown,
+      "al cambiar la medida",
+    );
+  }
+  function createReport() {
+    // Power BI cannot add up a column that is still text.
+    const reportable = metric.kind === "rows"
+      || dataset.columns.some((column) => column.name === metric.column && isNumericType(column.dataType));
+    onCreateReport?.({
+      ...(reportable ? { metric } : {}),
+      ...(panel?.trend ? { date: panel.trend.column } : {}),
+      categories: shownCharts,
+    });
+  }
+
   const hasTrend = !!(panel?.trend && panel.trend.points.length > 0);
+  // The first chart nobody filtered: a chart ignores its own filter, so its leader could be out.
+  const leadingChart = panel?.categories.find((chart) => !filters.some((filter) => filter.column === chart.column));
+  const leader = metric.kind === "average" ? null : leadingBar(leadingChart, metric);
   const noCharts = !!panel && panel.categories.length === 0 && !panel.histogram && !hasTrend;
   const filtered = filters.length > 0 && !!panel;
   // Only spoken: the header already shows the filtered count.
@@ -368,7 +430,7 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
       {state.kind === "error" && (
         <div className="notice notice--error" role="alert">
           <p>No se pudo preparar el panel: {state.message}</p>
-          {filters.length > 0 || custom ? (
+          {filters.length > 0 || touched ? (
             <button type="button" className="secondary-action" onClick={() => { pendingFocus.current = "customize"; setFilters([]); setLayout({}); }}>
               Quitar filtros y volver a lo automático
             </button>
@@ -410,6 +472,26 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
               {filters.length > 0 && (
                 <button type="button" className="explore__clear" onClick={clearFilters}>Quitar filtros</button>
               )}
+              {!noCharts && quantity && (
+                <div className="explore__metric" role="group" aria-label="Qué medir">
+                  {[quantity, { kind: "rows" } as const].map((option) => (
+                    <button
+                      key={option.kind === "rows" ? "rows" : "quantity"}
+                      type="button"
+                      aria-pressed={metricKey(option) === metricKey(metric)}
+                      onClick={() => { if (metricKey(option) !== metricKey(metric)) chooseMetric(option); }}
+                    >
+                      {metricLabel(option)}
+                    </button>
+                  ))}
+                  <span className="explore__metric-more">
+                    <span aria-hidden="true">Más</span>
+                    <select aria-label="Otra medida" value={metricKey(metric)} onChange={(event) => chooseMetric(metricFromKey(event.target.value))}>
+                      {metrics.map((option) => <option key={metricKey(option)} value={metricKey(option)}>{metricLabel(option)}</option>)}
+                    </select>
+                  </span>
+                </div>
+              )}
               {!noCharts && (
                 <button
                   type="button"
@@ -445,17 +527,6 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
                   })}
                 </div>
               </fieldset>
-              {panel.options.measures.length > 1 && (
-                <label>
-                  Medida
-                  <select
-                    value={panel.histogram?.column ?? ""}
-                    onChange={(event) => changeLayout({ ...layout, measure: event.target.value }, panel.histogram?.column, "al cambiar la medida")}
-                  >
-                    {panel.options.measures.map((column) => <option key={column}>{column}</option>)}
-                  </select>
-                </label>
-              )}
               {panel.options.dates.length > 1 && (
                 <label>
                   Fecha
@@ -467,7 +538,7 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
                   </select>
                 </label>
               )}
-              {custom && (
+              {touched && (
                 <button type="button" className="explore__clear" onClick={resetToAutomatic}>
                   Volver a lo automático
                 </button>
@@ -476,40 +547,171 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
           )}
 
           <dl className="explore__kpis">
-            {panel.kpis.map((kpi) => (
-              <div key={`${kpi.kind}:${kpi.column ?? ""}`} className="explore__kpi">
+            {panel.kpis.map((kpi, index) => (
+              <div key={`${kpi.kind}:${kpi.column ?? ""}`} className={`explore__kpi${metric.kind !== "rows" && index === 0 ? " explore__kpi--main" : ""}`}>
                 <dt>{kpiLabel(kpi)}</dt>
                 <dd className={kpi.value === null ? "explore__kpi-empty" : undefined}>{kpiValue(kpi)}</dd>
                 {kpi.kind === "count" && panel.rowCount !== panel.totalRowCount && (
-                  <small>de {formatNumber(panel.totalRowCount)}</small>
+                  <dd className="explore__kpi-note">de {formatNumber(panel.totalRowCount)}</dd>
                 )}
-                {ignoredRowsText(kpi.ignoredCount) && <small>{ignoredRowsText(kpi.ignoredCount)}</small>}
+                {kpi.change && <dd className="explore__kpi-note">{kpi.change}</dd>}
+                {(metric.kind === "rows" || index === 0) && ignoredRowsText(kpi.ignoredCount) && <dd className="explore__kpi-note">{ignoredRowsText(kpi.ignoredCount)}</dd>}
               </div>
             ))}
+            {leader && (
+              <div className="explore__kpi">
+                <dt>{leadingChart?.column} con más {metric.kind === "rows" ? "filas" : metric.column}</dt>
+                <dd className="explore__kpi-name" title={leader.value}>{leader.value}</dd>
+                {leader.share && <dd className="explore__kpi-note">{leader.share} del total</dd>}
+              </div>
+            )}
           </dl>
 
           <div className="explore__grid">
+            {panel.trend && hasTrend && (() => {
+              const trend = panel.trend;
+              const points = filledPeriods(trend.points, metric);
+              const figures = points.map((point) => figureOf(point, metric));
+              const { lower, upper, ticks } = trendScale(figures);
+              const height = (value: number) => ((value - lower) / (upper - lower)) * 100;
+              const peak = trend.points.reduce((best, point) => (
+                (figureOf(point, metric) ?? -Infinity) > (figureOf(best, metric) ?? -Infinity) ? point : best
+              ), trend.points[0]!);
+              const active = filters.some((filter) => filter.column === trend.column);
+              const byRows = metric.kind === "rows";
+              // A period without figure breaks the line instead of falling to zero.
+              const stretches: { x: number; y: number }[][] = [[]];
+              figures.forEach((value, index) => {
+                if (value === null) stretches.push([]);
+                else stretches.at(-1)!.push({ x: index + 0.5, y: 100 - height(value) });
+              });
+              const floor = 100 - height(0);
+              const step = Math.ceil(points.length / 6);
+              return (
+                <section className="explore__panel explore__panel--wide" aria-label={byRows ? `Filas en el tiempo por ${trend.column}` : `${metricLabel(metric)} en el tiempo por ${trend.column}`}>
+                  <div className="explore__heading">
+                    <h4>{byRows ? trend.column : `${metric.column} por ${trend.granularity === "day" ? "día" : trend.granularity === "month" ? "mes" : "año"}`}</h4>
+                    <p className="explore__kind">{byRows ? "Filas en el tiempo" : metric.kind === "sum" ? "Suma" : "Media"}</p>
+                  </div>
+                  <div className="explore__trend">
+                    <div className="explore__scale" aria-hidden="true">
+                      {ticks.map((tick) => <span key={tick} style={{ bottom: `${height(tick)}%` }}>{compactAmount(tick)}</span>)}
+                    </div>
+                    <div className="explore__trend-plot">
+                      <ScrollPlot
+                        count={points.length}
+                        hint="Desliza para ver todos los periodos."
+                        range={`De ${periodLabel(points[0]!.period)} a ${periodLabel(points.at(-1)!.period)}`}
+                        readings={points.map((point) => `${periodLabel(point.period)}: ${figureText(point, metric)}`)}
+                        selected={points.findIndex((point) => isPeriodSelected(filters, trend.column, point.period))}
+                        idle="Enfoca o toca un periodo para leer su cifra."
+                      >
+                        <div className="explore__curve">
+                          <svg viewBox={`0 0 ${points.length} 100`} preserveAspectRatio="none" aria-hidden="true">
+                            <linearGradient id="explore-fade" x2="0" y2="1">
+                              <stop className="explore__fade" stopOpacity=".42" />
+                              <stop className="explore__fade" offset="1" stopOpacity=".06" />
+                            </linearGradient>
+                            {ticks.map((tick) => (
+                              <line key={tick} className="explore__gridline" x1="0" x2={points.length} y1={100 - height(tick)} y2={100 - height(tick)} />
+                            ))}
+                            {stretches.filter((stretch) => stretch.length > 0).map((stretch) => (
+                              <g key={stretch[0]!.x}>
+                                <polygon className="explore__under" points={[`${stretch[0]!.x},${floor}`, ...stretch.map(({ x, y }) => `${x},${y}`), `${stretch.at(-1)!.x},${floor}`].join(" ")} />
+                                <polyline className="explore__line" points={stretch.map(({ x, y }) => `${x},${y}`).join(" ")} />
+                              </g>
+                            ))}
+                          </svg>
+                          <div className={`explore__columns explore__columns--curve${active ? " explore__bars--dim" : ""}`} data-chart={trend.column} onKeyDown={moveAmongColumns}>
+                            {points.map((point, index) => {
+                              const value = figures[index] ?? null;
+                              return (
+                                <button
+                                  key={point.period}
+                                  type="button"
+                                  className="explore__column"
+                                  tabIndex={index === 0 ? 0 : -1}
+                                  aria-pressed={isPeriodSelected(filters, trend.column, point.period)}
+                                  aria-label={`${periodLabel(point.period)}: ${figureText(point, metric)}`}
+                                  onClick={() => setFilters((current) => togglePeriod(current, trend.column, point.period))}
+                                >
+                                  {value !== null && (
+                                    <span
+                                      className="explore__dot"
+                                      // One point has no line to be on, so it is always drawn.
+                                      data-alone={stretches.some((stretch) => stretch.length === 1 && stretch[0]!.x === index + 0.5) || undefined}
+                                      style={{ bottom: `${height(value)}%` }}
+                                    />
+                                  )}
+                                  <span
+                                    className="explore__tip"
+                                    aria-hidden="true"
+                                    // Under the point, or over it near the floor: it never covers it.
+                                    style={{ bottom: `calc(${height(value ?? 0)}% ${height(value ?? 0) > 35 ? "- 42px" : "+ 14px"})` }}
+                                    data-edge={index < points.length / 6 ? "start" : index >= points.length - points.length / 6 ? "end" : undefined}
+                                  >
+                                    {periodLabel(point.period)}: {value === null ? "sin números" : compactAmount(value)}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <Axis ticks={points.flatMap((point, index) => (
+                          index % step === 0 && (index === 0 || points.length - index > step / 2)
+                            ? [{ label: periodLabel(point.period), position: index === 0 ? 0 : (index + 0.5) / points.length }]
+                            : []
+                        ))} />
+                      </ScrollPlot>
+                    </div>
+                  </div>
+                  <p className="explore__note">
+                    {byRows ? "El periodo con más filas" : "El periodo más alto"} es {periodLabel(peak.period)}, con {byRows ? plural(peak.count, "fila", "filas") : formatAmount(figureOf(peak, metric) ?? 0)}.
+                  </p>
+                  {(() => {
+                    const table = trendTableRows(points, metric);
+                    const what = byRows ? "Filas" : metricLabel(metric);
+                    return (
+                      <ChartTable
+                        caption={table.byYear ? `${what} por año de ${trend.column}` : `${what} por periodo de ${trend.column}`}
+                        headers={[table.byYear ? "Año" : "Periodo", what]}
+                        rows={table.rows}
+                      />
+                    );
+                  })()}
+                </section>
+              );
+            })()}
+
             {panel.categories.map((chart, index) => {
-              const max = Math.max(1, ...chart.bars.map((bar) => bar.count));
+              const byRows = metric.kind === "rows";
+              const max = Math.max(0, ...chart.bars.map((bar) => Math.abs(figureOf(bar, metric) ?? 0))) || 1;
+              const whole = wholeOf(chart, metric);
+              const written = (bar: (typeof chart.bars)[number]) => {
+                const figure = figureOf(bar, metric);
+                return figure === null ? "sin números" : formatAmount(figure);
+              };
+              const more = chart.distinctCount - chart.bars.length;
               const active = filters.some((filter) => filter.column === chart.column);
               // The value column grows with the longest figure so it never cuts one.
-              const valueWidth = Math.max(...chart.bars.map((bar) => formatNumber(bar.count).length), 1) + 1;
+              const valueWidth = Math.max(...chart.bars.map((bar) => written(bar).length), 1) + 1;
               // An odd chart out takes the whole row instead of leaving half of it empty.
               const alone = index === panel.categories.length - 1 && panel.categories.length % 2 === 1;
               return (
-                <section key={chart.column} className={`explore__panel${alone ? " explore__panel--wide" : ""}`} aria-label={`Filas por ${chart.column}`}>
+                <section key={chart.column} className={`explore__panel${alone ? " explore__panel--wide" : ""}`} aria-label={`${byRows ? "Filas" : metricLabel(metric)} por ${chart.column}`}>
                   <div className="explore__heading">
-                    <h4>{chart.column}</h4>
-                    <p className="explore__kind">Filas por valor</p>
+                    <h4>{byRows ? chart.column : `${metric.column} por ${chart.column}`}</h4>
+                    <p className="explore__kind">{byRows ? "Filas por valor" : metric.kind === "sum" ? "Suma" : "Media"}</p>
                   </div>
                   <div
-                    className={`explore__bars${active ? " explore__bars--dim" : ""}`}
+                    className={`explore__bars${active ? " explore__bars--dim" : ""}${whole === null ? "" : " explore__bars--parts"}`}
                     data-chart={chart.column}
                     style={{ "--value-width": `${valueWidth}ch` } as CSSProperties}
                     onKeyDown={moveAmongBars}
                   >
                     {chart.bars.map((bar, barIndex) => {
                       const selected = isValueSelected(filters, chart.column, bar.value);
+                      const figure = figureOf(bar, metric) ?? 0;
                       return (
                         <button
                           key={bar.value ?? "\u0000"}
@@ -517,19 +719,20 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
                           className="explore__bar"
                           tabIndex={barIndex === 0 ? 0 : -1}
                           aria-pressed={selected}
-                          aria-label={`${valueLabel(bar.value)}: ${plural(bar.count, "fila", "filas")}`}
+                          aria-label={`${valueLabel(bar.value)}: ${figureText(bar, metric)}`}
                           onClick={() => setFilters((current) => toggleValue(current, chart.column, bar.value))}
                         >
                           <span className="explore__label" title={bar.value === null ? undefined : bar.value}>{valueLabel(bar.value)}</span>
-                          <span className="explore__track"><span className="explore__fill" style={{ width: `${(bar.count / max) * 100}%` }} /></span>
-                          <span className="explore__value">{formatNumber(bar.count)}</span>
+                          <span className="explore__track"><span className={`explore__fill${figure < 0 ? " explore__fill--below" : ""}`} style={{ width: `${(Math.abs(figure) / max) * 100}%` }} /></span>
+                          <span className="explore__value">{written(bar)}</span>
+                          {whole !== null && <span className="explore__part">{percentOf(figure, whole)}</span>}
                         </button>
                       );
                     })}
                   </div>
                   {(chart.otherCount > 0 || layout.expanded?.includes(chart.column)) && (
                     <p className="explore__note">
-                      {chart.otherCount > 0 && `${chart.distinctCount - chart.bars.length === 1 ? "Otro" : "Otros"} ${plural(chart.distinctCount - chart.bars.length, "valor", "valores")}: ${plural(chart.otherCount, "fila", "filas")} `}
+                      {chart.otherCount > 0 && `${more === 1 ? "Otro" : "Otros"} ${plural(more, "valor", "valores")}: ${figureText({ count: chart.otherCount, ...(chart.otherAmount === undefined ? {} : { amount: chart.otherAmount }) }, metric)} `}
                       <button
                         type="button"
                         className="explore__clear"
@@ -551,12 +754,15 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
               const years = histogramYears(histogram);
               const ignored = ignoredRowsText(histogram.ignoredCount);
               const tickText = (value: number) => formatNumber(histogram.integer ? Math.round(value) : value, 2, !years);
-              return (
-                <section className="explore__panel explore__panel--wide" aria-label={`Distribución de ${histogram.column}`}>
-                  <div className="explore__heading">
-                    <h4>{histogram.column}</h4>
-                    <p className="explore__kind">Distribución</p>
-                  </div>
+              const folded = metric.kind !== "rows";
+              const distribution = (
+                <section className={folded ? undefined : "explore__panel explore__panel--wide"} aria-label={`Distribución de ${histogram.column}`}>
+                  {!folded && (
+                    <div className="explore__heading">
+                      <h4>{histogram.column}</h4>
+                      <p className="explore__kind">Distribución</p>
+                    </div>
+                  )}
                   <ScrollPlot
                     count={histogram.bins.length}
                     hint="Desliza para ver todos los tramos."
@@ -596,69 +802,29 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
                     headers={["Tramo", "Filas"]}
                     rows={histogram.bins.map((bin, index) => [
                       binLabel(bin.lower, bin.upper, histogram.integer, index === histogram.bins.length - 1, years),
-                      bin.count,
+                      formatNumber(bin.count),
                     ])}
                   />
                 </section>
               );
+              // Open while it filters, so the person sees where the filter is.
+              return folded ? (
+                <details className="explore__panel explore__panel--wide explore__more" open={active || undefined}>
+                  <summary>Distribución de {histogram.column}</summary>
+                  {distribution}
+                </details>
+              ) : distribution;
             })()}
 
-            {panel.trend && hasTrend && (() => {
-              const trend = panel.trend;
-              const max = Math.max(1, ...trend.points.map((point) => point.count));
-              const peak = trend.points.reduce((best, point) => (point.count > best.count ? point : best), trend.points[0]!);
-              const active = filters.some((filter) => filter.column === trend.column);
-              return (
-                <section className="explore__panel explore__panel--wide" aria-label={`Filas en el tiempo por ${trend.column}`}>
-                  <div className="explore__heading">
-                    <h4>{trend.column}</h4>
-                    <p className="explore__kind">Filas en el tiempo</p>
-                  </div>
-                  <ScrollPlot
-                    count={trend.points.length}
-                    hint="Desliza para ver todos los periodos."
-                    range={`De ${trend.points[0]?.period} a ${trend.points.at(-1)?.period}`}
-                    readings={trend.points.map((point) => `${point.period}: ${plural(point.count, "fila", "filas")}`)}
-                    selected={trend.points.findIndex((point) => isPeriodSelected(filters, trend.column, point.period))}
-                    idle="Enfoca o toca un periodo para leer sus filas."
-                  >
-                    <div className={`explore__columns${active ? " explore__bars--dim" : ""}`} data-chart={trend.column} onKeyDown={moveAmongColumns}>
-                      {trend.points.map((point, index) => (
-                        <button
-                          key={point.period}
-                          type="button"
-                          className="explore__column"
-                          tabIndex={index === 0 ? 0 : -1}
-                          aria-pressed={isPeriodSelected(filters, trend.column, point.period)}
-                          aria-label={`${point.period}: ${plural(point.count, "fila", "filas")}`}
-                          onClick={() => setFilters((current) => togglePeriod(current, trend.column, point.period))}
-                        >
-                          <span className="explore__area"><span className="explore__fill" style={{ height: `${(point.count / max) * 100}%` }} /></span>
-                        </button>
-                      ))}
-                    </div>
-                    <Axis ticks={[
-                      { label: trend.points[0]?.period ?? "", position: 0 },
-                      { label: trend.points.at(-1)?.period ?? "", position: 1 },
-                    ]} />
-                  </ScrollPlot>
-                  <p className="explore__note">
-                    El periodo con más filas es {peak.period}, con {plural(peak.count, "fila", "filas")}.
-                  </p>
-                  {(() => {
-                    const table = trendTableRows(trend.points);
-                    return (
-                      <ChartTable
-                        caption={table.byYear ? `Filas por año de ${trend.column}` : `Filas por periodo de ${trend.column}`}
-                        headers={[table.byYear ? "Año" : "Periodo", "Filas"]}
-                        rows={table.rows}
-                      />
-                    );
-                  })()}
-                </section>
-              );
-            })()}
           </div>
+          {!noCharts && onCreateReport && (
+            <div className="explore__report">
+              <button type="button" className="secondary-action" onClick={createReport}>
+                <Icon name="chart" size={18} />Crear informe de Power BI
+              </button>
+              {filters.length > 0 && <p className="explore__note">El informe usa todas las filas, sin estos filtros.</p>}
+            </div>
+          )}
           {/* UX-09: say why a panel has no charts or no trend, once, with the way out. */}
           {(noCharts || (!panel.trend && panel.options.textDates.length > 0)) && (
             <div className="explore__info">

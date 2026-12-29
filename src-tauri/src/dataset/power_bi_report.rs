@@ -195,7 +195,7 @@ pub enum ReportMetric {
 }
 
 impl ReportMetric {
-    fn column(&self) -> Option<&String> {
+    pub(super) fn column(&self) -> Option<&String> {
         match self {
             Self::Rows => None,
             Self::Sum { column } | Self::Average { column } => Some(column),
@@ -2102,6 +2102,42 @@ fn number_kind(column: &str) -> NumberKind {
     } else {
         NumberKind::Level
     }
+}
+
+/// The measure Gráficos starts with, chosen like the one of the report: money,
+/// then units, then the rest. `None` when no column says a quantity.
+pub(super) fn proposed_metric(measures: &[String]) -> Option<ReportMetric> {
+    measures
+        .iter()
+        .filter(|column| number_kind(column) != NumberKind::Label)
+        .min_by_key(|column| number_kind(column))
+        .map(|column| natural_metric(column))
+}
+
+/// «nov 2025: -7 % vs oct» for the measure and for the rows of `plan`, with
+/// the whole periods and the words of the report.
+pub(super) fn metric_changes(
+    plan: &LazyFrame,
+    metric: &ReportMetric,
+    date: &str,
+) -> Result<(Option<String>, Option<String>), String> {
+    let figures = Figures {
+        plan,
+        measured: metric.column().cloned().into_iter().collect(),
+        categories: RefCell::default(),
+        days: RefCell::default(),
+        everything: OnceCell::new(),
+    };
+    let Some(bounds) = date_bounds(&figures, date)? else {
+        return Ok((None, None));
+    };
+    let Some(change) = last_change(&figures, date, line_period(bounds))? else {
+        return Ok((None, None));
+    };
+    Ok((
+        change.text(&figures, &Measure::from(metric))?,
+        change.text(&figures, &Measure::Rows)?,
+    ))
 }
 
 fn natural_metric(column: &str) -> ReportMetric {

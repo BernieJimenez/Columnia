@@ -24,6 +24,7 @@ import {
   type PrivacyMode,
   type RemoteExportPreflight,
   type ReportDesign,
+  type ReportRequest,
   type QualityMigrationResult,
   type QualityRulesDocument,
   type QualityRule,
@@ -113,6 +114,9 @@ interface DeliveryPhaseProps {
    * Without it the notice only says what to fix.
    */
   onReviewPreparation?: () => void;
+  /** «Crear informe de Power BI» in Gráficos: opens the designer with what it showed. */
+  reportSeed?: Omit<ReportRequest, "template"> | null;
+  onReportSeedUsed?: () => void;
   onContractAction: (action: DeliveryContractAction) => void;
   onExport: (request: DeliveryExportRequest) => void;
   onCancelExport: () => void;
@@ -252,6 +256,8 @@ export function DeliveryPhase({
   columnProfiles = null,
   importOrigin = null,
   onReviewPreparation,
+  reportSeed = null,
+  onReportSeedUsed,
   onContractAction,
   onExport,
   onCancelExport,
@@ -510,6 +516,18 @@ export function DeliveryPhase({
       changeExportFormat(formats[0]!.format);
     }
   }
+  const [designerSeed, setDesignerSeed] = useState<Omit<ReportRequest, "template"> | null>(null);
+  // Asked for in Gráficos: once, as if the person had pressed both controls here.
+  const openSeededDesigner = useEffectEvent((seed: Omit<ReportRequest, "template">) => {
+    chooseDestination("powerbi");
+    if (selectedExportFormat !== "parquet") changeExportFormat("parquet");
+    setDesignerSeed(seed);
+    setDesignerOpen(true);
+    onReportSeedUsed?.();
+  });
+  useEffect(() => {
+    if (reportSeed) openSeededDesigner(reportSeed);
+  }, [reportSeed]);
   const details = deliveryDetails({
     table: isSqlServerFile
       ? sqlServerScriptTable(sqlServerScript, sqlServerKeys)
@@ -1274,6 +1292,7 @@ export function DeliveryPhase({
             <Suspense fallback={null}>
               <ReportDesigner
                 design={reportDesign}
+                seed={designerSeed}
                 onClose={() => setDesignerOpen(false)}
                 onUse={(design) => {
                   setChosenDesign({ dataset, design });

@@ -41,6 +41,8 @@ const ReportLocale = createContext("es-ES");
 interface ReportDesignerProps {
   /** The design already chosen, to start from it. */
   design: ReportDesign | null;
+  /** What Gráficos was showing, to start from it while there is no design. */
+  seed?: Omit<ReportRequest, "template"> | null;
   onUse: (design: ReportDesign) => void;
   onClose: () => void;
 }
@@ -60,8 +62,8 @@ const SLICER_LIST_HEIGHT = 120;
 /** Few columns carry their own figure; more than these need the scale instead. */
 const LABELLED_COLUMNS = 8;
 
-function initialRequest(design: ReportDesign | null): ReportRequest {
-  if (!design) return { template: "summary" };
+function initialRequest(design: ReportDesign | null, seed: ReportDesignerProps["seed"]): ReportRequest {
+  if (!design) return { ...seed, template: "summary" };
   return {
     template: design.template,
     metric: design.metric,
@@ -71,8 +73,8 @@ function initialRequest(design: ReportDesign | null): ReportRequest {
 }
 
 /** Full-screen design of the Power BI page: a template, its columns and the live preview. */
-export function ReportDesigner({ design, onUse, onClose }: ReportDesignerProps) {
-  const [request, setRequest] = useState(() => initialRequest(design));
+export function ReportDesigner({ design, seed = null, onUse, onClose }: ReportDesignerProps) {
+  const [request, setRequest] = useState(() => initialRequest(design, seed));
   const [preview, setPreview] = useState<ReportPreview | null>(null);
   // Neither changes a figure, so they are put on the page without asking again.
   const [palette, setPalette] = useState<ReportPalette>(design?.palette ?? "green");

@@ -398,7 +398,8 @@ function typescriptInterfaceFields(
 
 function typescriptTypeAliases(source: string): Record<string, string> {
   return Object.fromEntries(
-    [...source.matchAll(/(?:export\s+)?type\s+(\w+)\s*=\s*([\s\S]*?);/g)].map((match) => [
+    // A union of objects is a tagged Rust enum: both sides are compared by its name.
+    [...source.matchAll(/(?:export\s+)?type\s+(\w+)\s*=\s*([\s\S]*?);/g)].filter((match) => !match[2].includes("{")).map((match) => [
       match[1],
       match[2].trim(),
     ]),

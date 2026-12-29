@@ -75,6 +75,7 @@ const salesDataset = {
 const salesExplore = {
   rowCount: salesDataset.rowCount,
   totalRowCount: salesDataset.rowCount,
+  metric: { kind: "rows" },
   kpis: [{ kind: "count", column: null, value: salesDataset.rowCount }],
   categories: [],
   histogram: null,

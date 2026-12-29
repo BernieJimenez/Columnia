@@ -2,6 +2,7 @@
 //! chosen from the quality profile and every figure is computed over all
 //! rows; each chart applies every filter except its own column (crossfilter).
 
+use super::power_bi_report::{metric_changes, proposed_metric, ReportMetric};
 use super::*;
 use chrono::Datelike;
 use std::collections::BTreeMap;
@@ -94,6 +95,10 @@ pub(crate) fn validate_explore_filters(filters: &[ExploreFilter]) -> Result<(), 
 pub struct ExploreLayout {
     #[serde(default)]
     categories: Option<Vec<String>>,
+    /// What the figures, bars and trend add up; without it, Columnia proposes.
+    #[serde(default)]
+    metric: Option<ReportMetric>,
+    /// The column of the distribution while the metric counts rows.
     #[serde(default)]
     measure: Option<String>,
     #[serde(default)]
@@ -130,6 +135,8 @@ pub struct ExploreRange {
 pub struct ExplorePanel {
     row_count: usize,
     total_row_count: usize,
+    /// The one asked for or proposed, already resolved.
+    metric: ReportMetric,
     kpis: Vec<ExploreKpi>,
     categories: Vec<ExploreCategoryChart>,
     histogram: Option<ExploreHistogram>,
@@ -140,7 +147,7 @@ pub struct ExplorePanel {
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ExploreKpi {
-    /// "count", "median" or "mean".
+    /// "count", "sum", "median" or "mean".
     kind: String,
     column: Option<String>,
     value: Option<f64>,
@@ -148,6 +155,9 @@ pub struct ExploreKpi {
     /// empty or not finite), left out of the figure.
     #[serde(skip_serializing_if = "Option::is_none")]
     ignored_count: Option<usize>,
+    /// «nov 2025: -7 % vs oct», between the last two whole periods.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    change: Option<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -157,6 +167,9 @@ pub struct ExploreCategoryChart {
     bars: Vec<ExploreBar>,
     /// Rows in values beyond the bars shown.
     other_count: usize,
+    /// The metric of those rows; absent while it counts rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    other_amount: Option<f64>,
     distinct_count: usize,
 }
 
@@ -165,6 +178,9 @@ pub struct ExploreCategoryChart {
 pub struct ExploreBar {
     value: Option<String>,
     count: usize,
+    /// The metric of the bar; absent while it counts rows or without numbers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    amount: Option<f64>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -201,6 +217,9 @@ pub struct ExploreTrend {
 pub struct ExplorePoint {
     period: String,
     count: usize,
+    /// As in the bars.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    amount: Option<f64>,
 }
 
 /// The columns each chart uses, chosen once from the profile.
@@ -482,6 +501,68 @@ fn numbers(frame: &DataFrame, column: &str) -> Result<(Vec<f64>, usize), String>
     Ok((numbers, ignored))
 }
 
+/// Rows, sum and count of finite numbers of a group.
+#[derive(Clone, Copy, Debug, Default)]
+struct GroupTally {
+    rows: usize,
+    sum: f64,
+    numbers: usize,
+}
+
+impl GroupTally {
+    fn add(&mut self, other: Self) {
+        self.rows += other.rows;
+        self.sum += other.sum;
+        self.numbers += other.numbers;
+    }
+
+    fn amount(self, metric: &ReportMetric) -> Option<f64> {
+        let amount = match metric {
+            ReportMetric::Sum { .. } if self.numbers > 0 => self.sum,
+            ReportMetric::Average { .. } if self.numbers > 0 => self.sum / self.numbers as f64,
+            _ => return None,
+        };
+        amount.is_finite().then_some(amount)
+    }
+}
+
+/// The rows of `plan` grouped by `key` once: every figure of a chart is read
+/// from here.
+fn grouped(
+    plan: LazyFrame,
+    key: Expr,
+    metric: &ReportMetric,
+) -> Result<(Column, Vec<GroupTally>), String> {
+    let mut expressions = vec![len().cast(DataType::UInt64).alias("rows")];
+    if let Some(column) = metric.column() {
+        let number = number_expression(column);
+        let finite = number.clone().filter(number.is_finite());
+        expressions.push(finite.clone().sum().alias("sum"));
+        expressions.push(finite.count().cast(DataType::UInt64).alias("numbers"));
+    }
+    let frame = collect(plan.group_by([key.alias("key")]).agg(expressions))?;
+    let read = || -> PolarsResult<(Column, Vec<GroupTally>)> {
+        let rows = frame.column("rows")?.u64()?;
+        let mut tallies = rows
+            .iter()
+            .map(|rows| GroupTally {
+                rows: rows.unwrap_or(0) as usize,
+                ..GroupTally::default()
+            })
+            .collect::<Vec<_>>();
+        if metric.column().is_some() {
+            let sums = frame.column("sum")?.f64()?;
+            let numbers = frame.column("numbers")?.u64()?;
+            for (tally, (sum, count)) in tallies.iter_mut().zip(sums.iter().zip(numbers.iter())) {
+                tally.sum = sum.unwrap_or(0.0);
+                tally.numbers = count.unwrap_or(0) as usize;
+            }
+        }
+        Ok((frame.column("key")?.clone(), tallies))
+    };
+    read().map_err(|error| format!("No se pudo calcular el panel: {error}"))
+}
+
 fn row_count(plan: LazyFrame) -> Result<usize, String> {
     let frame = collect(plan.select([len().alias("n")]))?;
     let value = frame
@@ -516,46 +597,47 @@ fn category_chart(
     filters: &[ExploreFilter],
     column: &str,
     max_bars: usize,
+    metric: &ReportMetric,
 ) -> Result<ExploreCategoryChart, String> {
-    let counts = collect(
-        filtered(plan, filters, Some(column))
-            .group_by([value_expression(column).alias("value")])
-            .agg([len().alias("count")]),
+    let (keys, tallies) = grouped(
+        filtered(plan, filters, Some(column)),
+        value_expression(column),
+        metric,
     )?;
-    let values = counts
-        .column("value")
-        .and_then(|column| column.str())
+    let values = keys
+        .str()
         .map_err(|error| format!("No se pudo agrupar '{column}': {error}"))?;
-    let totals = counts
-        .column("count")
-        .map_err(|error| format!("No se pudo agrupar '{column}': {error}"))?
-        .cast(&DataType::UInt64)
-        .map_err(|error| format!("No se pudo agrupar '{column}': {error}"))?;
-    let totals = totals
-        .u64()
-        .map_err(|error| format!("No se pudo agrupar '{column}': {error}"))?;
-    let mut bars = values
+    let mut groups = values
         .iter()
-        .zip(totals.iter())
-        .map(|(value, count)| ExploreBar {
-            value: value.map(str::to_owned),
-            count: count.unwrap_or(0) as usize,
-        })
+        .map(|value| value.map(str::to_owned))
+        .zip(tallies)
         .collect::<Vec<_>>();
-    // Most frequent first; ties keep a stable, readable order.
-    bars.sort_by(|left, right| {
-        right
-            .count
-            .cmp(&left.count)
-            .then_with(|| left.value.cmp(&right.value))
+    // Largest figure first, then most rows; ties keep a stable, readable order.
+    groups.sort_by(|(left_value, left), (right_value, right)| {
+        let amount = |tally: &GroupTally| tally.amount(metric).unwrap_or(f64::NEG_INFINITY);
+        amount(right)
+            .total_cmp(&amount(left))
+            .then_with(|| right.rows.cmp(&left.rows))
+            .then_with(|| left_value.cmp(right_value))
     });
-    let distinct_count = bars.len();
-    let other_count = bars.iter().skip(max_bars).map(|bar| bar.count).sum();
-    bars.truncate(max_bars);
+    let distinct_count = groups.len();
+    let mut others = GroupTally::default();
+    for (_, tally) in groups.iter().skip(max_bars) {
+        others.add(*tally);
+    }
+    groups.truncate(max_bars);
     Ok(ExploreCategoryChart {
         column: column.to_owned(),
-        bars,
-        other_count,
+        bars: groups
+            .into_iter()
+            .map(|(value, tally)| ExploreBar {
+                value,
+                count: tally.rows,
+                amount: tally.amount(metric),
+            })
+            .collect(),
+        other_count: others.rows,
+        other_amount: others.amount(metric),
         distinct_count,
     })
 }
@@ -629,28 +711,29 @@ fn trend(
     plan: &LazyFrame,
     filters: &[ExploreFilter],
     column: &str,
+    metric: &ReportMetric,
 ) -> Result<Option<ExploreTrend>, String> {
-    let frame = collect(
-        filtered(plan, filters, Some(column))
-            .select([col(column).cast(DataType::Date).alias(column)]),
+    let (days, tallies) = grouped(
+        filtered(plan, filters, Some(column)),
+        day_expression(column),
+        metric,
     )?;
-    let days = frame
-        .column(column)
-        .map_err(|error| format!("No se pudo leer la columna '{column}': {error}"))?
-        .cast(&DataType::Int32)
-        .map_err(|error| format!("No se pudo leer la columna '{column}': {error}"))?;
     let epoch = NaiveDate::from_ymd_opt(1970, 1, 1).expect("fecha base válida");
     let dates = days
         .i32()
         .map_err(|error| format!("No se pudo leer la columna '{column}': {error}"))?
         .iter()
-        .flatten()
-        .filter_map(|day| epoch.checked_add_signed(chrono::Duration::days(day.into())))
+        .zip(tallies)
+        .filter_map(|(day, tally)| {
+            let date = epoch.checked_add_signed(chrono::Duration::days(day?.into()))?;
+            Some((date, tally))
+        })
         .collect::<Vec<_>>();
-    let (Some(first), Some(last)) = (dates.iter().min(), dates.iter().max()) else {
+    let bounds = dates.iter().map(|(date, _)| *date);
+    let (Some(first), Some(last)) = (bounds.clone().min(), bounds.max()) else {
         return Ok(None);
     };
-    let span = (*last - *first).num_days();
+    let span = (last - first).num_days();
     let granularity = if span <= 92 {
         "day"
     } else if span <= 366 * 5 {
@@ -658,21 +741,25 @@ fn trend(
     } else {
         "year"
     };
-    let mut points = BTreeMap::<String, usize>::new();
-    for date in &dates {
+    let mut points = BTreeMap::<String, GroupTally>::new();
+    for (date, tally) in dates {
         let period = match granularity {
             "day" => date.format("%Y-%m-%d").to_string(),
             "month" => format!("{:04}-{:02}", date.year(), date.month()),
             _ => format!("{:04}", date.year()),
         };
-        *points.entry(period).or_default() += 1;
+        points.entry(period).or_default().add(tally);
     }
     Ok(Some(ExploreTrend {
         column: column.to_owned(),
         granularity: granularity.to_owned(),
         points: points
             .into_iter()
-            .map(|(period, count)| ExplorePoint { period, count })
+            .map(|(period, tally)| ExplorePoint {
+                period,
+                count: tally.rows,
+                amount: tally.amount(metric),
+            })
             .collect(),
     }))
 }
@@ -820,6 +907,20 @@ pub(super) fn explore_panel(
         layout.measures.retain(|column| column != measure);
         layout.measures.insert(0, measure.clone());
     }
+    let metric = match custom.metric.clone() {
+        Some(metric) => {
+            if let Some(column) = metric.column() {
+                offered(&layout.options.measures, column)?;
+            }
+            metric
+        }
+        None if custom.measure.is_some() => ReportMetric::Rows,
+        None => proposed_metric(&layout.measures).unwrap_or(ReportMetric::Rows),
+    };
+    if let Some(column) = metric.column() {
+        layout.measures.retain(|measure| measure != column);
+        layout.measures.insert(0, column.clone());
+    }
     if let Some(date) = custom.date.as_ref() {
         offered(&layout.options.dates, date)?;
         layout.date = Some(date.clone());
@@ -828,36 +929,81 @@ pub(super) fn explore_panel(
     let everything = filtered(&plan, filters, None);
     let row_count = row_count(everything.clone())?;
 
-    let mut kpis = vec![ExploreKpi {
+    // The comparison needs the whole last periods: a filter on the date cuts them.
+    let compared = layout
+        .date
+        .as_ref()
+        .filter(|date| !filters.iter().any(|filter| &filter.column == *date));
+    let (metric_change, row_change) = match compared {
+        Some(date) => {
+            // A NaN would leave the whole month without a figure.
+            let finite = match metric.column() {
+                Some(column) => everything.clone().with_column(
+                    when(number_expression(column).is_finite())
+                        .then(number_expression(column))
+                        .otherwise(lit(NULL))
+                        .alias(column.as_str()),
+                ),
+                None => everything.clone(),
+            };
+            metric_changes(&finite, &metric, date)?
+        }
+        None => (None, None),
+    };
+    let count = ExploreKpi {
         kind: "count".to_owned(),
         column: None,
         value: Some(row_count as f64),
         ignored_count: None,
-    }];
-    for (index, measure) in layout.measures.iter().take(2).enumerate() {
+        change: row_change,
+    };
+    let figure = |column: &str, kinds: &[&str]| -> Result<Vec<ExploreKpi>, String> {
         let (mut values, ignored_count) = numbers(
             &collect(
                 everything
                     .clone()
-                    .select([number_expression(measure).alias(measure.as_str())]),
+                    .select([number_expression(column).alias(column)]),
             )?,
-            measure,
+            column,
         )?;
-        let (kind, value) = if index == 0 {
-            ("median", median(&mut values))
-        } else {
-            (
-                "mean",
-                (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64),
-            )
-        };
-        kpis.push(ExploreKpi {
-            kind: kind.to_owned(),
-            column: Some(measure.clone()),
-            value,
-            ignored_count: Some(ignored_count),
-        });
-    }
+        let sum = values.iter().sum::<f64>();
+        let total = values.len();
+        Ok(kinds
+            .iter()
+            .map(|kind| ExploreKpi {
+                kind: (*kind).to_owned(),
+                column: Some(column.to_owned()),
+                value: match *kind {
+                    "median" => median(&mut values),
+                    _ if total == 0 => None,
+                    "sum" => Some(sum),
+                    _ => Some(sum / total as f64),
+                },
+                ignored_count: Some(ignored_count),
+                change: None,
+            })
+            .collect())
+    };
+    let kpis = match &metric {
+        ReportMetric::Rows => {
+            let mut kpis = vec![count];
+            for (measure, kind) in layout.measures.iter().zip(["median", "mean"]) {
+                kpis.extend(figure(measure, &[kind])?);
+            }
+            kpis
+        }
+        ReportMetric::Sum { column } | ReportMetric::Average { column } => {
+            let kinds = if matches!(metric, ReportMetric::Sum { .. }) {
+                ["sum", "mean"]
+            } else {
+                ["mean", "median"]
+            };
+            let mut kpis = figure(column, &kinds)?;
+            kpis[0].change = metric_change;
+            kpis.insert(1, count);
+            kpis
+        }
+    };
 
     let categories = categories
         .iter()
@@ -867,7 +1013,7 @@ pub(super) fn explore_panel(
             } else {
                 MAX_BARS
             };
-            category_chart(&plan, filters, column, max_bars)
+            category_chart(&plan, filters, column, max_bars, &metric)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let histogram = match layout.measures.first() {
@@ -875,12 +1021,13 @@ pub(super) fn explore_panel(
         None => None,
     };
     let trend = match layout.date.as_deref() {
-        Some(date) => trend(&plan, filters, date)?,
+        Some(date) => trend(&plan, filters, date, &metric)?,
         None => None,
     };
     Ok(ExplorePanel {
         row_count,
         total_row_count,
+        metric,
         kpis,
         categories,
         histogram,

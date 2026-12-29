@@ -880,9 +880,19 @@ async function readExcelCheck(page) {
 // «Diseñar el informe»: the four variants over the cleaned dataset, then the
 // export and the project, which opens in Power BI Desktop. Only on request.
 async function readReportCheck(page, directory) {
-  await page.getByRole("button", { name: "Continuar a Entregar" }).click();
-  await page.getByRole("radio", { name: "Power BI" }).check();
-  await page.getByRole("button", { name: "Diseñar el informe" }).click();
+  // From Gráficos, over the cleaned data: the report starts with what it shows.
+  await openFromMore(page, "Gráficos");
+  await page.locator(".explore__kpi").first().waitFor({ state: "visible", timeout: analysisTimeoutMs });
+  await capturePhase(page, "5-graficos-limpios");
+  const metric = page.getByRole("group", { name: "Qué medir" });
+  const shownMetric = (await metric.locator("button[aria-pressed='true']").innerText()).trim();
+  await metric.getByRole("button", { name: "Número de filas" }).click();
+  await page.locator(".explore[aria-busy='false'] .explore__kpis").waitFor({ timeout: analysisTimeoutMs });
+  await capturePhase(page, "5-graficos-filas");
+  await metric.getByRole("button", { name: shownMetric }).click();
+  await page.locator(".explore[aria-busy='false'] .explore__kpi--main").waitFor({ timeout: analysisTimeoutMs });
+  const figures = (await page.locator(".explore__kpi").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
+  await page.getByRole("button", { name: "Crear informe de Power BI" }).click();
   const designer = page.getByRole("dialog", { name: "Diseñar el informe" });
   const stage = designer.getByRole("region", { name: "Vista previa" });
   const variants = {};
@@ -909,7 +919,7 @@ async function readReportCheck(page, directory) {
   const notice = page.getByRole("status").filter({ hasText: "Informe creado" });
   await notice.waitFor({ state: "visible", timeout: analysisTimeoutMs });
   await capturePhase(page, "9-informe-creado");
-  return { variants, notice: (await notice.innerText()).replace(/\s+/g, " ").trim() };
+  return { shownMetric, figures, variants, notice: (await notice.innerText()).replace(/\s+/g, " ").trim() };
 }
 
 async function openFromMore(page, name) {

@@ -20445,12 +20445,17 @@ fn explore_values(column: &str, values: &[&str]) -> ExploreFilter {
         .expect("filtro de valores")
 }
 
+/// The panel that counts rows, as «Número de filas» asks for it.
+fn explore_rows() -> ExploreLayout {
+    serde_json::from_value(serde_json::json!({ "metric": { "kind": "rows" } })).unwrap()
+}
+
 #[test]
 fn explore_panel_chooses_charts_from_the_profile_and_counts_every_row() {
     let frame = explore_frame();
     let profile = profile_dataset(&frame).expect("perfil");
-    let panel = explore::explore_panel(frame.lazy(), &profile, &[], &ExploreLayout::default())
-        .expect("panel");
+    let panel =
+        explore::explore_panel(frame.lazy(), &profile, &[], &explore_rows()).expect("panel");
     let value = serde_json::to_value(&panel).unwrap();
 
     assert_eq!(value["rowCount"], 8);
@@ -20509,8 +20514,8 @@ fn explore_panel_leaves_identifiers_out_of_the_automatic_charts() {
     )
     .expect("frame de prueba");
     let profile = profile_dataset(&frame).expect("perfil");
-    let panel = explore::explore_panel(frame.lazy(), &profile, &[], &ExploreLayout::default())
-        .expect("panel");
+    let panel =
+        explore::explore_panel(frame.lazy(), &profile, &[], &explore_rows()).expect("panel");
     let value = serde_json::to_value(&panel).unwrap();
 
     let names = |list: &serde_json::Value| {
@@ -20676,8 +20681,8 @@ fn explore_counts_the_rows_a_measure_leaves_out() {
     amounts.push(Some("x".to_owned()));
     let frame = df!["monto" => amounts].unwrap();
     let profile = profile_dataset(&frame).expect("perfil");
-    let panel = explore::explore_panel(frame.lazy(), &profile, &[], &ExploreLayout::default())
-        .expect("panel");
+    let panel =
+        explore::explore_panel(frame.lazy(), &profile, &[], &explore_rows()).expect("panel");
     let value = serde_json::to_value(&panel).unwrap();
     assert_eq!(value["kpis"][1]["column"], "monto");
     assert_eq!(value["kpis"][1]["ignoredCount"], 1);
@@ -20697,8 +20702,8 @@ fn explore_filters_cross_every_chart_except_their_own() {
     let frame = explore_frame();
     let profile = profile_dataset(&frame).expect("perfil");
     let filters = [explore_values("estado", &["FL"])];
-    let panel = explore::explore_panel(frame.lazy(), &profile, &filters, &ExploreLayout::default())
-        .expect("panel");
+    let panel =
+        explore::explore_panel(frame.lazy(), &profile, &filters, &explore_rows()).expect("panel");
     let value = serde_json::to_value(&panel).unwrap();
 
     assert_eq!(value["rowCount"], 3);
@@ -20716,13 +20721,8 @@ fn explore_filters_cross_every_chart_except_their_own() {
         "column": "precio", "range": { "min": 450.0, "max": 800.0 }
     }))
     .unwrap();
-    let panel = explore::explore_panel(
-        explore_frame().lazy(),
-        &profile,
-        &[range],
-        &ExploreLayout::default(),
-    )
-    .expect("panel");
+    let panel = explore::explore_panel(explore_frame().lazy(), &profile, &[range], &explore_rows())
+        .expect("panel");
     let value = serde_json::to_value(&panel).unwrap();
     // 500 CA, 600 TX, 700 FL, 800 TX.
     assert_eq!(value["rowCount"], 4);
@@ -20885,13 +20885,8 @@ fn explore_filters_by_a_trend_period_and_skips_a_mirrored_column() {
     let period: ExploreFilter =
         serde_json::from_value(serde_json::json!({ "column": "fecha", "period": "2025-02" }))
             .unwrap();
-    let panel = explore::explore_panel(
-        frame.clone().lazy(),
-        &profile,
-        &[period],
-        &ExploreLayout::default(),
-    )
-    .expect("panel");
+    let panel = explore::explore_panel(frame.clone().lazy(), &profile, &[period], &explore_rows())
+        .expect("panel");
     let value = serde_json::to_value(&panel).unwrap();
     // February: one CA row and one more CA row.
     assert_eq!(value["rowCount"], 2);
@@ -20906,13 +20901,7 @@ fn explore_filters_by_a_trend_period_and_skips_a_mirrored_column() {
         serde_json::from_value(serde_json::json!({ "column": "fecha", "period": "2025-13" }))
             .unwrap();
     assert_eq!(
-        explore::explore_panel(
-            frame.lazy(),
-            &profile,
-            &[invalid],
-            &ExploreLayout::default()
-        )
-        .unwrap_err(),
+        explore::explore_panel(frame.lazy(), &profile, &[invalid], &explore_rows()).unwrap_err(),
         "El periodo del filtro no es una fecha válida."
     );
 
@@ -20924,8 +20913,8 @@ fn explore_filters_by_a_trend_period_and_skips_a_mirrored_column() {
     )
     .expect("frame de prueba");
     let profile = profile_dataset(&mirrored).expect("perfil");
-    let panel = explore::explore_panel(mirrored.lazy(), &profile, &[], &ExploreLayout::default())
-        .expect("panel");
+    let panel =
+        explore::explore_panel(mirrored.lazy(), &profile, &[], &explore_rows()).expect("panel");
     let value = serde_json::to_value(&panel).unwrap();
     let charts = value["categories"]
         .as_array()
@@ -27470,4 +27459,80 @@ fn written_numbers_and_named_months_convert_the_same_in_memory_and_on_disk() {
     assert_eq!(result.dated_column_count, 1);
     let output = read_parquet_frame(dataset.source_path.as_deref().unwrap()).unwrap();
     assert!(output.equals_missing(&expected.frame));
+}
+
+#[test]
+fn explore_adds_up_the_measure_like_the_report() {
+    let frame = df!(
+        "fecha" => ["2024-12-05", "2025-01-31", "2025-02-10", "2025-02-28", "2025-03-02", "2025-03-31"],
+        "ciudad" => ["Cali", "Cali", "Lima", "Cali", "Lima", "Lima"],
+        "ventas" => [Some(100.5), Some(50.0), Some(400.0), None, Some(30.0), Some(f64::NAN)],
+        "temperatura" => [20.5, 21.25, 19.0, 18.5, 22.0, 28.0],
+    )
+    .unwrap()
+    .lazy()
+    .with_column(col("fecha").cast(DataType::Date))
+    .collect()
+    .unwrap();
+    let profile = profile_dataset(&frame).unwrap();
+    let panel = |filters: &[ExploreFilter], layout: serde_json::Value| {
+        let layout: ExploreLayout = serde_json::from_value(layout).unwrap();
+        explore::explore_panel(frame.clone().lazy(), &profile, filters, &layout)
+            .map(|panel| serde_json::to_value(panel).unwrap())
+    };
+    let sum = serde_json::json!({ "metric": { "kind": "sum", "column": "ventas" } });
+    let value = panel(&[], serde_json::json!({})).unwrap();
+    // Money goes first and is added up, as the report proposes.
+    assert_eq!(value["metric"], sum["metric"]);
+    assert_eq!(value["histogram"]["column"], "ventas");
+    let kinds = |value: &serde_json::Value| {
+        value["kpis"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|kpi| kpi["kind"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(kinds(&value), ["sum", "count", "mean"]);
+    assert_eq!(value["kpis"][0]["value"], 580.5);
+    assert_eq!(value["kpis"][0]["ignoredCount"], 2);
+    assert_eq!(value["kpis"][0]["change"], "mar 2025: -93 % vs feb");
+    assert_eq!(value["kpis"][1]["change"], "mar 2025: 0 % vs feb");
+    // Lima has as many rows and more money; the gap and the NaN add nothing.
+    let bars = &value["categories"][0]["bars"];
+    assert_eq!(
+        bars[0],
+        serde_json::json!({ "value": "Lima", "count": 3, "amount": 430.0 })
+    );
+    assert_eq!(
+        bars[1],
+        serde_json::json!({ "value": "Cali", "count": 3, "amount": 150.5 })
+    );
+    assert_eq!(value["trend"]["points"][2]["amount"], 400.0);
+
+    let filter = explore_values("ciudad", &["Cali"]);
+    let value = panel(&[filter], sum.clone()).unwrap();
+    assert_eq!(value["kpis"][0]["value"], 150.5);
+    // February in Cali has a row and no number: a gap, not a zero.
+    assert_eq!(
+        value["trend"]["points"][2],
+        serde_json::json!({ "period": "2025-02-28", "count": 1 })
+    );
+
+    let period: ExploreFilter =
+        serde_json::from_value(serde_json::json!({ "column": "fecha", "period": "2025-02" }))
+            .unwrap();
+    let value = panel(&[period], sum).unwrap();
+    assert!(value["kpis"][0].get("change").is_none());
+
+    let average = serde_json::json!({ "metric": { "kind": "average", "column": "temperatura" } });
+    let value = panel(&[], average).unwrap();
+    assert_eq!(kinds(&value), ["mean", "count", "median"]);
+    assert_eq!(value["categories"][0]["bars"][0]["amount"], 23.0);
+
+    let rows = panel(&[], serde_json::json!({ "metric": { "kind": "rows" } })).unwrap();
+    assert_eq!(kinds(&rows)[0], "count");
+    assert!(rows["categories"][0]["bars"][0].get("amount").is_none());
+    let unknown = serde_json::json!({ "metric": { "kind": "sum", "column": "ciudad" } });
+    assert!(panel(&[], unknown).unwrap_err().contains("ciudad"));
 }

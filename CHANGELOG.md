@@ -12,6 +12,15 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Añadido
 
+- Gráficos suma lo que elijas, no solo cuenta filas. Arriba se elige qué medir
+  («Suma de ventas», «Número de filas» y, en «Más», cualquier otra suma o media)
+  y cambia todo el panel: el total con su comparación («nov 2025: -7 % vs oct»),
+  una línea por mes y barras con su cifra y su parte del total. Columnia propone
+  la medida como en el informe de Power BI: primero el dinero. Pulsar un mes o
+  una barra sigue filtrando el resto, y la distribución queda plegada.
+- «Crear informe de Power BI», en Gráficos, abre el diseñador con la misma
+  medida, fecha y categorías que estés viendo. El informe usa todas las filas:
+  si hay filtros puestos, Gráficos lo avisa.
 - Limpiar convierte a número las columnas escritas para leerse: moneda
   («RD$ 5,374.50», «1.234,50 €»), miles, coma decimal, porcentajes y negativos
   entre paréntesis. Antes se quedaban como texto y no llegaban como cifras a los

@@ -7,6 +7,15 @@ import { ExplorePhase } from "./ExplorePhase";
 import {
   axisTicks,
   binLabel,
+  compactAmount,
+  filledPeriods,
+  leadingBar,
+  metricFromKey,
+  metricKey,
+  percentOf,
+  periodLabel,
+  trendScale,
+  wholeOf,
   filterLabel,
   ignoredRowsText,
   isPeriodSelected,
@@ -39,6 +48,7 @@ const dataset: DatasetPreview = {
 const panel = (rowCount: number): ExplorePanel => ({
   rowCount,
   totalRowCount: 8,
+  metric: { kind: "rows" },
   kpis: [
     { kind: "count", column: null, value: rowCount },
     { kind: "median", column: "precio", value: 450 },
@@ -75,7 +85,7 @@ describe("exploreModel", () => {
     filters = togglePeriod(filters, "fecha", "2025-02");
     expect(filters).toEqual([{ column: "fecha", period: "2025-02" }]);
     expect(isPeriodSelected(filters, "fecha", "2025-02")).toBe(true);
-    expect(filterLabel(filters[0])).toBe("fecha: 2025-02");
+    expect(filterLabel(filters[0])).toBe("fecha: feb 2025");
     expect(togglePeriod(filters, "fecha", "2025-02")).toEqual([]);
 
     expect(toggleChart({}, ["estado"], "ciudad")).toEqual({ categories: ["estado", "ciudad"] });
@@ -187,10 +197,10 @@ describe("ExplorePhase", () => {
     await waitFor(() => expect(getPanel).toHaveBeenLastCalledWith([], { categories: ["estado", "ciudad"] }));
     expect(screen.getByText(/Tú elegiste estos gráficos/)).toBeInTheDocument();
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Medida" }), { target: { value: "metros" } });
-    await waitFor(() => expect(getPanel).toHaveBeenLastCalledWith([], { categories: ["estado", "ciudad"], measure: "metros" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Otra medida" }), { target: { value: "sum:metros" } });
+    await waitFor(() => expect(getPanel).toHaveBeenLastCalledWith([], { categories: ["estado", "ciudad"], metric: { kind: "sum", column: "metros" }, measure: "metros" }));
     fireEvent.change(screen.getByRole("combobox", { name: "Fecha" }), { target: { value: "alta" } });
-    await waitFor(() => expect(getPanel).toHaveBeenLastCalledWith([], { categories: ["estado", "ciudad"], measure: "metros", date: "alta" }));
+    await waitFor(() => expect(getPanel).toHaveBeenLastCalledWith([], { categories: ["estado", "ciudad"], metric: { kind: "sum", column: "metros" }, measure: "metros", date: "alta" }));
 
     fireEvent.click(screen.getByRole("button", { name: "Volver a lo automático" }));
     await waitFor(() => expect(getPanel).toHaveBeenLastCalledWith([], {}));
@@ -203,9 +213,9 @@ describe("ExplorePhase", () => {
     await waitFor(() => expect(getPanel).toHaveBeenLastCalledWith([], { expanded: [] }));
 
     // The trend filters like any other chart.
-    fireEvent.click(screen.getByRole("button", { name: "2025-02: 6 filas" }));
+    fireEvent.click(screen.getByRole("button", { name: "feb 2025: 6 filas" }));
     await waitFor(() => expect(getPanel).toHaveBeenLastCalledWith([{ column: "fecha", period: "2025-02" }], { expanded: [] }));
-    expect(screen.getByRole("button", { name: "Quitar filtro fecha: 2025-02" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Quitar filtro fecha: feb 2025" })).toBeInTheDocument();
   });
 
   it("waits for the analysis and explains a failure", async () => {
@@ -421,10 +431,10 @@ describe("ExplorePhase", () => {
 
     // The middle chip goes: the next one gets the focus.
     fireEvent.click(await screen.findByRole("button", { name: "Quitar filtro precio: 450 a 800" }));
-    expect(await screen.findByRole("button", { name: "Quitar filtro fecha: 2025-02" })).toHaveFocus();
+    expect(await screen.findByRole("button", { name: "Quitar filtro fecha: feb 2025" })).toHaveFocus();
     expect(status).toHaveTextContent("Filtro quitado: precio: 450 a 800.");
     // The last one goes: the previous one.
-    fireEvent.click(screen.getByRole("button", { name: "Quitar filtro fecha: 2025-02" }));
+    fireEvent.click(screen.getByRole("button", { name: "Quitar filtro fecha: feb 2025" }));
     expect(await screen.findByRole("button", { name: "Quitar filtro estado: FL" })).toHaveFocus();
     // The only one goes: the chart that made it.
     fireEvent.click(screen.getByRole("button", { name: "Quitar filtro estado: FL" }));
@@ -454,7 +464,7 @@ describe("ExplorePhase", () => {
       initialFilters={[{ column: "precio", range: { min: 450, max: 800 } }]}
     />);
     fireEvent.click(await screen.findByRole("button", { name: "Personalizar" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Medida" }), { target: { value: "metros" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Otra medida" }), { target: { value: "sum:metros" } });
     expect(await screen.findByRole("status")).toHaveTextContent("Se quitó el filtro precio: 450 a 800 al cambiar la medida.");
   });
 
@@ -484,7 +494,7 @@ describe("ExplorePhase", () => {
     expect(container.querySelectorAll(".explore__scroll")).toHaveLength(2);
     // Outside the scrolling box, so it is always visible.
     const ranges = [...container.querySelectorAll(".explore__range")];
-    expect(ranges.map((range) => range.textContent)).toEqual(["De 100 a 800", "De 2025-01 a 2025-02"]);
+    expect(ranges.map((range) => range.textContent)).toEqual(["De ene 2025 a feb 2025", "De 100 a 800"]);
     ranges.forEach((range) => expect(range.closest(".explore__scroll")).toBeNull());
     // Round, equal steps (200, 400, 600, 800), placed proportionally along the continuous axis.
     const ticks = [...bin.closest(".explore__scroll")!.querySelectorAll<HTMLElement>(".explore__axis span")];
@@ -499,24 +509,24 @@ describe("ExplorePhase", () => {
     const { container } = render(<ExplorePhase dataset={dataset} datasetRevision={1} profileReady />);
     const bin = await screen.findByRole("button", { name: /precio de 450 a 800/ });
     const readings = () => [...container.querySelectorAll(".explore__reading")].map((line) => line.textContent);
-    expect(readings()).toEqual(["Enfoca o toca un tramo para leer sus filas.", "Enfoca o toca un periodo para leer sus filas."]);
+    expect(readings()).toEqual(["Enfoca o toca un periodo para leer su cifra.", "Enfoca o toca un tramo para leer sus filas."]);
     container.querySelectorAll(".explore__reading").forEach((line) => expect(line).toHaveAttribute("aria-hidden", "true"));
     act(() => bin.focus());
-    expect(readings()[0]).toBe("precio de 450 a 800: 4 filas");
-    fireEvent.pointerOver(screen.getByRole("button", { name: "2025-01: 2 filas" }));
-    expect(readings()[1]).toBe("2025-01: 2 filas");
-    fireEvent.pointerLeave(screen.getByRole("button", { name: "2025-01: 2 filas" }).closest(".explore__scroll")!);
-    expect(readings()[1]).toBe("Enfoca o toca un periodo para leer sus filas.");
+    expect(readings()[1]).toBe("precio de 450 a 800: 4 filas");
+    fireEvent.pointerOver(screen.getByRole("button", { name: "ene 2025: 2 filas" }));
+    expect(readings()[0]).toBe("ene 2025: 2 filas");
+    fireEvent.pointerLeave(screen.getByRole("button", { name: "ene 2025: 2 filas" }).closest(".explore__scroll")!);
+    expect(readings()[0]).toBe("Enfoca o toca un periodo para leer su cifra.");
     // A tap selects: the selected column stays on the line once the focus leaves.
-    fireEvent.click(screen.getByRole("button", { name: "2025-02: 6 filas" }));
+    fireEvent.click(screen.getByRole("button", { name: "feb 2025: 6 filas" }));
     act(() => (document.activeElement as HTMLElement | null)?.blur());
-    expect(readings()[1]).toBe("2025-02: 6 filas");
+    expect(readings()[0]).toBe("feb 2025: 6 filas");
   });
 
   it("notes the busiest period like the tallest bin", async () => {
     vi.spyOn(bridge, "getExplorePanel").mockResolvedValue(panel(8));
     render(<ExplorePhase dataset={dataset} datasetRevision={1} profileReady />);
-    expect(await screen.findByText(/El periodo con más filas es 2025-02, con 6 filas/)).toBeInTheDocument();
+    expect(await screen.findByText(/El periodo con más filas es feb 2025, con 6 filas/)).toBeInTheDocument();
   });
 
   it("offers «Deshacer» after the measure change removed a filter, and restores measure and filter", async () => {
@@ -528,7 +538,7 @@ describe("ExplorePhase", () => {
       initialFilters={[{ column: "precio", range: { min: 450, max: 800 } }]}
     />);
     fireEvent.click(await screen.findByRole("button", { name: "Personalizar" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Medida" }), { target: { value: "metros" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Otra medida" }), { target: { value: "sum:metros" } });
     const undo = await screen.findByRole("button", { name: "Deshacer" });
     // The button is not part of the live region.
     expect(undo.closest("[role=status]")).toBeNull();
@@ -571,7 +581,7 @@ describe("ExplorePhase", () => {
       initialFilters={[{ column: "precio", range: { min: 450, max: 800 } }]}
     />);
     fireEvent.click(await screen.findByRole("button", { name: "Personalizar" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Medida" }), { target: { value: "metros" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Otra medida" }), { target: { value: "sum:metros" } });
     const undo = await screen.findByRole("button", { name: "Deshacer" });
     const block = undo.parentElement!;
     expect(block).toHaveClass("explore__message");
@@ -603,13 +613,13 @@ describe("ExplorePhase", () => {
     const filters = [{ column: "estado", values: ["FL"] }];
     render(<ExplorePhase dataset={dataset} datasetRevision={1} profileReady initialFilters={filters} />);
     fireEvent.click(await screen.findByRole("button", { name: "Personalizar" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Medida" }), { target: { value: "metros" } });
-    await waitFor(() => expect(getPanel).toHaveBeenLastCalledWith(filters, { measure: "metros" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Otra medida" }), { target: { value: "sum:metros" } });
+    await waitFor(() => expect(getPanel).toHaveBeenLastCalledWith(filters, { metric: { kind: "sum", column: "metros" }, measure: "metros" }));
     fireEvent.click(screen.getByRole("button", { name: "Volver a lo automático" }));
     await waitFor(() => expect(getPanel).toHaveBeenLastCalledWith([], {}));
     expect(screen.getByRole("status")).toHaveTextContent("Se volvió a lo automático y se quitaron los filtros.");
     fireEvent.click(await screen.findByRole("button", { name: "Deshacer" }));
-    await waitFor(() => expect(getPanel).toHaveBeenLastCalledWith(filters, { measure: "metros" }));
+    await waitFor(() => expect(getPanel).toHaveBeenLastCalledWith(filters, { metric: { kind: "sum", column: "metros" }, measure: "metros" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Se restauró lo que habías elegido.");
   });
 
@@ -618,7 +628,7 @@ describe("ExplorePhase", () => {
     const { container } = render(<ExplorePhase dataset={dataset} datasetRevision={1} profileReady />);
     const first = await screen.findByRole("button", { name: /precio de 100 a 450/ });
     const second = screen.getByRole("button", { name: /precio de 450 a 800/ });
-    const reading = () => container.querySelectorAll(".explore__reading")[0]!.textContent;
+    const reading = () => container.querySelectorAll(".explore__reading")[1]!.textContent;
     act(() => first.focus());
     expect(reading()).toBe("precio de 100 a 450: 4 filas");
     fireEvent.pointerOver(second);
@@ -649,5 +659,104 @@ describe("ExplorePhase", () => {
     render(<ExplorePhase dataset={dataset} datasetRevision={1} profileReady />);
     expect(await screen.findByText("Desliza para ver todos los tramos.")).toBeInTheDocument();
     expect(screen.getByText("Desliza para ver todos los periodos.")).toBeInTheDocument();
+  });
+
+  const money = (): ExplorePanel => ({
+    ...panel(8),
+    metric: { kind: "sum", column: "precio" },
+    kpis: [
+      { kind: "sum", column: "precio", value: 53851941, ignoredCount: 0, change: "feb 2025: -7 % vs ene" },
+      { kind: "count", column: null, value: 8 },
+      { kind: "mean", column: "precio", value: 4487.66, ignoredCount: 0 },
+    ],
+    categories: [{
+      column: "estado",
+      bars: [{ value: "CA", count: 3, amount: 600.5 }, { value: "FL", count: 3, amount: 300 }, { value: null, count: 1 }],
+      otherCount: 1,
+      otherAmount: 99.5,
+      distinctCount: 4,
+    }],
+    trend: { column: "fecha", granularity: "month", points: [
+      { period: "2025-01", count: 2, amount: 400 }, { period: "2025-03", count: 6, amount: 600 },
+    ] },
+  });
+
+  it("adds up the measure in the figures, the trend and the bars", async () => {
+    vi.spyOn(bridge, "getExplorePanel").mockResolvedValue(money());
+    render(<ExplorePhase dataset={dataset} datasetRevision={1} profileReady />);
+    const chart = await screen.findByRole("region", { name: "Suma de precio por estado" });
+    expect(within(chart).getAllByRole("button").map((bar) => bar.getAttribute("aria-label")).slice(0, 3)).toEqual([
+      "CA: 600,5 (3 filas)", "FL: 300 (3 filas)", "nulo: sin números (1 fila)",
+    ]);
+    expect(within(chart).getByText("60 %")).toBeInTheDocument();
+    expect(within(chart).getByText(/Otro 1 valor: 99,5 \(1 fila\)/)).toBeInTheDocument();
+    expect(screen.getByText("Total de precio").closest("div")).toHaveTextContent("53.851.941feb 2025: -7 % vs ene");
+    expect(screen.getByText("estado con más precio").closest("div")).toHaveTextContent("CA60 % del total");
+
+    // February has no rows: it keeps its place, with nothing added up.
+    const trend = screen.getByRole("region", { name: "Suma de precio en el tiempo por fecha" });
+    expect(within(trend).getAllByRole("button").map((point) => point.getAttribute("aria-label"))).toEqual([
+      "ene 2025: 400 (2 filas)", "feb 2025: 0 (0 filas)", "mar 2025: 600 (6 filas)",
+    ]);
+    expect(within(trend).getByText(/El periodo más alto es mar 2025, con 600/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Suma de precio" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("goes from the measure to the rows and back without losing it", async () => {
+    const getPanel = vi.spyOn(bridge, "getExplorePanel").mockImplementation((_filters, layout) =>
+      Promise.resolve(layout?.metric?.kind === "rows" ? panel(8) : money()));
+    render(<ExplorePhase dataset={dataset} datasetRevision={1} profileReady />);
+    fireEvent.click(await screen.findByRole("button", { name: "Número de filas" }));
+    await waitFor(() => expect(getPanel).toHaveBeenLastCalledWith([], { metric: { kind: "rows" }, measure: "precio" }));
+    expect(await screen.findByRole("region", { name: "Filas por estado" })).toBeInTheDocument();
+    // Asking another question is not choosing the charts.
+    expect(screen.getByText(/Columnia eligió estos gráficos/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Suma de precio" }));
+    await waitFor(() => expect(getPanel).toHaveBeenLastCalledWith([], { metric: { kind: "sum", column: "precio" }, measure: "precio" }));
+  });
+
+  it("hands what it shows to the Power BI report, without a measure that is still text", async () => {
+    vi.spyOn(bridge, "getExplorePanel").mockResolvedValue(money());
+    const onCreateReport = vi.fn();
+    const typed = (dataType: string) => ({ ...dataset, columns: [{ name: "precio", dataType }] });
+    const view = render(<ExplorePhase dataset={typed("Float64")} datasetRevision={1} profileReady onCreateReport={onCreateReport} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Crear informe de Power BI" }));
+    expect(onCreateReport).toHaveBeenLastCalledWith({ metric: { kind: "sum", column: "precio" }, date: "fecha", categories: ["estado"] });
+    view.rerender(<ExplorePhase dataset={typed("String")} datasetRevision={1} profileReady onCreateReport={onCreateReport} />);
+    fireEvent.click(screen.getByRole("button", { name: "Crear informe de Power BI" }));
+    expect(onCreateReport).toHaveBeenLastCalledWith({ date: "fecha", categories: ["estado"] });
+    expect(screen.queryByText(/El informe usa todas las filas/)).not.toBeInTheDocument();
+  });
+});
+
+describe("cifras de la medida", () => {
+  const sum = { kind: "sum", column: "x" } as const;
+  it("no reparte en partes los promedios ni las cifras negativas", () => {
+    const chart = { column: "c", bars: [{ value: "a", count: 1, amount: 5 }, { value: "b", count: 1, amount: -2 }], otherCount: 0, distinctCount: 2 };
+    expect(wholeOf(chart, sum)).toBeNull();
+    expect(wholeOf({ ...chart, bars: chart.bars.slice(0, 1) }, sum)).toBe(5);
+    expect(wholeOf(chart, { kind: "average", column: "x" })).toBeNull();
+    expect(leadingBar(chart, sum)).toEqual({ value: "a", share: null });
+    // A tie has no leader.
+    expect(leadingBar({ ...chart, bars: [{ value: "a", count: 2 }, { value: "b", count: 2 }] }, { kind: "rows" })).toBeNull();
+  });
+
+  it("rellena los periodos vacíos: cero al sumar, hueco al promediar", () => {
+    const points = [{ period: "2024-12-30", count: 1, amount: 4 }, { period: "2025-01-02", count: 1, amount: 6 }];
+    expect(filledPeriods(points, sum).map((point) => [point.period, point.amount])).toEqual([
+      ["2024-12-30", 4], ["2024-12-31", 0], ["2025-01-01", 0], ["2025-01-02", 6],
+    ]);
+    expect(filledPeriods(points, { kind: "average", column: "x" })[1]).toEqual({ period: "2024-12-31", count: 0 });
+    expect(filledPeriods([{ period: "2023", count: 1 }, { period: "2025", count: 1 }], { kind: "rows" })).toHaveLength(3);
+  });
+
+  it("escribe cifras cortas en el eje, periodos en palabras y la medida como opción", () => {
+    expect([5_300_000, 12_000, 950.5, -2_000_000].map(compactAmount)).toEqual(["5,3 M", "12 mil", "951", "-2 M"]);
+    expect(["2025", "2025-07", "2025-07-09"].map(periodLabel)).toEqual(["2025", "jul 2025", "9 jul 2025"]);
+    expect(metricFromKey(metricKey({ kind: "average", column: "a:b" }))).toEqual({ kind: "average", column: "a:b" });
+    expect(trendScale([5, null, -5]).ticks).toEqual([-5, -2.5, 0, 2.5, 5]);
+    expect(trendScale([5_354_138, 3_700_000]).ticks).toEqual([0, 2_000_000, 4_000_000, 6_000_000]);
+    expect(trendScale([0]).upper).toBeGreaterThan(0);
+    expect(percentOf(1, 1000)).toBe("<1 %");
   });
 });

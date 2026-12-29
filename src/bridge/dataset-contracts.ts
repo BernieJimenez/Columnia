@@ -640,6 +640,9 @@ export interface ExploreFilter {
 /** «Personalizar»: anything left out stays automatic. */
 export interface ExploreLayout {
   categories?: string[];
+  /** What the figures, bars and trend add up. */
+  metric?: ReportMetric;
+  /** The column of the distribution while the metric counts rows. */
   measure?: string;
   date?: string;
   /** Bar charts that show every value. */
@@ -665,6 +668,8 @@ interface ExploreRange {
 export interface ExplorePanel {
   rowCount: number;
   totalRowCount: number;
+  /** The one asked for or proposed, already resolved. */
+  metric: ReportMetric;
   kpis: ExploreKpi[];
   categories: ExploreCategoryChart[];
   histogram: ExploreHistogram | null;
@@ -673,23 +678,29 @@ export interface ExplorePanel {
 }
 
 export interface ExploreKpi {
-  kind: "count" | "median" | "mean";
+  kind: "count" | "sum" | "median" | "mean";
   column: string | null;
   value: number | null;
   /** FUN-78: rows without a usable number, left out of a median or mean. */
   ignoredCount?: number;
+  /** «nov 2025: -7 % vs oct», between the last two whole periods. */
+  change?: string;
 }
 
-interface ExploreCategoryChart {
+export interface ExploreCategoryChart {
   column: string;
   bars: ExploreBar[];
   otherCount: number;
+  /** The metric of those rows; absent while it counts rows. */
+  otherAmount?: number;
   distinctCount: number;
 }
 
 interface ExploreBar {
   value: string | null;
   count: number;
+  /** The metric of the bar; absent while it counts rows or without numbers. */
+  amount?: number;
 }
 
 interface ExploreHistogram {
@@ -713,9 +724,11 @@ interface ExploreTrend {
   points: ExplorePoint[];
 }
 
-interface ExplorePoint {
+export interface ExplorePoint {
   period: string;
   count: number;
+  /** As in the bars. */
+  amount?: number;
 }
 
 /** «Diseñar el informe»: the pages Columnia can draw for Power BI. */

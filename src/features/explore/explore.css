@@ -1,4 +1,4 @@
-/* Explorar (EX01): KPI row over a two-column grid of linked charts; colours come from the app's theme tokens. */
+/* Gráficos (EX01): the metric, its figures and a two-column grid of linked charts; colours come from the app's theme tokens. */
 .explore { display: grid; gap: 14px; }
 .explore[aria-busy="true"] .explore__grid,
 .explore[aria-busy="true"] .explore__kpis { opacity: .7; transition: opacity .15s ease; }
@@ -24,15 +24,27 @@
   border: 1px solid var(--accent); border-radius: 999px; background: var(--surface-subtle);
   color: var(--text-primary); font: inherit; font-size: .82rem; cursor: pointer;
 }
-/* One strip of figures: each figure draws its own 1 px outline, so a last row that does not fill leaves no grey cells (AUD-071); neighbours overlap theirs and the strip clips the ones on its outer edge. */
-.explore__kpis {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); margin: 0;
-  overflow: hidden; border: 1px solid var(--border-subtle); border-radius: var(--radius-card); background: var(--surface);
-}
-.explore__kpi { min-width: 0; padding: 14px 18px; background: var(--surface); box-shadow: 0 0 0 1px var(--border-subtle); }
+/* One card per figure; the metric of the panel comes first, on the accent. */
+.explore__kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin: 0; }
+.explore__kpi { min-width: 0; padding: 14px 18px; border: 1px solid var(--border-subtle); border-radius: var(--radius-card); background: var(--surface); }
+.explore__kpi--main { border-color: var(--accent); background: var(--accent); }
+:root:root .workspace .explore__kpi.explore__kpi--main :is(dt, dd) { color: var(--on-accent); }
 .explore__kpi dt { color: var(--text-secondary); font-size: .8rem; overflow-wrap: anywhere; }
 .explore__kpi dd { margin: 4px 0 0; color: var(--text-primary); font-family: var(--font-display); font-size: 1.6rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-.explore__kpi small { color: var(--text-secondary); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.explore__kpi dd.explore__kpi-note { color: var(--text-secondary); font-family: inherit; font-weight: 400; font-size: .75rem; font-variant-numeric: tabular-nums; }
+.explore__kpi dd.explore__kpi-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35; }
+/* What to measure: the quantity, the rows, and the rest in a native list under «Más». */
+.explore__metric { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; padding: 3px; border-radius: 24px; background: var(--surface-subtle); }
+.explore__metric button, .explore__metric-more { min-height: 44px; padding: 0 14px; border: 1px solid transparent; border-radius: 22px; background: none; color: var(--text-secondary); font: inherit; font-size: .88rem; font-weight: 600; overflow-wrap: anywhere; cursor: pointer; }
+:root:root .workspace .explore__metric button[aria-pressed="false"] { border-color: transparent; background: none; box-shadow: none; }
+.explore__metric button[aria-pressed="true"] { border-color: var(--border-subtle); background: var(--surface); color: var(--text-primary); }
+.explore__metric button:focus-visible, .explore__metric-more:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.explore__metric-more { position: relative; display: inline-flex; align-items: center; }
+.explore__metric-more > span::after { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 2px 3px 8px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.explore__metric-more select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.explore__metric-more option { background: var(--surface); color: var(--text-primary); }
+.explore__report { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.explore__report button { display: inline-flex; align-items: center; gap: 8px; }
 .explore__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; }
 .explore__panel { display: grid; align-content: start; gap: 12px; min-width: 0; padding: 16px 18px; border: 1px solid var(--border-subtle); border-radius: var(--radius-card); }
 .explore__heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
@@ -48,6 +60,10 @@
 .explore__bar:hover, .explore__column:hover { background: var(--surface-subtle); }
 .explore__bar:focus-visible, .explore__column:focus-visible, .explore__chip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .explore__label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; min-width: 0; overflow: hidden; overflow-wrap: anywhere; }
+.explore__bars--parts .explore__bar { grid-template-columns: minmax(70px, 30%) minmax(0, 1fr) max(56px, var(--value-width, 0ch)) 4.5ch; }
+.explore__part { color: var(--text-secondary); font-size: .78rem; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+/* Below zero: striped, so the colour is not the only sign beside the minus. */
+.explore__fill--below { background: repeating-linear-gradient(135deg, var(--accent) 0 3px, transparent 3px 6px); }
 .explore__track { height: 14px; overflow: hidden; border-radius: 3px; background: var(--surface-subtle); }
 .explore__fill { display: block; height: 100%; border-radius: 3px; background: var(--accent); opacity: .8; transition: width .25s ease, height .25s ease; }
 .explore__value { color: var(--text-secondary); font-variant-numeric: tabular-nums; text-align: right; }
@@ -57,6 +73,8 @@
 /* The selected bar is marked by more than its intensity: a 2 px outline around the fill (the box would sit under it). */
 .explore__column[aria-pressed="true"] .explore__fill { outline: 2px solid var(--text-primary); outline-offset: 1px; }
 .explore__bar[aria-pressed="true"] { box-shadow: inset 4px 0 0 var(--text-primary); }
+/* The largest bar leads; the rest step back. */
+.explore__bars--parts:not(.explore__bars--dim) .explore__bar:not(:first-child) .explore__fill { opacity: .6; }
 .explore__bars--dim [aria-pressed="false"] .explore__fill { opacity: .25; }
 /* Each bar is at least 24 px wide (WCAG 2.5.8); with many periods the row scrolls instead of shrinking them (ACC-01). */
 /* overflow-x alone turns overflow-y to auto too: a pixel of axis text then showed a vertical scrollbar. */
@@ -71,6 +89,34 @@
 .explore__axis span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
 .explore__axis .explore__tick--first { transform: none; }
 .explore__axis .explore__tick--last { transform: translateX(-100%); }
+/* A trend is a line with a button per period over it: pointing at one shows its dot. */
+.explore__trend { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; }
+.explore__trend-plot { min-width: 0; }
+.explore__scale { position: relative; min-width: 3.4rem; height: 190px; margin-top: 4px; color: var(--text-secondary); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.explore__scale span { position: absolute; right: 0; transform: translateY(50%); white-space: nowrap; }
+.explore__curve { position: relative; height: 190px; }
+.explore__curve svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.explore__gridline { stroke: var(--border-subtle); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.explore__under { fill: url(#explore-fade); }
+.explore__fade { stop-color: var(--accent); }
+.explore__line { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.explore__columns.explore__columns--curve { position: relative; gap: 0; height: 100%; }
+.explore__columns--curve .explore__column { position: relative; border-radius: 0; }
+.explore__columns--curve .explore__column:hover { background: linear-gradient(var(--accent), var(--accent)) center / 1px 100% no-repeat; }
+.explore__dot { position: absolute; left: 50%; width: 11px; height: 11px; border: 2.5px solid var(--accent); border-radius: 50%; background: var(--surface); opacity: 0; transform: translate(-50%, 50%); }
+.explore__dot[data-alone], .explore__column:is(:hover, :focus-visible, [aria-pressed="true"]) .explore__dot { opacity: 1; }
+.explore__column[aria-pressed="true"] .explore__dot { background: var(--text-primary); outline: 2px solid var(--text-primary); outline-offset: 1px; }
+/* The figure beside the dot, for eyes: the button's name already says it. It opens away from the edges. */
+.explore__tip { position: absolute; z-index: 1; left: 50%; padding: 4px 9px; border-radius: 8px; background: var(--text-primary); color: var(--surface); font-size: .78rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; opacity: 0; pointer-events: none; transform: translateX(-50%); }
+.explore__tip[data-edge="start"] { left: 0; transform: none; }
+.explore__tip[data-edge="end"] { right: 0; left: auto; transform: none; }
+.explore__column:is(:hover, :focus-visible) .explore__tip { opacity: 1; }
+/* Beside a measure the distribution is one click away instead of one more chart. */
+.explore__more > summary { display: flex; align-items: center; justify-content: space-between; min-height: 44px; color: var(--text-primary); font-family: var(--font-display); font-weight: 600; overflow-wrap: anywhere; cursor: pointer; }
+.explore__more > summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.explore__panel.explore__more { padding-block: 6px; }
+.explore__more[open] { padding-bottom: 16px; }
+.explore__more > section { display: grid; gap: 12px; }
 /* Outside the box that scrolls: the whole range and the reading of the column under the pointer or the focus. */
 .explore__readout { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; min-height: 1.4em; color: var(--text-secondary); font-size: .8rem; font-variant-numeric: tabular-nums; }
 .explore__readout p { margin: 0; }
@@ -83,7 +129,14 @@
 @media (max-width: 760px) { .explore__grid { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .explore__fill { transition: none; } }
 @media (forced-colors: active) {
-  .explore__kpi { margin: -1px 0 0 -1px; border-top: 1px solid CanvasText; border-left: 1px solid CanvasText; box-shadow: none; }
+  .explore__kpi, .explore__metric button[aria-pressed="true"] { border: 1px solid CanvasText; }
+  .explore__kpi--main { border-width: 3px; }
+  .explore__metric button[aria-pressed="true"] { background: Highlight; color: HighlightText; }
+  .explore__under { fill: none; }
+  .explore__tip { border: 1px solid CanvasText; }
+  .explore__line { stroke: CanvasText; }
+  .explore__dot { border-color: CanvasText; }
+  .explore__column[aria-pressed="true"] .explore__dot { background: Highlight; outline-color: CanvasText; }
   .explore__fill { background: CanvasText; opacity: 1; }
   .explore__bar[aria-pressed="true"] .explore__fill, .explore__column[aria-pressed="true"] .explore__fill { background: Highlight; }
   .explore__column[aria-pressed="true"] .explore__fill { outline: 2px solid CanvasText; }
