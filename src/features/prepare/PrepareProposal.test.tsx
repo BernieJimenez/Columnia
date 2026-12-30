@@ -700,7 +700,9 @@ describe("repetir una tarea", () => {
     fireEvent.click(screen.getByRole("button", { name: "Aplicar 1 cambio" }));
     expect(onApply).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ imputeMissing: true, removeDuplicates: false }),
-      { declined: ["duplicates"] },
+      { cleaning: {
+        accepted: [{ change: "impute", columns: ["categoria"] }], declined: ["duplicates"], dateOrders: [], normalizeColumnNames: false,
+      } },
     );
   });
 
@@ -718,10 +720,10 @@ describe("repetir una tarea", () => {
     fireEvent.click(screen.getByRole("button", { name: "Abrir la receta «Cierre»" }));
     expect(onOpenRecipe).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "Aplicar 2 cambios" }));
-    expect(onApply).toHaveBeenLastCalledWith(expect.anything(), { declined: ["duplicates"], recipe });
+    expect(onApply).toHaveBeenLastCalledWith(expect.anything(), { cleaning: expect.objectContaining({ declined: ["duplicates"] }), recipe });
     fireEvent.click(row);
     fireEvent.click(screen.getByRole("button", { name: "Aplicar 1 cambio" }));
-    expect(onApply).toHaveBeenLastCalledWith(expect.anything(), { declined: ["duplicates"] });
+    expect(onApply).toHaveBeenLastCalledWith(expect.anything(), { cleaning: expect.objectContaining({ declined: ["duplicates"] }) });
   });
 
   it("si la receta iba primero, la limpieza espera a su resultado", () => {
@@ -729,7 +731,7 @@ describe("repetir una tarea", () => {
     expect(screen.queryByLabelText("Rellenar 3 nulos en 1 columna")).not.toBeInTheDocument();
     expect(screen.getByText(/Después verás el resto de la limpieza/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Aplicar 1 cambio" }));
-    expect(onApply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ imputeMissing: false }), { declined: [], recipe });
+    expect(onApply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ imputeMissing: false }), { cleaning: expect.objectContaining({ accepted: [], declined: [] }), recipe });
     // Without the recipe the cleaning does not wait for it.
     fireEvent.click(screen.getByLabelText("Aplicar la receta «Cierre»"));
     expect(screen.getByLabelText("Rellenar 3 nulos en 1 columna")).toBeChecked();
@@ -767,6 +769,6 @@ describe("repetir una tarea", () => {
     fireEvent.click(screen.getByRole("radio", { name: "No, por ahora" }));
     fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
     fireEvent.click(screen.getByRole("button", { name: "Aplicar" }));
-    expect(onApply).toHaveBeenCalledWith(expect.anything(), { declined: ["duplicates"] });
+    expect(onApply).toHaveBeenCalledWith(expect.anything(), { cleaning: expect.objectContaining({ declined: ["duplicates"] }) });
   });
 });

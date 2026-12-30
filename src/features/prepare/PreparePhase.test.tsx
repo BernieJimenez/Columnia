@@ -823,7 +823,7 @@ describe("PreparePhase", () => {
       removeDuplicates: false,
       imputeMissing: true,
       imputeColumns: ["importe"],
-    });
+    }, { cleaning: { accepted: [{ change: "impute", columns: ["importe"] }], declined: [], dateOrders: [], normalizeColumnNames: false } });
   });
 
   it("tras rehacer hay un solo «Deshacer» en la zona de trabajo", () => {

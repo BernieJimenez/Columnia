@@ -442,10 +442,14 @@ describe("lo que guarda una tarea", () => {
     view.rerender(panel({
       draft: {
         ...current,
-        cleaning: { accepted: [{ change: "trim", columns: [] }, { change: "types", columns: ["id"] }], declined: [], dateOrders: [], normalizeColumnNames: false, recipeFirst: false },
         reportDesign: { template: "summary", metric: { kind: "rows" }, date: null, categories: [], otherMetrics: [], tableColumns: [], title: null, palette: "green" },
       },
-      unrepeatedChanges: ["Eliminar columnas vacías"],
+      steps: [
+        { kind: "cleaning", entryId: null, undone: false, decision: {
+          accepted: [{ change: "trim", columns: [] }, { change: "types", columns: ["id"] }], declined: [], dateOrders: [], normalizeColumnNames: false,
+        } },
+        { kind: "other", entryId: null, undone: false, label: "Eliminar columnas vacías" },
+      ],
     }));
     expect(screen.getByText("Se guardan la lectura, 2 cambios de la propuesta, las reglas, el formato de salida y el informe de Power BI.")).toBeInTheDocument();
     expect(screen.getByText("Este cambio no se repetirá: «Eliminar columnas vacías».")).toBeInTheDocument();

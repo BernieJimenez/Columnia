@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as bridge from "../../bridge";
 import type { DatasetPreview, HistoryState, ReusableTaskExceptionPolicy, TransformRecipeResult } from "../../bridge";
 import { EMPTY_HISTORY } from "./prepareModel";
+import { taskCleaning, unrepeatedChanges } from "../load/taskDraft";
 import { usePrepareController } from "./usePrepareController";
 
 afterEach(() => {
@@ -30,6 +31,8 @@ const history: HistoryState = {
     { id: "history-test-1", index: 1, label: "Eliminar duplicados", isCurrent: true },
   ],
 };
+
+const NO_DECISIONS = { cleaning: { accepted: [], declined: [], dateOrders: [], normalizeColumnNames: false } };
 
 function ControllerHarness({
   onDatasetChanged,
@@ -80,14 +83,14 @@ function ControllerHarness({
       normalizeSentinels: true,
       normalizeColumnNames: true,
       removeDuplicates: true,
-    })}>Recomendadas</button>
+    }, NO_DECISIONS)}>Recomendadas</button>
     <button type="button" onClick={() => controller.applyRecommendedCorrections({
       trimText: false,
       normalizeSentinels: false,
       normalizeColumnNames: false,
       removeDuplicates: false,
       castColumns: ["Quantity"],
-    })}>Solo tipos</button>
+    }, NO_DECISIONS)}>Solo tipos</button>
     <button type="button" onClick={() => controller.applyStructuralTransforms({
       renames: [], casts: [], dateParses: [], filters: [], calculatedColumn: null,
       findReplace: null, keepColumns: null, splitColumn: null, mergeColumns: null,
@@ -97,12 +100,12 @@ function ControllerHarness({
     <button type="button" onClick={() => void controller.undoChange(2)}>Deshacer los dos</button>
     <button type="button" onClick={() => controller.applyRecommendedCorrections({
       trimText: true, normalizeSentinels: false, normalizeColumnNames: false, removeDuplicates: false,
-    }, { declined: ["impute"], recipe: { version: 2, name: "Cierre", savedAt: "2026-12-30T10:00:00Z", recipe: {
+    }, { cleaning: { accepted: [{ change: "trim", columns: [] }], declined: ["impute"], dateOrders: [], normalizeColumnNames: false }, recipe: { version: 2, name: "Cierre", savedAt: "2026-12-30T10:00:00Z", recipe: {
       renames: [{ from: "nombre", to: "cliente" }], casts: [], dateParses: [], filters: [], calculatedColumn: null,
       findReplace: null, keepColumns: null, splitColumn: null, mergeColumns: null,
       outlierTreatments: [], groupSummary: null, contactNormalizations: [], textExtractions: [],
     } } })}>Repetir tarea</button>
-    <span data-testid="task-cleaning">{JSON.stringify({ cleaning: controller.cleaning, recipe: controller.recipeApplied, unrepeated: controller.unrepeatedChanges })}</span>
+    <span data-testid="task-cleaning">{JSON.stringify({ cleaning: taskCleaning(controller.steps), recipe: controller.recipeApplied, unrepeated: unrepeatedChanges(controller.steps, controller.historyStatus) })}</span>
     <button type="button" onClick={controller.redoChange}>Rehacer controlador</button>
     <button type="button" onClick={controller.cancelCurrent}>Cancelar preparación</button>
     <button type="button" onClick={controller.resetChangeStatus}>Limpiar estado</button>
@@ -170,14 +173,13 @@ describe("usePrepareController", () => {
     });
 
     it("si la receta falla, conserva la limpieza y lo dice", async () => {
-      vi.spyOn(bridge, "applySafeCorrections").mockResolvedValue({ ...corrections, dataset: { ...cleaned, columns: [{ name: "otra", dataType: "String" }] } });
-      const recipe = vi.spyOn(bridge, "applyTransformRecipe");
+      vi.spyOn(bridge, "applySafeCorrections").mockResolvedValue(corrections);
+      vi.spyOn(bridge, "applyTransformRecipe").mockRejectedValue(new Error("La columna 'nombre' no existe en el archivo abierto."));
       vi.spyOn(bridge, "getHistoryState").mockResolvedValue(history);
       const onDatasetChanged = vi.fn();
       render(<ControllerHarness onDatasetChanged={onDatasetChanged} onProfileInvalidated={vi.fn()} onDeliveryInvalidated={vi.fn()} />);
       fireEvent.click(screen.getByRole("button", { name: "Repetir tarea" }));
-      expect(await screen.findByText(/Los demás cambios se aplicaron, pero la receta no: La receta «Cierre» no encaja con este archivo: falta la columna «nombre»/)).toBeInTheDocument();
-      expect(recipe).not.toHaveBeenCalled();
+      expect(await screen.findByText(/Los demás cambios se aplicaron, pero la receta no: La columna 'nombre' no existe en el archivo abierto\. Ábrela para ajustarla/)).toBeInTheDocument();
       expect(onDatasetChanged).toHaveBeenCalledOnce();
       expect(state()).toMatchObject({ recipe: false, cleaning: { accepted: [{ change: "trim" }] } });
     });
@@ -1091,12 +1093,12 @@ describe("usePrepareController", () => {
       trimText: false, normalizeSentinels: false, normalizeColumnNames: false, removeDuplicates: false,
       imputeMissing: true, imputeColumns: ["nombre"],
     };
-    await act(() => hook.current.applyRecommendedCorrections(onlyFill));
+    await act(() => hook.current.applyRecommendedCorrections(onlyFill, NO_DECISIONS));
     expect(hook.current.changeStatus).toMatchObject({ kind: "applied", message: "Se rellenaron 7 nulos en nombre." });
     expect(onDatasetChanged).toHaveBeenCalledOnce();
 
     apply.mockResolvedValue({ ...result, imputedCellCount: 0 });
-    await act(() => hook.current.applyRecommendedCorrections(onlyFill));
+    await act(() => hook.current.applyRecommendedCorrections(onlyFill, NO_DECISIONS));
     expect(hook.current.changeStatus).toMatchObject({ message: "No quedaba ningún nulo que rellenar.", unchanged: true });
     expect(onDatasetChanged).toHaveBeenCalledOnce();
   });
@@ -1116,7 +1118,7 @@ describe("usePrepareController", () => {
     await act(() => hook.current.applyRecommendedCorrections({
       trimText: false, normalizeSentinels: false, normalizeColumnNames: false, removeDuplicates: false,
       lineAmount: { quantity: "Quantity", price: "UnitPrice", name: "Importe" },
-    }));
+    }, NO_DECISIONS));
     expect(hook.current.changeStatus).toMatchObject({ kind: "applied", changes: ["Columna «Importe» añadida"], unchanged: false });
     expect(onDatasetChanged).toHaveBeenCalledOnce();
   });

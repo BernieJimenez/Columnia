@@ -557,6 +557,10 @@ export function DeliveryPhase({
     }
   }
   const [designerSeed, setDesignerSeed] = useState<Omit<ReportRequest, "template"> | null>(null);
+  function closeDesigner() {
+    setDesignerOpen(false);
+    setDesignerSeed(null);
+  }
   // Asked for in Gráficos: once, as if the person had pressed both controls here.
   const openSeededDesigner = useEffectEvent((seed: Omit<ReportRequest, "template">) => {
     chooseDestination("powerbi");
@@ -1338,15 +1342,11 @@ export function DeliveryPhase({
                 // What Gráficos was showing goes before the design of another time.
                 design={designerSeed ? null : reportDesign}
                 seed={designerSeed}
-                onClose={() => {
-                  setDesignerOpen(false);
-                  setDesignerSeed(null);
-                }}
+                onClose={closeDesigner}
                 onUse={(design) => {
                   changeReport({ dataset, design });
-                  setDesignerSeed(null);
                   if (selectedExportFormat !== "parquet") changeExportFormat("parquet");
-                  setDesignerOpen(false);
+                  closeDesigner();
                 }}
               />
             </Suspense>

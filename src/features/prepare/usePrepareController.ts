@@ -41,15 +41,8 @@ import {
   type TransformRecipe,
 } from "../../bridge";
 import { EMPTY_HISTORY, appliedPlanChanges, nullifiedCellsSentence, type ChangeStatus } from "./prepareModel";
-import {
-  cleaningDecision,
-  recipeWasApplied,
-  recordSteps,
-  syncSteps,
-  taskCleaning,
-  unrepeatedChanges,
-} from "./appliedSteps";
-import { recipeMismatch, type ProposalDecisions } from "./taskPlan";
+import { recipeWasApplied, recordSteps, syncSteps } from "./appliedSteps";
+import type { ProposalDecisions } from "./taskPlan";
 import { exceptionPolicyMatchesSchema } from "../load/reusableTaskExceptions";
 import { isRowAuditColumn } from "../../rowAudit";
 import { errorMessage } from "../../bridge/errors";
@@ -95,7 +88,12 @@ function recipeResultParts(result: Omit<RecipeResultCounts, "dataset">): string 
     ...parts.filter(([count]) => count > 0).map(([count, one, many]) => plural(count, one, many)),
     ...[contacts, extracted, summary].filter((part): part is string => part !== null),
   ];
-  return listed.length <= 1 ? listed.join("") : `${listed.slice(0, -1).join(", ")} y ${listed.at(-1)}`;
+  return new Intl.ListFormat("es").format(listed);
+}
+
+/** `parts`: what `recipeResultParts` says, empty when nothing changed. */
+function recipeMessage(parts: string): string {
+  return parts ? `Receta aplicada: ${parts}.` : "La receta no produjo cambios en el dataset.";
 }
 
 /** Whether a correction asks for anything besides filling gaps. */
@@ -103,16 +101,6 @@ function changesMoreThanGaps(options: SafeCorrectionOptions): boolean {
   return options.trimText || options.normalizeSentinels || options.normalizeColumnNames || options.removeDuplicates
     || [options.castColumns, options.nullifyColumns, options.dateColumns, options.mergeValues].some((list) => (list?.length ?? 0) > 0)
     || options.lineAmount !== undefined;
-}
-
-/** Everything a recipe changed, to know if it changed anything. */
-function recipeChangeCount(result: Omit<RecipeResultCounts, "dataset">): number {
-  return result.renamedColumnCount + result.convertedColumnCount +
-    result.parsedDateColumnCount + result.removedRowCount + result.calculatedColumnCount +
-    result.replacedCellCount + result.droppedColumnCount + result.splitColumnCount +
-    result.mergedColumnCount + result.droppedSourceColumnCount + result.adjustedOutlierCellCount +
-    result.outlierRemovedRowCount + result.collapsedRowCount + result.aggregatedColumnCount +
-    result.normalizedContactCellCount + result.extractedColumnCount;
 }
 
 export function usePrepareController({
@@ -581,7 +569,7 @@ export function usePrepareController({
    */
   async function applyRecommendedCorrections(
     options: SafeCorrectionOptions,
-    { declined, recipe }: ProposalDecisions = { declined: [] },
+    { cleaning, recipe }: ProposalDecisions,
   ) {
     if (activeDataset === null) return;
     const cleans = options.imputeMissing === true || changesMoreThanGaps(options);
@@ -594,18 +582,17 @@ export function usePrepareController({
       const cleaned = cleans ? await runCorrections(options) : null;
       if (cleaned?.changed) {
         dataset = cleaned.dataset;
-        added.push({ kind: "cleaning", decision: cleaningDecision(options, declined) });
+        added.push({ kind: "cleaning", decision: cleaning });
       }
       const transformed = recipe ? await runTaskRecipe(recipe, dataset) : null;
-      if (transformed?.changed) {
+      if (transformed?.parts) {
         dataset = transformed.dataset;
         added.push({ kind: "recipe" });
       }
-      const recipeText = transformed && (transformed.changed ? `Receta aplicada: ${transformed.parts}.` : "La receta no produjo cambios.");
       status = {
         kind: "applied",
-        message: [cleaned?.message, recipeText].filter(Boolean).join(" "),
-        changes: [...(cleaned?.changes ?? []), ...(transformed?.changed ? [`Receta: ${transformed.parts}`] : [])],
+        message: [cleaned?.message, transformed && recipeMessage(transformed.parts)].filter(Boolean).join(" "),
+        changes: [...(cleaned?.changes ?? []), ...(transformed?.parts ? [`Receta: ${transformed.parts}`] : [])],
         unchanged: added.length === 0,
         ...(added.length > 1 ? { versions: added.length } : {}),
       };
@@ -616,7 +603,7 @@ export function usePrepareController({
           kind: "error",
           message: status.kind === "cancelled"
             ? "Se canceló la receta. Los demás cambios sí se aplicaron."
-            : `Los demás cambios se aplicaron, pero la receta no: ${errorMessage(error)}`,
+            : `Los demás cambios se aplicaron, pero la receta no: ${errorMessage(error)} Ábrela para ajustarla.`,
         };
       }
     }
@@ -688,15 +675,11 @@ export function usePrepareController({
     };
   }
 
-  async function runTaskRecipe({ name, recipe }: NonNullable<ProposalDecisions["recipe"]>, dataset: DatasetPreview) {
-    const mismatch = recipeMismatch(recipe, dataset);
-    if (mismatch) {
-      throw new Error(`La receta «${name}» no encaja con este archivo: ${mismatch}. Ábrela para ajustarla.`);
-    }
+  async function runTaskRecipe({ recipe }: NonNullable<ProposalDecisions["recipe"]>, dataset: DatasetPreview) {
     // Its decisions are only valid for the columns as they were imported.
     const policy = exceptionPolicy && exceptionPolicyMatchesSchema(exceptionPolicy, dataset.columns) ? exceptionPolicy : null;
     const result = await applyTransformRecipe(recipe, policy);
-    return { dataset: result.dataset, changed: recipeChangeCount(result) > 0, parts: recipeResultParts(result) };
+    return { dataset: result.dataset, parts: recipeResultParts(result) };
   }
 
   async function applyStructuralTransforms(recipe: TransformRecipe) {
@@ -704,12 +687,8 @@ export function usePrepareController({
     setChangeStatus({ kind: "working", action: "transform" });
     try {
       const result = await applyTransformRecipe(recipe, exceptionPolicy);
-      const total = recipeChangeCount(result);
-      await settleChange(result.dataset, total > 0, {
-        message: total === 0
-          ? "La receta no produjo cambios en el dataset."
-          : `Receta aplicada: ${recipeResultParts(result)}.`,
-      }, { kind: "recipe" });
+      const parts = recipeResultParts(result);
+      await settleChange(result.dataset, parts !== "", { message: recipeMessage(parts) }, { kind: "recipe" });
     } catch (error: unknown) {
       setChangeStatus(changeFailureStatus(error));
     }
@@ -749,10 +728,8 @@ export function usePrepareController({
     resetChangeStatus,
     reportExternalChange,
     refreshHistory: () => refreshHistory(),
-    /** What a reusable task saved now would repeat, and what it would not. */
-    cleaning: taskCleaning(steps),
-    unrepeatedChanges: unrepeatedChanges(steps, historyStatus),
     recipeApplied: recipeWasApplied(steps),
+    /** What is in the data, change by change, for the task that repeats it. */
     steps,
     restoreSteps,
     applyDuplicateRemoval: runExclusive(applyDuplicateRemoval),

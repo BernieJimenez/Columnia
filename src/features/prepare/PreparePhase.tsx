@@ -37,7 +37,7 @@ import {
   type SharedActionId,
 } from "./columnFixes";
 import { buildUncorrectedIssues, qualityActionTargetDomId, unfilledNulls, type QualityActionTarget } from "../review/qualityActionPlan";
-import { columnsToRename, type ProposalDecisions, type TaskPlan } from "./taskPlan";
+import { cleaningDecision, columnsToRename, type ProposalDecisions, type TaskPlan } from "./taskPlan";
 import "./prepare.css";
 
 import { plural } from "../../plural";
@@ -79,7 +79,7 @@ interface PreparePhaseProps {
   onCapOutliers?: () => void;
   onDropOutliers?: () => void;
   onEnableRowAudit: () => void;
-  onApplyRecommended: (options: SafeCorrectionOptions, decisions?: ProposalDecisions) => void;
+  onApplyRecommended: (options: SafeCorrectionOptions, decisions: ProposalDecisions) => void;
   onNormalizeText: (columns: string[], removeAccents: boolean) => void;
   onApplyTransforms: (recipe: TransformRecipe) => void;
   onRecipeDraftChange: (draft: SavedRecipe) => void;
@@ -307,14 +307,15 @@ export function PreparePhase({
 
   /** Fills one column through the engine's imputation with an explicit column list. */
   function fillColumn(fill: ColumnFill) {
-    onApplyRecommended({
+    const options = {
       trimText: false,
       normalizeSentinels: false,
       normalizeColumnNames: false,
       removeDuplicates: false,
       imputeMissing: true,
       imputeColumns: [fill.column],
-    });
+    };
+    onApplyRecommended(options, { cleaning: cleaningDecision(options, []) });
   }
 
   useEffect(() => {

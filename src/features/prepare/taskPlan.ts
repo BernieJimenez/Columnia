@@ -1,8 +1,15 @@
 // What a reusable task brings to Limpiar: the decisions of the proposal, which
 // come already marked, and the recipe, one more change to apply.
-import type { DatasetColumn, SavedRecipe, TaskCleaning, TransformRecipe } from "../../bridge";
+import type {
+  CleaningChange,
+  CleaningDecision,
+  DatasetColumn,
+  SafeCorrectionOptions,
+  SavedRecipe,
+  TaskCleaning,
+  TransformRecipe,
+} from "../../bridge";
 import { plural } from "../../plural";
-import { inspectRecipeSchema } from "./recipeSchema";
 
 export interface TaskPlan {
   name: string;
@@ -11,10 +18,34 @@ export interface TaskPlan {
   recipe: SavedRecipe | null;
 }
 
-/** What goes with the options of «Aplicar»: what was left unchecked and the recipe, if it is checked. */
+/** What goes with the options of «Aplicar»: what a task would repeat of them and the recipe, if it is checked. */
 export interface ProposalDecisions {
-  declined: TaskCleaning["declined"];
+  cleaning: CleaningDecision;
   recipe?: SavedRecipe;
+}
+
+/** The decisions behind the options sent to the engine: columns, never the values to replace. */
+export function cleaningDecision(options: SafeCorrectionOptions, declined: CleaningChange[]): CleaningDecision {
+  const accepted: CleaningDecision["accepted"] = [];
+  const accept = (change: CleaningChange, applied: boolean | undefined, columns: string[] = []) => {
+    if (applied) accepted.push({ change, columns });
+  };
+  const listed = (change: CleaningChange, columns: string[] | undefined) => accept(change, (columns?.length ?? 0) > 0, columns);
+  accept("sentinels", options.normalizeSentinels);
+  accept("trim", options.trimText);
+  listed("variants", options.mergeValues?.map((merge) => merge.column));
+  listed("types", options.castColumns);
+  listed("textNumbers", options.nullifyColumns);
+  listed("dates", options.dateColumns?.map((date) => date.column));
+  accept("duplicates", options.removeDuplicates);
+  accept("impute", options.imputeMissing, options.imputeColumns);
+  if (options.lineAmount) accept("amount", true, [options.lineAmount.quantity, options.lineAmount.price]);
+  return {
+    accepted,
+    declined,
+    dateOrders: options.dateColumns ?? [],
+    normalizeColumnNames: options.normalizeColumnNames,
+  };
 }
 
 /** «Renombra 2 columnas y filtra filas.»: what the recipe will do, before doing it. */
@@ -35,21 +66,8 @@ export function recipeSummary(recipe: TransformRecipe): string {
     recipe.keepColumns !== null && `deja solo ${columns(recipe.keepColumns.length)}`,
     recipe.groupSummary !== null && `resume las filas por ${recipe.groupSummary.groupBy.join(", ")}`,
   ].filter((part): part is string => typeof part === "string");
-  if (parts.length === 0) return "No cambia nada.";
-  const text = parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(", ")} y ${parts.at(-1)}`;
+  const text = new Intl.ListFormat("es").format(parts) || "no cambia nada";
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
-}
-
-/**
- * Why the recipe does not fit these columns, or null. The types may differ from
- * the ones it was written with: only what its operations need counts.
- */
-export function recipeMismatch(recipe: TransformRecipe, dataset: Parameters<typeof inspectRecipeSchema>[1]): string | null {
-  const [issue] = inspectRecipeSchema(recipe, dataset);
-  if (!issue) return null;
-  return issue.kind === "missing"
-    ? `falta la columna «${issue.column}»`
-    : `la columna «${issue.column}» tiene otro tipo de dato`;
 }
 
 /** How «Normalizar nombres» of the engine writes a name. */

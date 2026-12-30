@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { AppliedStep, HistoryState } from "../../bridge";
-import { cleaningDecision, recipeWasApplied, recordSteps, syncSteps, taskCleaning, unrepeatedChanges } from "./appliedSteps";
+import { taskCleaning, unrepeatedChanges } from "../load/taskDraft";
+import { recipeWasApplied, recordSteps, syncSteps } from "./appliedSteps";
 import { EMPTY_HISTORY, ORIGIN_LABEL } from "./prepareModel";
 import { savedDateOrder, savedProposalSelection, type ProposalItem } from "./proposalModel";
-import { columnsToRename, recipeMismatch } from "./taskPlan";
+import { cleaningDecision, columnsToRename } from "./taskPlan";
 
 /** A history whose versions are named by their id; the first is the original. */
 function history(ids: string[], currentIndex = ids.length): HistoryState {
@@ -93,16 +94,7 @@ describe("lo que una tarea repite", () => {
     }
   });
 
-  it("comprueba la receta por lo que necesita, no por el tipo exacto, y cuenta los nombres por normalizar", () => {
-    const recipe = {
-      renames: [], casts: [], dateParses: [], filters: [{ column: "total", operator: "gt" as const, value: "1" }],
-      calculatedColumn: null, findReplace: null, keepColumns: null, splitColumn: null, mergeColumns: null,
-      outlierTreatments: [], groupSummary: null, contactNormalizations: [], textExtractions: [],
-    };
-    const dataset = (columns: { name: string; dataType: string }[]) => ({ fileName: "a.csv", fileSizeBytes: 1, rowCount: 1, columnCount: columns.length, columns, rows: [] });
-    expect(recipeMismatch(recipe, dataset([{ name: "total", dataType: "Int64" }]))).toBeNull();
-    expect(recipeMismatch(recipe, dataset([{ name: "total", dataType: "String" }]))).toBe("la columna «total» tiene otro tipo de dato");
-    expect(recipeMismatch(recipe, dataset([{ name: "otra", dataType: "Int64" }]))).toBe("falta la columna «total»");
+  it("cuenta los nombres por normalizar", () => {
     const names = ["fecha_venta", "Fecha Venta", "año", "2024", "total"].map((name) => ({ name, dataType: "String" }));
     expect(columnsToRename(names)).toBe(3);
   });

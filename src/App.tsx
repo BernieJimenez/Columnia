@@ -135,7 +135,6 @@ import { errorMessage } from "./bridge/errors";
 import { useTopbarHeight } from "./useTopbarHeight";
 import type { SavedReport } from "./features/delivery/DeliveryPhase";
 import type { TaskPlan } from "./features/prepare/taskPlan";
-import { taskCleaningText } from "./features/load/taskText";
 import { useLatest } from "./useLatest";
 
 type HistoryEntryRef = HistoryState["entries"][number];
@@ -197,6 +196,10 @@ const loadDiagnosticsDialog = () => import("./features/diagnostics/DiagnosticsDi
 const ReusableTaskPanel = lazy(async () => {
   const module = await import("./features/load/ReusableTaskPanel");
   return { default: module.ReusableTaskPanel };
+});
+const TaskApplicationReview = lazy(async () => {
+  const module = await import("./features/load/ReusableTaskPanel");
+  return { default: module.TaskApplicationReview };
 });
 
 const ResourceMonitor = lazy(async () => {
@@ -1373,7 +1376,6 @@ export function App() {
         qualityRules: delivery.qualityRules,
         outputFormat: reusableOutputFormat(delivery.exportFormat),
         privacyMode: delivery.privacyMode,
-        ...(prepare.cleaning ? { cleaning: prepare.cleaning } : {}),
         ...(parquetReport ? { reportDesign: parquetReport } : {}),
       }
     : null;
@@ -1719,7 +1721,8 @@ export function App() {
                       blocked={operationBusy}
                       schema={reusableTaskSchema}
                       draft={reusableTaskDraft}
-                      unrepeatedChanges={prepare.unrepeatedChanges}
+                      steps={prepare.steps}
+                      history={prepare.historyStatus}
                       onApply={applyReusableTask}
                       onPrepareImport={prepareReusableTaskImport}
                       pendingTaskId={queuedReusableTask?.id ?? null}
@@ -2027,53 +2030,13 @@ export function App() {
       )}
 
       {reusableTaskApplicationReview && (
-        <ModalDialog
-          role="dialog"
-          labelledBy="reusable-task-apply-title"
-          describedBy="reusable-task-apply-description"
-          onDismiss={dismissReusableTaskApplicationReview}
-        >
-          <p className="eyebrow">Tarea reutilizable</p>
-          <h2 id="reusable-task-apply-title">Revisa la configuración guardada</h2>
-          <p id="reusable-task-apply-description">
-            Se importó el archivo con {reusableTaskApplicationReview.importProfileUsed
-              ? `el perfil de “${reusableTaskApplicationReview.task.name}”`
-              : "la interpretación predeterminada"}.
-            Elige si aplicas los ajustes restantes al espacio de trabajo.
-          </p>
-          <div className="sheet-import-summary">
-            <dl>
-              <div>
-                <dt>Limpieza</dt>
-                <dd>{taskCleaningText(reusableTaskApplicationReview.task)}</dd>
-              </div>
-              <div>
-                <dt>Reglas de calidad</dt>
-                <dd>{reusableTaskApplicationReview.task.qualityRules.length}</dd>
-              </div>
-              <div>
-                <dt>Salida y privacidad</dt>
-                <dd>{reusableTaskApplicationReview.task.outputFormat.toUpperCase()} · {reusableTaskApplicationReview.task.privacyMode}</dd>
-              </div>
-            </dl>
-          </div>
-          {reusableTaskApplicationReview.schemaMismatchConfirmed && (
-            <p className="notice" role="note">
-              Confirmaste un esquema distinto. Las decisiones de conversión ligadas al esquema guardado quedan invalidadas. Revisa las columnas de la receta y las reglas antes de continuar; ninguna transformación se ejecutará ahora.
-            </p>
-          )}
-          <p className="notice" role="note">
-            La receta se cargará como borrador editable y no cambiará filas hasta que la revises y la ejecutes. No se guardaron credenciales ni autorización de sobrescritura.
-          </p>
-          <div className="sheet-dialog__actions">
-            <button type="button" className="secondary-action" onClick={dismissReusableTaskApplicationReview}>
-              Seguir sin esos ajustes
-            </button>
-            <button type="button" className="primary-action" onClick={applyReviewedReusableTask}>
-              Aplicar tarea guardada
-            </button>
-          </div>
-        </ModalDialog>
+        <Suspense fallback={null}>
+          <TaskApplicationReview
+            {...reusableTaskApplicationReview}
+            onApply={applyReviewedReusableTask}
+            onDismiss={dismissReusableTaskApplicationReview}
+          />
+        </Suspense>
       )}
 
       {discardRequest && (

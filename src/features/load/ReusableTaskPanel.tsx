@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
-import type { ReusableTask, ReusableTaskExceptionPolicy, ReusableTaskSchema } from "../../bridge";
+import type { AppliedStep, HistoryState, ReusableTask, ReusableTaskExceptionPolicy, ReusableTaskSchema } from "../../bridge";
 import { busyDescribedBy } from "../../busyReasons";
+import { ModalDialog } from "../../components/ModalDialog";
 import { createReusableTaskExceptionPolicy, exceptionPolicyMatchesSchema } from "./reusableTaskExceptions";
 import { plural } from "../../plural";
-import { taskCleaningParts, taskCleaningText } from "./taskText";
+import { EMPTY_HISTORY } from "../prepare/prepareModel";
+import { taskCleaning, unrepeatedChanges } from "./taskDraft";
 import { useReusableTasks } from "./useReusableTasks";
 
 interface ReusableTaskPanelProps {
@@ -12,8 +14,9 @@ interface ReusableTaskPanelProps {
   blocked: boolean;
   schema: ReusableTaskSchema | null;
   draft: Omit<ReusableTask, "name"> | null;
-  /** Changes in the data that a task cannot repeat. */
-  unrepeatedChanges?: string[];
+  /** The changes made in Limpiar, which a task saved now would repeat. */
+  steps?: AppliedStep[];
+  history?: HistoryState;
   onApply: (task: ReusableTask) => void;
   onPrepareImport?: (taskId: string, task: ReusableTask) => void;
   pendingTaskId?: string | null;
@@ -28,23 +31,95 @@ const PRIVACY_MODE_TEXT: Record<string, string> = {
   hash: "columnas personales seudonimizadas (hash con sal)",
 };
 
+type TaskCleaningSource = Pick<ReusableTask, "cleaning" | "recipe">;
+
+/** «4 cambios de la propuesta» and «la receta «Cierre»», the ones there are. */
+function taskCleaningParts({ cleaning, recipe }: TaskCleaningSource): string[] {
+  const changes = (cleaning?.accepted.length ?? 0) + (cleaning?.normalizeColumnNames ? 1 : 0);
+  return [
+    ...(changes > 0 ? [plural(changes, "cambio de la propuesta", "cambios de la propuesta")] : []),
+    ...(recipe ? [`la receta «${recipe.name}»`] : []),
+  ];
+}
+
+function taskCleaningText(task: TaskCleaningSource): string {
+  return taskCleaningParts(task).join(" y ") || "Sin cambios guardados";
+}
+
+/** After reading a file for a task: what it brings, before preparing anything. */
+export function TaskApplicationReview({ task, importProfileUsed, schemaMismatchConfirmed, onApply, onDismiss }: {
+  task: ReusableTask;
+  importProfileUsed: boolean;
+  schemaMismatchConfirmed: boolean;
+  onApply: () => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <ModalDialog
+      role="dialog"
+      labelledBy="reusable-task-apply-title"
+      describedBy="reusable-task-apply-description"
+      onDismiss={onDismiss}
+    >
+      <p className="eyebrow">Tarea reutilizable</p>
+      <h2 id="reusable-task-apply-title">Revisa la configuración guardada</h2>
+      <p id="reusable-task-apply-description">
+        Se importó el archivo con {importProfileUsed ? `el perfil de “${task.name}”` : "la interpretación predeterminada"}.
+      </p>
+      <div className="sheet-import-summary">
+        <dl>
+          <div>
+            <dt>Limpieza</dt>
+            <dd>{taskCleaningText(task)}</dd>
+          </div>
+          <div>
+            <dt>Reglas de calidad</dt>
+            <dd>{task.qualityRules.length}</dd>
+          </div>
+          <div>
+            <dt>Salida y privacidad</dt>
+            <dd>{task.outputFormat.toUpperCase()} · {PRIVACY_MODE_TEXT[task.privacyMode] ?? "protección desconocida"}</dd>
+          </div>
+        </dl>
+      </div>
+      {schemaMismatchConfirmed && (
+        <p className="notice" role="note">
+          Confirmaste un esquema distinto. Las decisiones de conversión ligadas al esquema guardado quedan invalidadas. Revisa las columnas de la receta y las reglas antes de continuar.
+        </p>
+      )}
+      <p className="notice" role="note">
+        Limpiar traerá los cambios marcados. Tus datos no cambian hasta que pulses «Aplicar».
+      </p>
+      <div className="sheet-dialog__actions">
+        <button type="button" className="secondary-action" onClick={onDismiss}>
+          Seguir sin esos ajustes
+        </button>
+        <button type="button" className="primary-action" onClick={onApply}>
+          Aplicar tarea guardada
+        </button>
+      </div>
+    </ModalDialog>
+  );
+}
+
 /** What the current configuration would leave in a task. */
 function draftContents(draft: Pick<ReusableTask, "cleaning" | "recipe" | "reportDesign">): string {
-  const parts = [
+  return new Intl.ListFormat("es").format([
+    "la lectura",
     ...taskCleaningParts(draft),
     "las reglas",
     "el formato de salida",
     ...(draft.reportDesign ? ["el informe de Power BI"] : []),
-  ];
-  return `${parts.slice(0, -1).join(", ")} y ${parts.at(-1)}`;
+  ]);
 }
 
 export function ReusableTaskPanel({
   connected,
   blocked,
   schema,
-  draft,
-  unrepeatedChanges = [],
+  draft: configuration,
+  steps = [],
+  history = EMPTY_HISTORY,
   onApply,
   onPrepareImport = () => undefined,
   pendingTaskId = null,
@@ -52,6 +127,9 @@ export function ReusableTaskPanel({
   onClearPendingImport = () => undefined,
 }: ReusableTaskPanelProps) {
   const reusableTasks = useReusableTasks({ connected, blocked });
+  const cleaning = taskCleaning(steps);
+  const draft = configuration && cleaning ? { ...configuration, cleaning } : configuration;
+  const unrepeated = unrepeatedChanges(steps, history);
   const [selectedTaskId, setSelectedTaskId] = useState("");
   const [taskName, setTaskName] = useState("");
   const [exceptionPolicyDraft, setExceptionPolicyDraft] = useState<ReusableTaskExceptionPolicy | null>(null);
@@ -453,7 +531,7 @@ export function ReusableTaskPanel({
             {pendingTaskId && (
               <div className="notice notice--success reusable-task-panel__pending" role="status">
                 <span>
-                  La tarea “{pendingTaskName ?? reusableTasks.tasks.find((task) => task.id === pendingTaskId)?.name ?? "guardada"}” se usará en la próxima importación. Limpiar traerá sus cambios marcados y Entregar, sus reglas y su salida. Tus datos no cambian hasta que pulses «Aplicar».
+                  La tarea “{pendingTaskName ?? reusableTasks.tasks.find((task) => task.id === pendingTaskId)?.name ?? "guardada"}” se usará en la próxima importación. Limpiar traerá los cambios marcados. Tus datos no cambian hasta que pulses «Aplicar».
                 </span>
                 <button type="button" className="inline-action" onClick={onClearPendingImport} disabled={blocked} aria-describedby={busyDescribedBy(blocked)}>
                   Quitar
@@ -489,12 +567,12 @@ export function ReusableTaskPanel({
               </div>
               <small id="reusable-task-name-help">
                 {draft
-                  ? `Se guardan la lectura, ${draftContents(draft)}.`
+                  ? `Se guardan ${draftContents(draft)}.`
                   : "Para guardar una tarea, carga antes un archivo."}
               </small>
-              {draft && unrepeatedChanges.length > 0 && (
+              {draft && unrepeated.length > 0 && (
                 <small>
-                  {unrepeatedChanges.length === 1 ? "Este cambio no se repetirá" : "Estos cambios no se repetirán"}: {unrepeatedChanges.map((change) => `«${change}»`).join(", ")}.
+                  {unrepeated.length === 1 ? "Este cambio no se repetirá" : "Estos cambios no se repetirán"}: {unrepeated.map((change) => `«${change}»`).join(", ")}.
                 </small>
               )}
             </form>

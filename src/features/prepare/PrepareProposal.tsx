@@ -29,7 +29,7 @@ import {
   type ProposalItemId,
   type ProposalSelection,
 } from "./proposalModel";
-import { recipeSummary, type ProposalDecisions, type TaskPlan } from "./taskPlan";
+import { cleaningDecision, recipeSummary, type ProposalDecisions, type TaskPlan } from "./taskPlan";
 
 export interface ProposalResult {
   before: DatasetProfile;
@@ -228,7 +228,7 @@ export function PrepareProposal({
   /** Sends what is checked and, for a task that repeats it, what was left unchecked. */
   function apply(options: SafeCorrectionOptions) {
     onApply(options, {
-      declined: items.filter((item) => !selection[item.id]).map((item) => item.id),
+      cleaning: cleaningDecision(options, items.filter((item) => !selection[item.id]).map((item) => item.id)),
       ...(recipe && recipeChecked ? { recipe } : {}),
     });
   }
