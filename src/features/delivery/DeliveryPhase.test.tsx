@@ -355,7 +355,7 @@ describe("límites de Excel (RV19)", () => {
     selectFormat("excel");
 
     const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("Este dataset no cabe en Excel.");
+    expect(alert).toHaveTextContent("Este archivo no cabe en Excel.");
     expect(alert).toHaveTextContent("notas: hay celdas de más de 32,767 caracteres");
     expect(screen.getByRole("button", { name: "Exportar Excel" })).toHaveAttribute("aria-disabled", "true");
 
@@ -494,7 +494,7 @@ describe("señales de datos personales en Entregar", () => {
     const design: ReportDesign = { template: "summary", metric: { kind: "rows" }, date: null, categories: ["estado"], otherMetrics: [], tableColumns: ["estado"], title: null, palette: "green" };
     vi.spyOn(bridge, "getReportPreview").mockResolvedValue({
       design, width: 1280, height: 720, visuals: [], unavailable: null, checks: [], leftOut: [], locale: "es-ES",
-      options: { measures: [], dates: [], categories: ["estado"], textDates: [], textNumbers: [], palettes: [] },
+      options: { measures: [], metrics: [], dates: [], categories: ["estado"], textDates: [], textNumbers: [], palettes: [] },
     });
     const openCopy = vi.spyOn(bridge, "openLastExportInPowerBi").mockResolvedValue(false);
     const create = vi.spyOn(bridge, "createPowerBiReport").mockResolvedValue({ folderName: "ventas-informe", fileName: "ventas.pbit", opened: true });
@@ -1912,7 +1912,7 @@ describe("DeliveryPhase", () => {
       cancellation: "available",
     };
     render(<DeliveryHarness onExport={vi.fn()} exportState={loading} onCancelExport={onCancelExport} />);
-    expect(screen.getByRole("heading", { name: "Exportando dataset" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Exportando datos" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
     expect(onCancelExport).toHaveBeenCalledOnce();
 
@@ -1996,13 +1996,13 @@ describe("DeliveryPhase", () => {
     cleanup();
     render(<DeliveryHarness onExport={vi.fn()} exportState={{ kind: "cancelled" }} />);
     expect(getStateStatus()).toHaveTextContent("Exportación cancelada");
-    expect(getStateStatus()).toHaveTextContent("dataset preparado sigue disponible");
+    expect(getStateStatus()).toHaveTextContent("datos preparados siguen disponibles");
 
     cleanup();
     render(<DeliveryHarness onExport={vi.fn()} exportState={{ kind: "error", message: "disco lleno" }} />);
     expect(screen.getByRole("alert")).toHaveTextContent("No se pudo crear la copia");
     expect(screen.getByRole("alert")).toHaveTextContent("disco lleno");
-    expect(screen.getByRole("alert")).toHaveTextContent("dataset preparado sigue disponible");
+    expect(screen.getByRole("alert")).toHaveTextContent("datos preparados siguen disponibles");
 
     cleanup();
     render(<DeliveryHarness onExport={vi.fn()} exportState={{

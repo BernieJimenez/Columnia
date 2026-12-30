@@ -99,11 +99,11 @@ fn describe_repeated_delivery(record: &DeliveryRecord) -> String {
         .unwrap_or_else(|_| "una entrega anterior".to_owned());
     match record.status {
         DeliveryStatus::Committed => format!(
-            "Este mismo dataset ya se añadió a esta tabla ({when}). Si lo entregas otra vez, sus {} filas quedarán duplicadas.\n\n¿Añadirlo de nuevo?",
+            "Estos mismos datos ya se añadieron a esta tabla ({when}). Si los entregas otra vez, sus {} filas quedarán duplicadas.\n\n¿Añadirlos de nuevo?",
             record.rows
         ),
         DeliveryStatus::Uncertain => format!(
-            "Una entrega anterior de este mismo dataset a esta tabla ({when}) no confirmó si se guardó. Revisa la tabla: si se guardó, sus {} filas quedarán duplicadas.\n\n¿Añadirlo de nuevo?",
+            "Una entrega anterior de estos mismos datos a esta tabla ({when}) no confirmó si se guardó. Revisa la tabla: si se guardó, sus {} filas quedarán duplicadas.\n\n¿Añadirlos de nuevo?",
             record.rows
         ),
     }
@@ -322,7 +322,7 @@ fn describe_remote_target(target: &DatabaseTarget) -> String {
         DatabaseTablePolicy::Replace => "reemplazar la tabla",
     };
     format!(
-        "Columnia se conectará a {} en {} y podrá escribir en la tabla {} ({policy}). Los datos del dataset activo saldrán de este equipo.\n\n{}\n\n¿Confirmas este destino?",
+        "Columnia se conectará a {} en {} y podrá escribir en la tabla {} ({policy}). Los datos del archivo abierto saldrán de este equipo.\n\n{}\n\n¿Confirmas este destino?",
         target.kind.label(),
         server,
         qualified_table(target),
@@ -1141,7 +1141,10 @@ where
         source_format,
         |values| {
             if values.len() != columns.len() {
-                return Err("El ancho de la fuente cambió durante el preflight remoto.".to_owned());
+                return Err(
+                    "El ancho de la fuente cambió durante la comprobación previa del destino."
+                        .to_owned(),
+                );
             }
             for (index, (column, value)) in columns.iter_mut().zip(values.iter()).enumerate() {
                 match value {
@@ -1172,7 +1175,7 @@ where
     ensure_not_cancelled(&is_cancelled)?;
     if row_count != expected_row_count {
         return Err(
-            "El conteo de filas cambió durante el preflight remoto; vuelve a revisar el dataset."
+            "El conteo de filas cambió durante la comprobación previa del destino; vuelve a revisar los datos."
                 .to_owned(),
         );
     }
@@ -1185,7 +1188,10 @@ where
         .map(|column| column.name.as_str())
         .collect::<Vec<_>>();
     if !same_streamed_names(&expected_names, &actual_names) {
-        return Err("El esquema source-backed cambió durante el preflight remoto.".to_owned());
+        return Err(
+            "Las columnas del archivo grande cambiaron durante la comprobación previa del destino."
+                .to_owned(),
+        );
     }
     Ok(columns)
 }
@@ -1362,7 +1368,7 @@ fn assess_remote_export(
             "blocking",
             "type",
             None,
-            "El dataset no contiene columnas para entregar.".to_owned(),
+            "El archivo no contiene columnas para entregar.".to_owned(),
         );
     }
     for issue in column_name_issues(target.kind, input_columns) {
@@ -1725,7 +1731,7 @@ where
         .map(|name| quote_identifier(name, target.kind))
         .collect::<Vec<_>>();
     if columns.is_empty() {
-        return Err("No se puede entregar un dataset sin columnas.".to_owned());
+        return Err("No se puede entregar un archivo sin columnas.".to_owned());
     }
 
     report("Preparando tabla remota", 10);
@@ -1803,7 +1809,7 @@ where
     validate_database_target(target)?;
     ensure_not_cancelled(&is_cancelled)?;
     if schema.width() == 0 {
-        return Err("No se puede entregar un dataset sin columnas.".to_owned());
+        return Err("No se puede entregar un archivo sin columnas.".to_owned());
     }
     let input_columns = input_shape_from_source(
         source_path,
@@ -1866,7 +1872,7 @@ where
                 ensure_not_cancelled(&is_cancelled)?;
                 if values.len() != schema.width() {
                     return Err(
-                        "La transmisión source-backed devolvió un ancho inesperado para ODBC."
+                        "La lectura del archivo grande devolvió un número de columnas inesperado para ODBC."
                             .to_owned(),
                     );
                 }
@@ -1916,13 +1922,13 @@ where
             .collect::<Vec<_>>();
         if !same_streamed_names(&expected_names, &actual_names) {
             return Err(
-                "La transmisión source-backed devolvió columnas distintas al esquema ODBC."
+                "La lectura del archivo grande devolvió columnas distintas al esquema ODBC."
                     .to_owned(),
             );
         }
         if rows_written != row_count {
             return Err(
-                "El conteo del dataset source-backed cambió durante la entrega ODBC.".to_owned(),
+                "El número de filas del archivo grande cambió durante la entrega ODBC.".to_owned(),
             );
         }
         ensure_not_cancelled(&is_cancelled)?;
@@ -3985,7 +3991,7 @@ mod tests {
             recorded_at: "2026-09-25T10:00:00+00:00".to_owned(),
         };
         let committed = describe_repeated_delivery(&record(DeliveryStatus::Committed));
-        assert!(committed.contains("ya se añadió"));
+        assert!(committed.contains("ya se añadieron"));
         assert!(committed.contains("1250 filas quedarán duplicadas"));
         let uncertain = describe_repeated_delivery(&record(DeliveryStatus::Uncertain));
         assert!(uncertain.contains("no confirmó si se guardó"));

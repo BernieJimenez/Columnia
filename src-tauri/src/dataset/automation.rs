@@ -103,9 +103,9 @@ pub(super) fn export_source_backed_for_automation(
     recipe: Option<&StoredTransformRecipe>,
 ) -> Result<ExportResult, String> {
     let (source_path, source_format) = current_duckdb_file_source(dataset)
-        .ok_or_else(|| "La fuente source-backed ya no está disponible para exportar.".to_owned())?;
+        .ok_or_else(|| "El archivo grande ya no está disponible para exportar.".to_owned())?;
     let expected_file_size = fs::metadata(&source_path)
-        .map_err(|error| format!("No se pudo verificar la fuente source-backed: {error}"))?
+        .map_err(|error| format!("No se pudo verificar el archivo grande: {error}"))?
         .len();
     let row_count = dataset.row_count;
     match format {
@@ -240,7 +240,7 @@ pub(crate) fn evaluate_source_backed_quality_rules_for_automation(
 ) -> Result<QualityValidationResult, String> {
     let (dataset, _) = load_source_backed_dataset_for_automation(input, sheet_name, header_mode)?;
     let (source_path, source_format) = current_duckdb_file_source(&dataset)
-        .ok_or_else(|| "La fuente source-backed ya no está disponible para validar.".to_owned())?;
+        .ok_or_else(|| "El archivo grande ya no está disponible para validar.".to_owned())?;
     let (source_path, expected_file_size, _) = validate_dataset_file(&source_path)?;
     evaluate_source_quality_rules_with_cancel(
         &source_path,

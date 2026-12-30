@@ -220,7 +220,7 @@ const TABLE_POLICIES: ReadonlyArray<{ policy: DatabaseTargetDraft["tablePolicy"]
 
 function summarizeQualityRule(rule: QualityRule): string {
   const columns = rule.kind === "schema_contract" || rule.kind === "row_count"
-    ? "Dataset"
+    ? "Todo el archivo"
     : rule.columns?.length
       ? rule.columns.join(", ")
       : rule.column;
@@ -1241,7 +1241,7 @@ export function DeliveryPhase({
                     const guidance = QUALITY_ISSUE_GUIDANCE[result.kind];
                     return (
                       <li key={index}>
-                        <strong>{guidance.title} · {result.column === QUALITY_DATASET_COLUMN ? "Dataset" : result.column}</strong>
+                        <strong>{guidance.title} · {result.column === QUALITY_DATASET_COLUMN ? "Todo el archivo" : result.column}</strong>
                         <span>
                           {plural(result.invalidCount, "incumplimiento", "incumplimientos")} entre {plural(result.checkedCount, "elemento evaluado", "elementos evaluados")}
                           {" "}({formatPercent(result.invalidPct, 1)}). {guidance.nextStep}
@@ -1304,7 +1304,7 @@ export function DeliveryPhase({
           )}
           {exceedsExcel && (
             <div className="notice notice--warning" role="alert">
-              <p><strong>Este dataset no cabe en Excel.</strong> CSV y Parquet lo conservan entero.</p>
+              <p><strong>Este archivo no cabe en Excel.</strong> CSV y Parquet lo conservan entero.</p>
               <ul>{excelLimitIssues.map((issue) => <li key={issue}>{issue}</li>)}</ul>
               <button type="button" className="secondary-action" disabled={busy} onClick={() => changeExportFormat("csv")}>
                 Exportar como CSV
@@ -1434,7 +1434,7 @@ export function DeliveryPhase({
                   <p className="notice" role="status">
                     {databasePreflightCancellationPending
                       ? "Esperando que termine el análisis…"
-                      : "Analizando el dataset y el esquema del destino. No se han escrito datos."}
+                      : "Analizando los datos y las columnas del destino. No se han escrito datos."}
                   </p>
                   <button
                     className="secondary-action"
@@ -1663,7 +1663,7 @@ export function DeliveryPhase({
         )}
         {exportState.kind === "cancelled" && (
           <div className="notice" role="status">
-            <strong>Exportación cancelada.</strong> No se publicó una salida; el dataset preparado sigue disponible para reintentar.
+            <strong>Exportación cancelada.</strong> No se publicó una salida; los datos preparados siguen disponibles para reintentar.
           </div>
         )}
         {exportState.kind === "error" && (
@@ -1676,7 +1676,7 @@ export function DeliveryPhase({
             ) : (
               <>
                 <strong>No se pudo crear la copia.</strong> {exportState.message}
-                <p>El dataset preparado sigue disponible. Revisa el destino e inténtalo de nuevo.</p>
+                <p>Los datos preparados siguen disponibles. Revisa el destino e inténtalo de nuevo.</p>
               </>
             )}
           </div>

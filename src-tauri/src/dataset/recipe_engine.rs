@@ -478,10 +478,9 @@ fn lazy_summary_validation_column(
 ) -> Result<Column, String> {
     if let Some(validation) = validation {
         let effective_name = remapped_name(name, renames);
-        return validation
-            .column(effective_name)
-            .cloned()
-            .map_err(|_| format!("La columna '{effective_name}' no existe en el preflight."));
+        return validation.column(effective_name).cloned().map_err(|_| {
+            format!("La columna '{effective_name}' no existe en la comprobación previa.")
+        });
     }
     lazy_summary_column(source, name, renames, casts)
 }
@@ -1721,7 +1720,7 @@ pub(super) fn apply_lazy_recipe_to_frame(
         (None, None)
     };
 
-    let candidate = collect_lazy_frame_streaming(plan, "No se pudo ejecutar la receta lazy")
+    let candidate = collect_lazy_frame_streaming(plan, "No se pudo ejecutar la receta")
         .map_err(explain_invalid_recipe_date)?;
     if let Some(aggregations) = &summary_aggregations {
         for (name, output, operation) in aggregations {

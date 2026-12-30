@@ -13,9 +13,9 @@ pub(super) struct CurrentComparisonSide {
 pub(super) fn current_comparison_side(app: &AppHandle) -> Result<CurrentComparisonSide, String> {
     let state = app.state::<DatasetState>();
     let current = state.current.lock_recovering();
-    let dataset = current.as_ref().ok_or_else(|| {
-        "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-    })?;
+    let dataset = current
+        .as_ref()
+        .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
     let snapshot = current_history_parquet_snapshot(dataset).map(|(path, _, _)| path);
     let source = current_duckdb_file_source(dataset).and_then(|(path, _)| {
         dataset_extension(&path)
@@ -130,7 +130,7 @@ pub(super) async fn compare_dataset_impl(
         .dialog()
         .file()
         .add_filter(
-            "Datasets compatibles",
+            "Archivos compatibles",
             &[
                 "csv", "tsv", "txt", "json", "jsonl", "ndjson", "parquet", "xlsx", "xls", "xlsb",
                 "ods",

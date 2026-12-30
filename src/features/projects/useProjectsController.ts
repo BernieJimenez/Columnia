@@ -265,7 +265,7 @@ export function useProjectsController({
       return;
     }
     if (!hasDataset) {
-      setOperation({ kind: "error", message: "Carga un dataset antes de guardar un proyecto." });
+      setOperation({ kind: "error", message: "Abre un archivo antes de guardar un proyecto." });
       return;
     }
     setSaveCancellationPending(false);
@@ -513,7 +513,7 @@ export function useProjectsController({
             setActiveProject(null);
             onActiveProjectDeleted?.();
           }
-          setOperation({ kind: "success", message: `Proyecto “${target.name}” eliminado. El dataset abierto se conserva.` });
+          setOperation({ kind: "success", message: `Proyecto “${target.name}” eliminado. El archivo abierto se conserva.` });
           await refresh();
         } catch (error: unknown) {
           setDeletion({ kind: "idle" });

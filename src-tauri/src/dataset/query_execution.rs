@@ -493,7 +493,7 @@ pub(super) fn local_predicate_matches(
         .column(&predicate.column)
         .map_err(|_| {
             format!(
-                "La columna '{}' no existe en el dataset activo.",
+                "La columna '{}' no existe en el archivo abierto.",
                 predicate.column
             )
         })?
@@ -606,7 +606,7 @@ impl LocalAggregateState {
         if let Some(name) = column {
             frame
                 .column(name)
-                .map_err(|_| format!("La columna '{name}' no existe en el dataset activo."))?;
+                .map_err(|_| format!("La columna '{name}' no existe en el archivo abierto."))?;
         }
         Ok(Some(Self {
             function: *function,
@@ -630,7 +630,7 @@ impl LocalAggregateState {
                     frame
                         .column(name)
                         .map_err(|_| {
-                            format!("La columna '{name}' no existe en el dataset activo.")
+                            format!("La columna '{name}' no existe en el archivo abierto.")
                         })?
                         .get(row_index)
                         .map_err(|error| format!("No se pudo leer la agregación local: {error}"))?
@@ -653,7 +653,9 @@ impl LocalAggregateState {
         let Some(value) = preview_value(
             frame
                 .column(column_name)
-                .map_err(|_| format!("La columna '{column_name}' no existe en el dataset activo."))?
+                .map_err(|_| {
+                    format!("La columna '{column_name}' no existe en el archivo abierto.")
+                })?
                 .get(row_index)
                 .map_err(|error| format!("No se pudo leer la agregación local: {error}"))?,
         ) else {
@@ -825,10 +827,9 @@ where
             groups
                 .iter()
                 .map(|name| {
-                    frame
-                        .column(name)
-                        .map(|_| name.clone())
-                        .map_err(|_| format!("La columna '{name}' no existe en el dataset activo."))
+                    frame.column(name).map(|_| name.clone()).map_err(|_| {
+                        format!("La columna '{name}' no existe en el archivo abierto.")
+                    })
                 })
                 .collect::<Result<Vec<_>, _>>()
         })
@@ -991,7 +992,7 @@ pub(super) fn local_query_columns(
                     name: output_name.clone(),
                     data_type: column.dtype().to_string(),
                 })
-                .map_err(|_| format!("La columna '{name}' no existe en el dataset activo.")),
+                .map_err(|_| format!("La columna '{name}' no existe en el archivo abierto.")),
             LocalProjection::Aggregate {
                 function,
                 column,
@@ -1118,7 +1119,7 @@ where
         let block = read_parquet_query_block(path, start, length)?;
         if block.height() != length {
             return Err(format!(
-                "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} el snapshot Parquet no corresponde con el dataset (se esperaban {length} filas en el bloque y se obtuvieron {}).",
+                "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} la copia de trabajo no corresponde con el archivo (se esperaban {length} filas en el bloque y se obtuvieron {}).",
                 block.height()
             ));
         }
@@ -1127,7 +1128,7 @@ where
     let trailing_block = read_parquet_query_block(path, row_count, 1)?;
     if trailing_block.height() != 0 {
         return Err(format!(
-            "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} el snapshot Parquet contiene más filas que las registradas."
+            "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} la copia de trabajo contiene más filas que las registradas."
         ));
     }
     Ok(())
@@ -1157,7 +1158,7 @@ where
                         Ok((start, block))
                     } else {
                         Err(format!(
-                            "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} el snapshot Parquet no corresponde con el dataset (se esperaban {length} filas en el bloque y se obtuvieron {}).",
+                            "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} la copia de trabajo no corresponde con el archivo (se esperaban {length} filas en el bloque y se obtuvieron {}).",
                             block.height()
                         ))
                     }
@@ -1178,7 +1179,7 @@ where
     let trailing_block = read_parquet_query_block(path, row_count, 1)?;
     if trailing_block.height() != 0 {
         return Err(format!(
-            "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} el snapshot Parquet contiene más filas que las registradas."
+            "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} la copia de trabajo contiene más filas que las registradas."
         ));
     }
     Ok(())
@@ -1261,7 +1262,7 @@ where
         let trailing_block = read_parquet_columns_block(path, column_names, row_count, 1)?;
         if trailing_block.height() != 0 {
             return Err(
-                "El snapshot Parquet contiene más filas que las registradas para las columnas del perfil."
+                "La copia de trabajo contiene más filas que las registradas para las columnas del perfil."
                     .to_owned(),
             );
         }
@@ -1293,7 +1294,7 @@ where
         let block = read_parquet_query_block_with_cancel(path, start, length, is_cancelled)?;
         if block.height() != length {
             return Err(format!(
-                "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} el snapshot Parquet no corresponde con el dataset (se esperaban {length} filas en el bloque y se obtuvieron {}).",
+                "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} la copia de trabajo no corresponde con el archivo (se esperaban {length} filas en el bloque y se obtuvieron {}).",
                 block.height()
             ));
         }
@@ -1304,7 +1305,7 @@ where
     let trailing_block = read_parquet_query_block_with_cancel(path, row_count, 1, is_cancelled)?;
     if trailing_block.height() != 0 {
         return Err(format!(
-            "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} el snapshot Parquet contiene más filas que las registradas."
+            "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} la copia de trabajo contiene más filas que las registradas."
         ));
     }
     ensure_not_cancelled(is_cancelled())
@@ -1364,7 +1365,7 @@ where
     let trailing_block = read_parquet_columns_block(path, column_names, row_count, 1)?;
     if trailing_block.height() != 0 {
         return Err(
-            "El snapshot Parquet contiene más filas que las registradas para las columnas del perfil."
+            "La copia de trabajo contiene más filas que las registradas para las columnas del perfil."
                 .to_owned(),
         );
     }
@@ -1427,7 +1428,7 @@ where
     let trailing_block = read_parquet_column_block(path, column_name, row_count, 1)?;
     if trailing_block.height() != 0 {
         return Err(format!(
-            "El snapshot Parquet contiene más filas que las registradas para la columna '{column_name}'."
+            "La copia de trabajo contiene más filas que las registradas para la columna '{column_name}'."
         ));
     }
     Ok(())
@@ -1436,23 +1437,30 @@ where
 pub(super) fn parquet_row_count(path: &Path) -> Result<usize, String> {
     let result = collect_lazy_frame_streaming(
         parquet_scan(path)?.select([len().alias("__row_count")]),
-        "No se pudo contar el snapshot Parquet",
+        "No se pudo contar la copia de trabajo",
     )?;
     let value = result
         .column("__row_count")
-        .map_err(|error| format!("No se pudo leer el conteo del snapshot Parquet: {error}"))?
+        .map_err(|error| {
+            format!("No se pudo leer el número de filas de la copia de trabajo: {error}")
+        })?
         .get(0)
-        .map_err(|error| format!("No se pudo leer el conteo del snapshot Parquet: {error}"))?;
+        .map_err(|error| {
+            format!("No se pudo leer el número de filas de la copia de trabajo: {error}")
+        })?;
     match value {
         AnyValue::UInt8(value) => Ok(value.into()),
         AnyValue::UInt16(value) => Ok(value.into()),
         AnyValue::UInt32(value) => Ok(value as usize),
-        AnyValue::UInt64(value) => usize::try_from(value)
-            .map_err(|_| "El conteo del snapshot Parquet excede la capacidad local.".to_owned()),
-        AnyValue::UInt128(value) => usize::try_from(value)
-            .map_err(|_| "El conteo del snapshot Parquet excede la capacidad local.".to_owned()),
+        AnyValue::UInt64(value) => usize::try_from(value).map_err(|_| {
+            "El número de filas de la copia de trabajo excede la capacidad local.".to_owned()
+        }),
+        AnyValue::UInt128(value) => usize::try_from(value).map_err(|_| {
+            "El número de filas de la copia de trabajo excede la capacidad local.".to_owned()
+        }),
         _ => Err(
-            "El motor devolvió un tipo inesperado para el conteo del snapshot Parquet.".to_owned(),
+            "El motor devolvió un tipo inesperado para el número de filas de la copia de trabajo."
+                .to_owned(),
         ),
     }
 }
@@ -1599,7 +1607,7 @@ where
         let block = read_parquet_query_block_with_cancel(path, start, length, is_cancelled)?;
         if block.height() != length {
             return Err(format!(
-                "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} su número de filas no coincide con el dataset activo."
+                "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} su número de filas no coincide con el archivo abierto."
             ));
         }
         block_counts.push(local_query_block_match_count_with_cancel(
@@ -1613,7 +1621,7 @@ where
     let trailing_block = read_parquet_query_block_with_cancel(path, row_count, 1, is_cancelled)?;
     if trailing_block.height() != 0 {
         return Err(format!(
-            "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} su número de filas no coincide con el dataset activo."
+            "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} su número de filas no coincide con el archivo abierto."
         ));
     }
 
@@ -1658,7 +1666,7 @@ where
             let block = read_parquet_query_block_with_cancel(path, start, length, is_cancelled)?;
             if block.height() != length {
                 return Err(format!(
-                    "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} su número de filas no coincide con el dataset activo."
+                    "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} su número de filas no coincide con el archivo abierto."
                 ));
             }
             aggregate_local_query_into_execution_with_cancel(
@@ -1721,7 +1729,7 @@ where
         let block = read_parquet_query_block_with_cancel(path, start, length, is_cancelled)?;
         if block.height() != length {
             return Err(format!(
-                "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} su número de filas no coincide con el dataset activo."
+                "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} su número de filas no coincide con el archivo abierto."
             ));
         }
         let block_rows = local_query_block_rows_with_cancel(

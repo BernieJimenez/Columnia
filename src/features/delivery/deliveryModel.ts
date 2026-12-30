@@ -171,7 +171,7 @@ export const DELIVERY_DESTINATIONS: readonly DeliveryDestinationOption[] = [
       { format: "json", label: "JSON", description: "Una lista de objetos, para aplicaciones y APIs." },
       { format: "sqlite", label: "SQLite", description: "Una base de datos completa en un solo archivo." },
       { format: "sql", label: "SQL portable", description: "CREATE TABLE e INSERT en SQL estándar, para PostgreSQL o SQLite." },
-      { format: "bundle", label: "Paquete Columnia (.zip)", description: "Un ZIP con el dataset, su diccionario de columnas y el resumen de calidad." },
+      { format: "bundle", label: "Paquete Columnia (.zip)", description: "Un ZIP con los datos, su diccionario de columnas y el resumen de calidad." },
     ],
   },
   {
@@ -497,7 +497,7 @@ export function validateQualityRuleDraft(
       return `${label}: selecciona una columna existente.`;
     }
     if ((isDatasetRule || isSchemaRule) && rule.column !== QUALITY_DATASET_COLUMN) {
-      return `${label}: ${isSchemaRule ? "el esquema" : "la comprobación de filas"} debe usar el dataset completo.`;
+      return `${label}: ${isSchemaRule ? "el esquema" : "la comprobación de filas"} debe usar todos los datos.`;
     }
 
     if (isReferentialRule) {

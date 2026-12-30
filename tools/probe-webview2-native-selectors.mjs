@@ -942,7 +942,7 @@ async function openEveryMoreEntry(page) {
   const opened = [];
   const visible = (locator) => locator.waitFor({ state: "visible", timeout: probeTimeoutMs });
   await openFromMore(page, "Datos y análisis");
-  await visible(page.locator('.table-region[aria-label="Vista previa del dataset"]'));
+  await visible(page.locator('.table-region[aria-label="Vista previa del archivo"]'));
   // A small file has one page and nothing to turn.
   const next = page.getByRole("button", { name: "Siguiente" });
   if (await next.isVisible() && await next.isEnabled()) {

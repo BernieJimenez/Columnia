@@ -130,7 +130,7 @@ describe("ReusableTaskPanel", () => {
 
     expect(await screen.findByText(/1 decisión sobre valores que no se pueden convertir/)).toBeInTheDocument();
     expect(screen.getByText(/La decisión se guarda con la tarea/)).toBeInTheDocument();
-    const apply = screen.getByRole("button", { name: "Aplicar al dataset actual" });
+    const apply = screen.getByRole("button", { name: "Aplicar al archivo actual" });
     await waitFor(() => expect(apply).not.toHaveAttribute("aria-disabled"));
     fireEvent.click(apply);
     await waitFor(() => expect(onApply).toHaveBeenCalledWith(taskWithConversionPolicy));
@@ -154,7 +154,7 @@ describe("ReusableTaskPanel", () => {
 
     expect(await screen.findByRole("status")).toHaveTextContent("El esquema es compatible");
     fireEvent.change(screen.getByLabelText("Valores no interpretables en id"), { target: { value: "excludeRow" } });
-    fireEvent.click(screen.getByRole("button", { name: "Aplicar al dataset actual" }));
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar al archivo actual" }));
 
     await waitFor(() => expect(bridge.saveReusableTask).toHaveBeenCalledWith(
       taskSummary.id,
@@ -189,7 +189,7 @@ describe("ReusableTaskPanel", () => {
     fireEvent.click(screen.getByText("Reutilizar una tarea"));
 
     fireEvent.change(screen.getByLabelText("Tarea guardada"), { target: { value: taskSummary.id } });
-    const apply = screen.getByRole("button", { name: "Aplicar al dataset actual" });
+    const apply = screen.getByRole("button", { name: "Aplicar al archivo actual" });
     expect(apply).toHaveAttribute("aria-disabled", "true");
 
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("El esquema es compatible"));
@@ -228,7 +228,7 @@ describe("ReusableTaskPanel", () => {
     expect(mismatch).toHaveTextContent("Falta la columna “id”.");
     expect(mismatch).toHaveTextContent("“amount” cambió de Float64 a String.");
     expect(mismatch).toHaveTextContent("Cambió el orden de las columnas.");
-    expect(screen.getByRole("button", { name: "Aplicar al dataset actual" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("button", { name: "Aplicar al archivo actual" })).toHaveAttribute("aria-disabled", "true");
     expect(onApply).not.toHaveBeenCalled();
   });
 
@@ -287,7 +287,7 @@ describe("ReusableTaskPanel", () => {
     expect(await screen.findByText("El esquema es compatible. Puedes aplicar la configuración guardada."))
       .toBeInTheDocument();
     expect(bridge.checkReusableTaskSchema).toHaveBeenCalledWith("task-2", schema);
-    const apply = screen.getByRole("button", { name: "Aplicar al dataset actual" });
+    const apply = screen.getByRole("button", { name: "Aplicar al archivo actual" });
     expect(apply).not.toHaveAttribute("aria-disabled");
     fireEvent.click(apply);
     await waitFor(() => expect(onApply).toHaveBeenCalledWith({ ...draft, name: "Cierre semanal" }));
@@ -412,7 +412,7 @@ describe("ReusableTaskPanel", () => {
     await waitFor(() => expect(bridge.listReusableTasks).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByText("Reutilizar una tarea"));
     fireEvent.change(screen.getByLabelText("Tarea guardada"), { target: { value: taskSummary.id } });
-    const apply = await screen.findByRole("button", { name: "Aplicar al dataset actual" });
+    const apply = await screen.findByRole("button", { name: "Aplicar al archivo actual" });
     await waitFor(() => expect(apply).not.toHaveAttribute("aria-disabled"));
     rerender(
       <ReusableTaskPanel connected blocked schema={schema} draft={draft} onApply={onApply} onPrepareImport={onPrepareImport} />,

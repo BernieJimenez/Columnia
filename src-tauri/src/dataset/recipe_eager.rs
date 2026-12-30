@@ -137,7 +137,7 @@ pub(super) fn strict_f64_values<'a>(
 pub(super) fn recipe_column<'a>(frame: &'a DataFrame, name: &str) -> Result<&'a Column, String> {
     frame
         .column(name)
-        .map_err(|_| format!("La columna '{name}' no existe en el dataset activo."))
+        .map_err(|_| format!("La columna '{name}' no existe en el archivo abierto."))
 }
 
 pub(super) fn strict_cast_column(

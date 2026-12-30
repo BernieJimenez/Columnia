@@ -7,6 +7,7 @@ import type {
   DatasetPreview,
   DatasetProfile,
   DateColumnPlan,
+  LineAmount,
   SafeCorrectionOptions,
   SafeCorrectionsPreview,
   ValueMerge,
@@ -15,7 +16,7 @@ import { formatDecimal } from "../../format";
 import { isNumericType, isTextType } from "../../dataTypes";
 import { ROW_AUDIT_COLUMN } from "../../rowAudit";
 
-export type ProposalItemId = "sentinels" | "trim" | "variants" | "types" | "textNumbers" | "dates" | "duplicates" | "impute";
+export type ProposalItemId = "sentinels" | "trim" | "variants" | "types" | "textNumbers" | "dates" | "duplicates" | "impute" | "amount";
 
 export type DateOrder = DateColumnPlan["order"];
 
@@ -55,6 +56,20 @@ export interface ProposalItem {
   dateColumns?: ProposalDateColumn[];
   /** Only for "variants": the exact replacements sent to the engine. */
   merges?: ValueMerge[];
+  /** Why it comes unchecked although it is offered; the person decides. */
+  optIn?: string;
+  /** Only for "amount": what is sent to the engine. */
+  lineAmount?: LineAmount;
+  /** Only for "amount": the changes that must type its columns first. */
+  needs?: ColumnConversion[];
+}
+
+/** A column that is a number only if the change `via` types it. */
+interface ColumnConversion {
+  column: string;
+  via: "types" | "textNumbers";
+  /** It also needs its «sin dato» markers converted. */
+  sentinels: boolean;
 }
 
 export type ProposalSelection = Record<ProposalItemId, boolean>;
@@ -72,17 +87,108 @@ function plural(count: number, one: string, many: string): string {
   return `${count.toLocaleString("es-ES")} ${count === 1 ? one : many}`;
 }
 
+function nameWords(name: string): string[] {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9áéíóúñ]+/)
+    .filter(Boolean);
+}
+
+const QUANTITY_NAMES = new Set(["quantity", "qty", "cantidad", "unidades", "units", "uds"]);
+/** True: the name says it is the price of one unit. */
+const PRICE_NAMES = new Map([["unitprice", true], ["preciounitario", true], ["preciounit", true], ["price", false], ["precio", false]]);
+const AMOUNT_WORDS = new Set(["importe", "total", "amount", "revenue", "ventas", "sales"]);
+
+/** «Unit_Price» and «unit price» are the same name. */
+function plainName(name: string): string {
+  return name.normalize("NFD").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * Two equal lines of a sale can both be real (the same article rung twice):
+ * there is a quantity or an amount, and no column tells the rows apart.
+ */
+function mayRepeatForReal(profile: DatasetProfile): boolean {
+  const sale = profile.columns.some((column) => nameWords(column.name)
+    .some((word) => QUANTITY_NAMES.has(word) || AMOUNT_WORDS.has(word)));
+  const distinctRows = profile.rowCount - profile.duplicateRowCount;
+  return sale && !profile.columns.some((column) => column.name !== ROW_AUDIT_COLUMN
+    && column.nullCount === 0 && column.uniqueCount >= distinctRows);
+}
+
+/** «6», «2,55», «15,30». */
+function factorText(value: number): string {
+  return value.toLocaleString("es-ES", { maximumFractionDigits: 4 });
+}
+
+function amountText(value: number): string {
+  return value.toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+}
+
+function amountExamples(dataset: DatasetPreview, amount: LineAmount): ProposalExample[] {
+  const indexes = [amount.quantity, amount.price].map((name) => dataset.columns.findIndex((column) => column.name === name));
+  const examples: ProposalExample[] = [];
+  for (const row of dataset.rows) {
+    const [quantity = NaN, price = NaN] = indexes.map((index) => Number(row[index]?.trim() || NaN));
+    if (!Number.isFinite(quantity) || !Number.isFinite(price)) continue;
+    examples.push({ column: amount.name, before: `${factorText(quantity)} × ${factorText(price)}`, after: amountText(quantity * price) });
+    if (examples.length === MAX_EXAMPLES) break;
+  }
+  return examples;
+}
+
+/**
+ * «Importe» = quantity × unit price, only when the names leave no doubt: one
+ * column of each, both numbers (now or after this plan) and no amount yet.
+ */
+function amountItem(columns: ColumnProfile[], dataset: DatasetPreview, items: ProposalItem[]): ProposalItem | null {
+  const [quantity, ...moreQuantities] = columns.filter((column) => QUANTITY_NAMES.has(plainName(column.name)));
+  const [price, ...morePrices] = columns.filter((column) => PRICE_NAMES.has(plainName(column.name)));
+  if (!quantity || !price || moreQuantities.length > 0 || morePrices.length > 0) return null;
+  if (columns.some((column) => nameWords(column.name).some((word) => AMOUNT_WORDS.has(word)))) return null;
+  const needs: ColumnConversion[] = [];
+  for (const column of [quantity, price]) {
+    if (isNumericType(column.dataType)) continue;
+    const conversion = (["types", "textNumbers"] as const).flatMap((via) => {
+      const listed = items.find((item) => item.id === via)?.columns?.find((candidate) => candidate.name === column.name);
+      return listed ? [{ column: column.name, via, sentinels: listed.sentinels > 0 }] : [];
+    })[0];
+    if (!conversion) return null;
+    needs.push(conversion);
+  }
+  const lineAmount = { quantity: quantity.name, price: price.name, name: "Importe" };
+  return {
+    id: "amount",
+    title: `Añadir «${lineAmount.name}» = ${quantity.name} × ${price.name}`,
+    hint: `Columna nueva al final con ${quantity.name} × ${price.name}; las demás no cambian. Si falta uno de los dos, queda nula.`,
+    ...(PRICE_NAMES.get(plainName(price.name))
+      ? {}
+      : { optIn: `«${price.name}» no dice si es el precio de una unidad o el de toda la línea: márcalo solo si es de una unidad` }),
+    lineAmount,
+    needs,
+    examples: amountExamples(dataset, lineAmount),
+  };
+}
+
+/** The columns of «Importe» this selection would leave as text. */
+function unconvertedColumns(item: ProposalItem, selection: ProposalSelection): string[] {
+  return (item.needs ?? [])
+    .filter((need) => !selection[need.via] || (need.sentinels && !selection.sentinels))
+    .map((need) => need.column);
+}
+
+function quoted(names: string[]): string {
+  return names.map((name) => `«${name}»`).join(" y ");
+}
+
 /**
  * A key word first or last names a key: «CustomerID», «vm_id», «InvoiceNo» in
  * English order, and «id_cliente», «codigo_postal», «num_factura» in Spanish
  * order (FUN-22).
  */
 export function looksLikeIdentifier(name: string): boolean {
-  const words = name
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .toLowerCase()
-    .split(/[^a-z0-9áéíóúñ]+/)
-    .filter(Boolean);
+  const words = nameWords(name);
   const first = words[0];
   const last = words.at(-1);
   // «no» only names a key at the end («InvoiceNo»); first it is usually a
@@ -412,7 +518,12 @@ export function buildPrepareProposal(profile: DatasetProfile, dataset: DatasetPr
       id: "sentinels",
       title: `Convertir ${plural(total, "marcador", "marcadores")} «sin dato» en ${plural(sentinelColumns.length, "columna", "columnas")}`,
       hint: "Textos que significan «sin dato» pasan a ser nulos.",
-      examples: [],
+      examples: sentinelColumns.flatMap((column) => (column.sentinelTexts ?? []).map((text) => ({
+        column: column.name,
+        before: text.value === "" ? "(texto en blanco)" : text.value,
+        after: null,
+        cells: plural(text.cellCount, "celda", "celdas"),
+      }))),
     });
   }
 
@@ -479,6 +590,7 @@ export function buildPrepareProposal(profile: DatasetProfile, dataset: DatasetPr
       id: "duplicates",
       title: `Quitar ${plural(profile.duplicateRowCount, "fila duplicada", "filas duplicadas")}`,
       hint: "Se conserva la primera de cada grupo.",
+      ...(mayRepeatForReal(profile) ? { optIn: "dos líneas iguales de una venta pueden ser reales: mira los ejemplos en «Ver»" } : {}),
       examples: [],
     });
   }
@@ -499,7 +611,7 @@ export function buildPrepareProposal(profile: DatasetProfile, dataset: DatasetPr
       warning: "Inventa valores estimados.",
       hint: "Solo huecos pequeños en números y categorías; nunca identificadores, nombres, fechas ni texto libre.",
       columns: imputeColumns,
-      examples: imputable.slice(0, MAX_EXAMPLES).map((column, index) => {
+      examples: imputable.map((column, index) => {
         const imputed = imputeColumns[index];
         const cells = plural(imputed ? filledCells(imputed, convertsSentinels) : 0, "celda", "celdas");
         return {
@@ -512,6 +624,9 @@ export function buildPrepareProposal(profile: DatasetProfile, dataset: DatasetPr
       }),
     });
   }
+
+  const amount = amountItem(columns, dataset, items);
+  if (amount) items.push(amount);
 
   return items;
 }
@@ -529,9 +644,10 @@ export function defaultProposalSelection(items: ProposalItem[]): ProposalSelecti
     textNumbers: false,
     // Dates whose order is known change no value either; ambiguous ones wait for an answer.
     dates: items.some((item) => item.id === "dates" && resolvedDateColumns(item, null).length > 0),
-    duplicates: present.has("duplicates"),
+    duplicates: items.some((item) => item.id === "duplicates" && !item.optIn),
     // Filling gaps invents values: the person opts in explicitly.
     impute: false,
+    amount: items.some((item) => item.id === "amount" && !item.optIn),
   };
 }
 
@@ -563,13 +679,17 @@ export function proposalItemTitle(
   }
   // Trimming spaces can make more rows identical: the engine's simulation
   // counts the duplicates that will really go (FUN-12).
-  if (item.id === "duplicates" && preview) {
+  if (item.id === "duplicates" && preview && selection.duplicates) {
     return preview.removedRowCount === 0
       ? "Quitar filas duplicadas: no queda ninguna tras los demás cambios"
       : `Quitar ${plural(preview.removedRowCount, "fila duplicada", "filas duplicadas")}`;
   }
   if (item.id === "textNumbers" && item.columns && typedColumns(item, selection).length === 0) {
     return "Convertir a número sin sus textos: requiere convertir los marcadores «sin dato»";
+  }
+  if (item.id === "amount" && item.lineAmount) {
+    const missing = unconvertedColumns(item, selection);
+    return missing.length === 0 ? item.title : `Añadir «${item.lineAmount.name}»: requiere convertir ${quoted(missing)} a número`;
   }
   if (item.id !== "impute" || !item.columns) return item.title;
   if (preview) {
@@ -593,6 +713,7 @@ export function imputationExamples(preview: SafeCorrectionsPreview): ProposalExa
 export function selectedProposalCount(items: ProposalItem[], selection: ProposalSelection): number {
   // «Convertir a número» with every column waiting on the markers changes nothing.
   return items.filter((item) => selection[item.id]
+    && unconvertedColumns(item, selection).length === 0
     && !((item.id === "types" || item.id === "textNumbers") && item.columns && typedColumns(item, selection).length === 0)).length;
 }
 
@@ -605,6 +726,7 @@ export function proposalOptions(
   const on = (id: ProposalItemId) => items.some((item) => item.id === id) && selection[id];
   const datesItem = items.find((item) => item.id === "dates");
   const dateColumns = on("dates") && datesItem ? resolvedDateColumns(datesItem, ambiguousDateOrder) : [];
+  const amount = items.find((item) => item.id === "amount");
   return {
     trimText: on("trim"),
     normalizeSentinels: on("sentinels"),
@@ -616,6 +738,9 @@ export function proposalOptions(
     ...(dateColumns.length > 0 ? { dateColumns } : {}),
     ...(on("variants") ? { mergeValues: items.find((item) => item.id === "variants")?.merges ?? [] } : {}),
     ...(on("impute") ? { imputeColumns: items.find((item) => item.id === "impute")?.columns?.map((column) => column.name) ?? [] } : {}),
+    ...(on("amount") && amount?.lineAmount && unconvertedColumns(amount, selection).length === 0
+      ? { lineAmount: amount.lineAmount }
+      : {}),
   };
 }
 
@@ -637,6 +762,12 @@ export function uncheckedProposalNote(
   titleOf: (item: ProposalItem) => string,
 ): string | null {
   const reasons = items.flatMap((item) => {
+    if (item.optIn && !selection[item.id]) {
+      return [`«${titleOf(item)}» viene sin marcar porque ${item.optIn}`];
+    }
+    if (item.id === "amount" && selection.amount && item.lineAmount && unconvertedColumns(item, selection).length > 0) {
+      return [`«Añadir «${item.lineAmount.name}»» no cuenta mientras no conviertas ${quoted(unconvertedColumns(item, selection))} a número`];
+    }
     if (item.id === "variants" && !selection.variants) {
       return [`«${titleOf(item)}» viene sin marcar porque a veces son valores distintos («papa» y «papá»): mira la lista en «Ver» antes de marcarlo`];
     }

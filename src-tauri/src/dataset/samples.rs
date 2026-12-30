@@ -43,7 +43,7 @@ fn sample_dataset_definition(sample_id: &str) -> Result<&'static SampleDatasetDe
     SAMPLE_DATASETS
         .iter()
         .find(|sample| sample.id == sample_id)
-        .ok_or_else(|| "El dataset de ejemplo solicitado no está disponible.".to_owned())
+        .ok_or_else(|| "El archivo de ejemplo solicitado no está disponible.".to_owned())
 }
 
 pub(super) fn ensure_sample_dataset(
@@ -87,25 +87,25 @@ pub(super) fn ensure_sample_dataset(
     // so a crash while writing never leaves a partial sample behind.
     let intact = match fs::symlink_metadata(&path) {
         Ok(metadata) if is_symbolic_link_or_reparse_point(&metadata) || !metadata.is_file() => {
-            return Err("El dataset de ejemplo no es un archivo regular.".to_owned());
+            return Err("El archivo de ejemplo no es un archivo regular.".to_owned());
         }
         Ok(_) => fs::read(&path).is_ok_and(|bytes| bytes == sample.content.as_bytes()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-        Err(_) => return Err("No se pudo verificar el dataset de ejemplo.".to_owned()),
+        Err(_) => return Err("No se pudo verificar el archivo de ejemplo.".to_owned()),
     };
     if !intact {
         let mut temporary = tempfile::NamedTempFile::new_in(&examples_dir)
-            .map_err(|_| "No se pudo preparar el dataset de ejemplo.".to_owned())?;
+            .map_err(|_| "No se pudo preparar el archivo de ejemplo.".to_owned())?;
         temporary
             .write_all(sample.content.as_bytes())
             .and_then(|_| temporary.as_file().sync_all())
-            .map_err(|error| format!("No se pudo preparar el dataset de ejemplo: {error}"))?;
+            .map_err(|error| format!("No se pudo preparar el archivo de ejemplo: {error}"))?;
         temporary.persist(&path).map_err(|error| {
-            format!("No se pudo preparar el dataset de ejemplo: {}", error.error)
+            format!("No se pudo preparar el archivo de ejemplo: {}", error.error)
         })?;
     }
 
-    canonicalize_existing_file(&path, "el dataset de ejemplo")
+    canonicalize_existing_file(&path, "el archivo de ejemplo")
 }
 
 #[tauri::command]

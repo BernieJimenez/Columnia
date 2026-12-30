@@ -151,7 +151,7 @@ function counted(count: number, one: string, many: string): string {
  */
 export function appliedPlanChanges(
   options: SafeCorrectionOptions,
-  result: Pick<SafeCorrectionsResult, "changedCellCount" | "mergedCellCount" | "renamedColumnCount" | "removedRowCount" | "typedColumnCount" | "nullifiedCellCount" | "datedColumnCount" | "imputedCellCount">,
+  result: Pick<SafeCorrectionsResult, "changedCellCount" | "mergedCellCount" | "renamedColumnCount" | "removedRowCount" | "typedColumnCount" | "nullifiedCellCount" | "datedColumnCount" | "imputedCellCount" | "lineAmountColumn">,
 ): string[] {
   const [cleanedOne, cleanedMany] = options.trimText && options.normalizeSentinels
     ? ["celda limpiada (espacios y marcadores «sin dato»)", "celdas limpiadas (espacios y marcadores «sin dato»)"]
@@ -183,6 +183,7 @@ export function appliedPlanChanges(
     options.imputeMissing && result.imputedCellCount > 0
       ? counted(result.imputedCellCount, "nulo rellenado", "nulos rellenados")
       : null,
+    result.lineAmountColumn ? `Columna «${result.lineAmountColumn}» añadida` : null,
   ].filter((change): change is string => change !== null);
 }
 

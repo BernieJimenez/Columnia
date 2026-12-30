@@ -86,7 +86,7 @@ for (const fixture of importCases) {
     });
 
     await openFromMore(page, "Datos y análisis");
-    const preview = page.locator('.table-region[aria-label="Vista previa del dataset"]');
+    const preview = page.locator('.table-region[aria-label="Vista previa del archivo"]');
     await expect(preview).toBeVisible();
     const headers = await preview.locator("thead th").evaluateAll((cells) =>
       cells.map((cell) => `${cell.querySelector("span")?.textContent ?? ""} ${cell.querySelector("small")?.textContent ?? ""}`.trim()),
@@ -113,7 +113,7 @@ test("revisa y permite aplicar una tarea recién guardada al esquema activo", as
   await expect(page.getByText("Tarea “Ventas semanales” guardada en este equipo.")).toBeVisible();
   await expect(page.getByText("El esquema es compatible. Puedes aplicar la configuración guardada."))
     .toBeVisible();
-  const apply = page.getByRole("button", { name: "Aplicar al dataset actual" });
+  const apply = page.getByRole("button", { name: "Aplicar al archivo actual" });
   await expect(apply).toBeEnabled();
   await apply.click();
   await expect(workflow.getByRole("button", { name: "Limpiar", exact: true })).toHaveAttribute("aria-current", "step");

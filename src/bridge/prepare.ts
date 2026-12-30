@@ -121,7 +121,7 @@ export function dropOutlierValues(): Promise<TextCleaningResult> {
 }
 
 /** Simulates exactly what these options would apply, on a copy; publishes nothing (RV17). */
-export function previewSafeCorrections(options: SafeCorrectionOptions): Promise<SafeCorrectionsPreview> {
+export function previewSafeCorrections(options: SafeCorrectionOptions, duplicateExamples = false): Promise<SafeCorrectionsPreview> {
   return invoke<SafeCorrectionsPreview>("preview_safe_corrections", {
     trimText: options.trimText,
     normalizeSentinels: options.normalizeSentinels,
@@ -133,6 +133,8 @@ export function previewSafeCorrections(options: SafeCorrectionOptions): Promise<
     dateColumns: options.dateColumns ?? null,
     mergeValues: options.mergeValues ?? null,
     nullifyColumns: options.nullifyColumns ?? null,
+    lineAmount: options.lineAmount,
+    duplicateExamples: duplicateExamples || undefined,
   });
 }
 
@@ -152,6 +154,7 @@ export function applySafeCorrections(
     dateColumns: options.dateColumns ?? null,
     mergeValues: options.mergeValues ?? null,
     nullifyColumns: options.nullifyColumns ?? null,
+    lineAmount: options.lineAmount,
     onProgress: progressChannel(onProgress),
   });
 }

@@ -179,10 +179,9 @@ where
             if row_index.is_multiple_of(CANCEL_CHECK_ROWS) && is_cancelled() {
                 return Err(crate::dataset::OPERATION_CANCELLED_MESSAGE.to_owned());
             }
-            match column
-                .get(row_index)
-                .map_err(|error| format!("No se pudo leer el dataset para la entrega: {error}"))?
-            {
+            match column.get(row_index).map_err(|error| {
+                format!("No se pudieron leer los datos para la entrega: {error}")
+            })? {
                 AnyValue::Null => hasher.update([0]),
                 AnyValue::String(value) => {
                     hasher.update([1]);

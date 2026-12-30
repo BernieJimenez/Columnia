@@ -20,11 +20,11 @@ const STATUS_LABELS: Record<DiagnosticStatus, string> = {
   ready: "La aplicación responde con normalidad",
   working: "Una operación está en curso",
   issue_reported: "Ocurrió un problema",
-  no_dataset: "No hay un dataset activo",
+  no_dataset: "No hay ningún archivo abierto",
 };
 
 const ERROR_LABELS: Record<DiagnosticErrorCode, string> = {
-  DATASET_LOAD_FAILED: "Carga de dataset",
+  DATASET_LOAD_FAILED: "Carga de archivo",
   DATASET_PROFILE_FAILED: "Análisis de calidad",
   DATASET_REVIEW_FAILED: "Revisión o comparación",
   TRANSFORM_APPLY_FAILED: "Aplicación de transformación",

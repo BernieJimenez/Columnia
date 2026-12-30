@@ -202,7 +202,7 @@ function QualitySection({
   );
   return (
     <section className="phase-section" aria-labelledby="quality-title">
-      <h3 id="quality-title" className="visually-hidden">Diagnóstico del dataset</h3>
+      <h3 id="quality-title" className="visually-hidden">Diagnóstico del archivo</h3>
       {status.kind === "loading" && (
         <OperationProgressView
           progress={status.progress}
@@ -463,7 +463,7 @@ export function LocalQueryPanel({
             <p>
               Solo SELECT sobre <code>dataset</code>, hasta 200 filas.
               {comparisonAvailable
-                ? " El archivo de la comparación también se puede cruzar con el dataset: en la consulta se llama compared y admite JOIN, LEFT JOIN y FULL JOIN."
+                ? " El archivo de la comparación también se puede cruzar con el archivo abierto (dataset): en la consulta se llama compared y admite JOIN, LEFT JOIN y FULL JOIN."
                 : " Carga una comparación para poder cruzar con ese archivo (en la consulta se llamará compared)."}
             </p>
             {comparisonAvailable && (
@@ -486,7 +486,7 @@ export function LocalQueryPanel({
         </label>
         {columnNames.length > 0 && (
           <details className="local-query__columns">
-            <summary>Columnas del dataset ({columnNames.length.toLocaleString("es-ES")})</summary>
+            <summary>Columnas del archivo ({columnNames.length.toLocaleString("es-ES")})</summary>
             <p>Pulsa una para insertarla donde está el cursor; los nombres con espacios, comas o comillas se citan solos.</p>
             <ul>
               {columnNames.map((name) => (
@@ -649,7 +649,7 @@ export function DatasetPreviewPanel({
           Bajo cada columna: cuántas celdas tienen valor, cuántos valores distintos hay y su rango, calculados sobre {dataset.rowCount === 1 ? "la única fila" : `todas las filas (${dataset.rowCount.toLocaleString("es-ES")})`}.
         </p>
       )}
-      <div className="table-region" tabIndex={0} aria-label="Vista previa del dataset">
+      <div className="table-region" tabIndex={0} aria-label="Vista previa del archivo">
         <table className={profile || reserveProfile ? "table--profiled" : undefined}>
           <thead>
             <tr>
@@ -692,10 +692,10 @@ export function DatasetPreviewPanel({
       <div className="pagination" aria-label="Paginación de la vista previa">
         <p className="preview-note" aria-live="polite">
           {dataset.rowCount === 0
-            ? "El dataset no contiene filas."
+            ? "El archivo no contiene filas."
             : dataset.rows.length === 0
               // FUN-50: a page past the end (the dataset shrank) has no range.
-              ? `Esta página no tiene filas; el dataset tiene ${dataset.rowCount.toLocaleString("es-ES")}.`
+              ? `Esta página no tiene filas; el archivo tiene ${dataset.rowCount.toLocaleString("es-ES")}.`
               : `Filas ${(pageOffset + 1).toLocaleString("es-ES")}–${pageEnd.toLocaleString("es-ES")} de ${dataset.rowCount.toLocaleString("es-ES")}`}
         </p>
         <div>

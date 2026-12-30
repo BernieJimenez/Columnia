@@ -119,6 +119,12 @@ function focusQualityTarget(focus: QualityActionTarget): boolean {
   return true;
 }
 
+/** Up to three repeated rows of the current data: a simulation that changes nothing. */
+function readDuplicateExamples() {
+  const nothing = { trimText: false, normalizeSentinels: false, normalizeColumnNames: false, removeDuplicates: false };
+  return previewSafeCorrections(nothing, true).then((preview) => preview.duplicateExamples ?? null);
+}
+
 export function PreparePhase({
   dataset,
   datasetRevision = 0,
@@ -532,6 +538,7 @@ export function PreparePhase({
           result={currentPlanComparison}
           onApply={applyProposal}
           onPreview={previewSafeCorrections}
+          onDuplicateExamples={readDuplicateExamples}
           onUndo={undoFromProposal}
           onDismissResult={() => setPlanComparison(null)}
           onContinue={onContinue}

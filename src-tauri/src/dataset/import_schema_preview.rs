@@ -203,7 +203,7 @@ pub(super) async fn preview_dataset_selection_impl(
         if is_delimited && conventions_selected {
             if source_backed {
                 return Err(
-                    "Las convenciones de fecha y número requieren una carga en memoria; este archivo supera el límite de materialización segura. Importa sin convenciones o usa un archivo más pequeño."
+                    "Las opciones de fecha y número necesitan cargar el archivo entero en memoria, y este es demasiado grande. Importa sin esas opciones o usa un archivo más pequeño."
                         .to_owned(),
                 );
             }

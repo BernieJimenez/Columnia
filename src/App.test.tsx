@@ -167,7 +167,7 @@ async function openQualityAndAnalyze() {
 
 async function switchPhase(label: "Cargar" | "Limpiar" | "Datos y análisis" | "Entregar") {
   const stageHeading: Record<typeof label, RegExp> = {
-    Cargar: /^(Abre tus datos|Dataset listo para continuar)$/,
+    Cargar: /^(Abre tus datos|Datos listos para continuar)$/,
     Limpiar: /^Limpia tus datos$/,
     "Datos y análisis": /^Datos y análisis$/,
     Entregar: /^Guarda una copia$/,
@@ -733,7 +733,7 @@ describe("App", () => {
     await screen.findByText("El esquema es compatible. Puedes aplicar la configuración guardada.");
     expect(checkSchemaSpy).toHaveBeenCalledWith(taskSummary.id, [{ name: "id", dataType: "Int64" }]);
     fireEvent.change(screen.getByLabelText("Valores no interpretables en id"), { target: { value: "excludeRow" } });
-    fireEvent.click(screen.getByRole("button", { name: "Aplicar al dataset actual" }));
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar al archivo actual" }));
     await waitFor(() => expect(bridge.saveReusableTask).toHaveBeenCalledWith(
       taskSummary.id,
       expect.objectContaining({
@@ -1251,7 +1251,7 @@ describe("App", () => {
 
     await prepareReusableTaskBeforeImport(task, summary);
     const mismatchDialog = await screen.findByRole("alertdialog", { name: "El esquema difiere del perfil guardado" });
-    fireEvent.click(within(mismatchDialog).getByRole("button", { name: "Cancelar y conservar dataset" }));
+    fireEvent.click(within(mismatchDialog).getByRole("button", { name: "Cancelar y conservar el archivo actual" }));
 
     await waitFor(() => expect(discardSpy).toHaveBeenCalledWith("selection-test"));
     expect(cancelSpy).toHaveBeenCalledWith("load");
@@ -1524,14 +1524,14 @@ describe("App", () => {
     const deleteButton = await screen.findByRole("button", { name: /^Eliminar(?! proyecto)/ });
     fireEvent.click(deleteButton);
     const dialog = screen.getByRole("alertdialog", { name: `Eliminar “${project.name}”` });
-    expect(dialog).toHaveTextContent("El dataset abierto en memoria no se descartará.");
+    expect(dialog).toHaveTextContent("El archivo que tengas abierto no se cierra.");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
     expect(deleteSpy).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: /^Eliminar(?! proyecto)/ }));
     fireEvent.click(screen.getByRole("button", { name: "Eliminar proyecto" }));
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith(project.id));
-    expect(await screen.findByText(`Proyecto “${project.name}” eliminado. El dataset abierto se conserva.`)).toBeInTheDocument();
+    expect(await screen.findByText(`Proyecto “${project.name}” eliminado. El archivo abierto se conserva.`)).toBeInTheDocument();
     expect(screen.getByText("ventas.csv", { selector: ".dataset-bar__name" })).toBeInTheDocument();
     expect(screen.getByText("Todavía no hay proyectos guardados.")).toBeInTheDocument();
   });
@@ -2135,7 +2135,7 @@ describe("App", () => {
 
     expect(cancelSpy).toHaveBeenNthCalledWith(1, "load");
     expect(await screen.findByText("No se pudo solicitar la cancelación: bridge unavailable")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Cargando dataset" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Cargando archivo" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
     expect(await screen.findByRole("button", { name: "Cancelando…" })).toBeDisabled();
     expect(cancelSpy).toHaveBeenNthCalledWith(2, "load");

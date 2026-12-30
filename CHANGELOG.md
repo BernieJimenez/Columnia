@@ -12,6 +12,18 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Añadido
 
+- Limpiar propone añadir la columna «Importe» cuando hay una cantidad y un precio
+  pero ningún importe: así Gráficos y el informe miden dinero. Viene marcada si
+  el nombre dice que el precio es de una unidad y sin marcar con «precio» a
+  secas. «Ver» enseña la cuenta con tres filas.
+- «Ver» de los duplicados enseña hasta tres filas repetidas y cuántas veces
+  salen. Vienen sin marcar si pueden ser ventas repetidas de verdad: hay cantidad
+  o importe y ninguna columna distingue cada fila.
+- Dos avisos nuevos sobre los datos: unos pocos negativos en una columna casi
+  siempre positiva, y valores que parecen de otra columna («74 min» en la
+  clasificación). Las medias de pocas filas salen juntas en un solo aviso.
+- Gráficos dice bajo la tendencia si el último periodo está incompleto y qué
+  parte de las filas no tiene fecha. Si es más de la mitad, no compara periodos.
 - Gráficos y el informe de Power BI revisan los datos que miden y avisan si algo
   en ellos puede engañar: unos pocos valores muy por encima de lo normal, muchos
   ceros que quizá son «sin dato», códigos como 99999, filas negativas, un total
@@ -461,6 +473,18 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Cambiado
 
+- Gráficos y el informe ofrecen solo medidas con sentido: sin sumar años, códigos,
+  números de factura ni edades, y sin comparar por números continuos. Empiezan
+  por el dinero y los sueldos, y «Más» enseña las seis primeras, con «Ver todas».
+- La vista previa del informe escribe los números como el resto de Columnia
+  (5.162.502), y los años van sin punto de miles. En Power BI el formato sigue la
+  región de Windows.
+- Los meses, días de la semana, trimestres, años y horas salen en su orden en
+  Gráficos. En el informe, solo si caben todas las barras.
+- «Ver» nombra todas las columnas que cambian y los textos que cuentan como «sin
+  dato», con sus celdas.
+- Los mensajes dejan de usar términos técnicos como «source-backed», «snapshot» o
+  «dataset».
 - Un CSV con coma decimal se abre sin preguntar, porque Limpiar ya sabe leerla.
   Cargar solo pregunta si todas las comas de una columna podrían ser también de
   miles, como «1,234».

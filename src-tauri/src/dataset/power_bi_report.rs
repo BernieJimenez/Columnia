@@ -287,6 +287,8 @@ pub struct ReportPreview {
 #[serde(rename_all = "camelCase")]
 struct ReportOptions {
     measures: Vec<String>,
+    /// As in Gráficos: by importance, the natural figure of a column first.
+    metrics: Vec<ReportMetric>,
     dates: Vec<String>,
     categories: Vec<String>,
     /// Text columns that look like dates: Limpiar can turn them into dates.
@@ -740,6 +742,10 @@ fn cut_short(figures: &Figures, date: &str, period: Period) -> Result<Option<Str
 
 /// The last two whole periods with dates, if the data reach that far back.
 fn last_change(figures: &Figures, date: &str, period: Period) -> Result<Option<Change>, String> {
+    // Two periods of a minority of the rows say nothing about the rest.
+    if without_date(figures, date)?.is_some_and(|share| share > 0.5) {
+        return Ok(None);
+    }
     let dates = unique_days(figures, date)?;
     let (Some(first), Some(last)) = (dates.iter().min(), dates.iter().max()) else {
         return Ok(None);
@@ -786,6 +792,8 @@ enum PlannedContent {
         column: String,
         measure: Measure,
         even: bool,
+        /// Months, hours… in their own order instead of by size.
+        natural: bool,
     },
     /// Every measure by category, when a chart of one would show equal bars.
     Breakdown {
@@ -927,9 +935,17 @@ impl PlannedVisual {
         Some(match &self.content {
             PlannedContent::Header { detail, .. } => detail.clone(),
             PlannedContent::Card { measure, .. } => measure.calculation().to_owned(),
-            PlannedContent::Bars { measure, .. } => {
-                format!("{}, de mayor a menor", measure.calculation())
-            }
+            PlannedContent::Bars {
+                measure, natural, ..
+            } => format!(
+                "{}, {}",
+                measure.calculation(),
+                if *natural {
+                    "en su orden"
+                } else {
+                    "de mayor a menor"
+                }
+            ),
             PlannedContent::Columns {
                 period, measure, ..
             }
@@ -1040,6 +1056,7 @@ fn plan_visuals(
         column: column.clone(),
         measure: measure.clone(),
         even: false,
+        natural: false,
     };
     let period = match design.date.as_deref() {
         Some(date) => {
@@ -1346,8 +1363,23 @@ fn annotate(figures: &Figures, visual: &mut PlannedVisual) -> Result<(), String>
             column,
             measure,
             even,
+            natural,
         } => {
-            if let Some((from, to)) = even_range(&by_category(figures, column, measure)?, measure) {
+            let points = by_category(figures, column, measure)?;
+            // Power BI sorts a text column letter by letter: only numbers.
+            *natural = points.len() <= bar_slots(visual.height)
+                && figures
+                    .plan
+                    .clone()
+                    .collect_schema()
+                    .map_err(|error| format!("No se pudo leer la tabla del informe: {error}"))?
+                    .get(column.as_str())
+                    .is_some_and(DataType::is_primitive_numeric)
+                && natural_order(
+                    column,
+                    points.iter().filter_map(|point| point.label.as_deref()),
+                );
+            if let Some((from, to)) = even_range(&points, measure) {
                 *even = true;
                 notes.push(Note::Even { from, to });
             }
@@ -1466,6 +1498,7 @@ fn summary_charts(
                 column: column.clone(),
                 measure: measure.clone(),
                 even: false,
+                natural: false,
             })
     };
     let main = Measure::from(&design.metric);
@@ -1626,6 +1659,14 @@ impl<'a> Figures<'a> {
                 measured.push(column.clone());
             }
         }
+        Self::of(plan, measured)
+    }
+
+    fn of_metric(plan: &'a LazyFrame, metric: &ReportMetric) -> Self {
+        Self::of(plan, metric.column().cloned().into_iter().collect())
+    }
+
+    fn of(plan: &'a LazyFrame, measured: Vec<String>) -> Self {
         Self {
             plan,
             measured,
@@ -1819,6 +1860,15 @@ fn by_period(
         .collect())
 }
 
+/// Bars the preview draws in a card of this height.
+fn bar_slots(height: u32) -> usize {
+    if height < LOW_CARD {
+        PREVIEW_BARS_LOW
+    } else {
+        PREVIEW_BARS
+    }
+}
+
 fn card_value(figures: &Figures, measure: &Measure) -> Result<Option<f64>, String> {
     match measure {
         // Power BI counts the blank as one more value.
@@ -1881,15 +1931,15 @@ fn preview_content(figures: &Figures, visual: &PlannedVisual) -> Result<VisualCo
             column,
             measure,
             even,
+            natural,
         } => {
             let mut items = by_category(figures, column, measure)?;
-            let fits = if visual.height < LOW_CARD {
-                PREVIEW_BARS_LOW
-            } else {
-                PREVIEW_BARS
-            };
+            let fits = bar_slots(visual.height);
             let more_count = items.len().saturating_sub(fits);
             let lowest = items.last().map_or(0.0, |point| point.value);
+            if *natural {
+                items.sort_by_key(|point| point.label.as_deref()?.parse::<i64>().ok());
+            }
             let format = FigureFormat::full(items.iter().map(|point| point.value));
             items.truncate(fits);
             VisualContent::Bars {
@@ -2012,6 +2062,8 @@ fn preview_content(figures: &Figures, visual: &PlannedVisual) -> Result<VisualCo
 enum NumberKind {
     /// Money: what a summary is usually about.
     Amount,
+    /// Money of one person (a salary): as important, but it is averaged.
+    Pay,
     /// Units: also added up.
     Count,
     /// An age, a price or a score is averaged.
@@ -2029,7 +2081,38 @@ fn number_kind(column: &str) -> NumberKind {
             .iter()
             .any(|name| list.iter().any(|word| name.starts_with(word)))
     };
-    if is(&[
+    // «Sales last year» or «times last year» are quantities of a period.
+    let of_a_period = is(&[
+        "last", "previous", "this", "current", "per", "por", "anterior", "pasado", "actual",
+    ]) && (is(&["times", "veces", "count"])
+        || starts(&[
+            "total",
+            "cantidad",
+            "unidades",
+            "quantity",
+            "units",
+            "importe",
+            "monto",
+            "venta",
+            "sale",
+            "ingreso",
+            "income",
+            "revenue",
+            "gasto",
+            "coste",
+            "costo",
+            "amount",
+            "profit",
+            "beneficio",
+            "salar",
+            "sueldo",
+        ]));
+    // «EmployeeNumber», «InvoiceNo»: at the end, a number names one thing.
+    let numbered = names.len() > 1
+        && names.last().is_some_and(|name| {
+            ["number", "no", "num", "nro", "numero", "número"].contains(&name.as_str())
+        });
+    let time = is(&[
         "año",
         "anio",
         "ano",
@@ -2043,6 +2126,11 @@ fn number_kind(column: &str) -> NumberKind {
         "week",
         "trimestre",
         "quarter",
+    ]);
+    if numbered || (time && !of_a_period) {
+        return NumberKind::Label;
+    }
+    if is(&[
         "id",
         "folio",
         "codigo",
@@ -2115,9 +2203,164 @@ fn number_kind(column: &str) -> NumberKind {
         ])
     {
         NumberKind::Amount
+    } else if starts(&["salar", "sueldo", "wage", "income"]) {
+        NumberKind::Pay
     } else {
         NumberKind::Level
     }
+}
+
+/// Whether the name says how much or how good: with few values such a column is
+/// still a quantity, not a code.
+pub(super) fn says_quantity(column: &str) -> bool {
+    number_kind(column) < NumberKind::Level
+        || split(column).iter().any(|name| {
+            [
+                "num",
+                "number",
+                "count",
+                "times",
+                "veces",
+                "qty",
+                "uds",
+                "price",
+                "precio",
+                "rating",
+                "score",
+                "nota",
+                "puntuacion",
+                "puntuación",
+                "valoracion",
+                "valoración",
+                "stars",
+                "estrellas",
+                "level",
+                "nivel",
+                "satisfaction",
+                "satisfaccion",
+                "satisfacción",
+                "involvement",
+                "balance",
+                "capacity",
+                "capacidad",
+                "seats",
+                "asientos",
+                "rooms",
+                "bedrooms",
+                "bathrooms",
+                "baths",
+                "habitaciones",
+                "dormitorios",
+                "cuartos",
+                "baños",
+                "banos",
+                "children",
+                "hijos",
+                "dependents",
+                "years",
+                "años",
+                "age",
+                "edad",
+            ]
+            .contains(&name.as_str())
+        })
+}
+
+/// Whether adding the column up means something: ages, scores, rates and prices
+/// of one unit are only averaged.
+pub(super) fn can_be_added_up(column: &str) -> bool {
+    let names = split(column);
+    let is = |list: &[&str]| names.iter().any(|name| list.contains(&name.as_str()));
+    if is(&[
+        "years",
+        "años",
+        "age",
+        "edad",
+        "rating",
+        "score",
+        "level",
+        "nivel",
+        "nota",
+        "puntuacion",
+        "puntuación",
+        "valoracion",
+        "valoración",
+        "satisfaction",
+        "satisfaccion",
+        "satisfacción",
+        "involvement",
+    ]) || (is(&["life"]) && is(&["balance"]))
+    {
+        return false;
+    }
+    names.iter().any(|name| name.starts_with("total"))
+        || !is(&[
+            "unitario",
+            "unit",
+            "medio",
+            "media",
+            "promedio",
+            "average",
+            "avg",
+            "tasa",
+            "rate",
+            "porcentaje",
+            "percent",
+            "percentage",
+            "pct",
+            "margen",
+            "margin",
+        ])
+}
+
+/// A column whose numbers are years, which are written without separators.
+pub(super) fn names_year(column: &str) -> bool {
+    split(column)
+        .iter()
+        .any(|name| ["year", "año", "anio", "ano"].contains(&name.as_str()))
+}
+
+/// Months, weekdays, quarters, years and hours read in their own order, not by
+/// size: by the name and every value a whole number in its range.
+pub(super) fn natural_order<'a>(column: &str, mut values: impl Iterator<Item = &'a str>) -> bool {
+    let names = split(column);
+    let is = |list: &[&str]| names.iter().any(|name| list.contains(&name.as_str()));
+    let last = |list: &[&str]| {
+        names
+            .last()
+            .is_some_and(|name| list.contains(&name.as_str()))
+    };
+    let range = if is(&["weekday", "dayofweek", "diasemana"])
+        || (is(&["dia", "día", "day"]) && is(&["semana", "week"]))
+    {
+        0..=7
+    } else if last(&["month", "mes"]) {
+        1..=12
+    } else if last(&["quarter", "trimestre"]) {
+        1..=4
+    } else if last(&["hour", "hora"]) {
+        0..=24
+    } else if last(&["day", "dia", "día"]) {
+        1..=31
+    } else if names_year(column) {
+        1000..=2999
+    } else {
+        return false;
+    };
+    values.all(|value| {
+        value
+            .parse::<i64>()
+            .is_ok_and(|value| range.contains(&value))
+    })
+}
+
+/// Puts first what most people look for: money, then units, then the rest.
+pub(super) fn by_importance(measures: &mut [String]) {
+    measures.sort_by_key(|column| number_kind(column));
+}
+
+pub(super) fn is_label(column: &str) -> bool {
+    number_kind(column) == NumberKind::Label
 }
 
 /// The measure Gráficos starts with, chosen like the one of the report: money,
@@ -2130,6 +2373,37 @@ pub(super) fn proposed_metric(measures: &[String]) -> Option<ReportMetric> {
         .map(|column| natural_metric(column))
 }
 
+/// The notes of the report under a trend: a last period cut short and the rows
+/// without a date.
+pub(super) fn trend_notes(
+    plan: &LazyFrame,
+    metric: &ReportMetric,
+    date: &str,
+) -> Result<Vec<String>, String> {
+    let figures = Figures::of_metric(plan, metric);
+    let Some(bounds) = date_bounds(&figures, date)? else {
+        return Ok(Vec::new());
+    };
+    let period = line_period(bounds);
+    let measure = Measure::from(metric);
+    let mut notes = Vec::new();
+    if matches!(measure, Measure::Rows | Measure::Sum(_)) {
+        notes.extend(cut_short(&figures, date, period)?);
+    }
+    if let Some(share) = without_date(&figures, date)? {
+        let line = PlannedContent::Line {
+            date: date.to_owned(),
+            period,
+            measure,
+            even: false,
+        };
+        if let ShownNote::Text { text } = (Note::Missing { share }).shown(&line) {
+            notes.push(text);
+        }
+    }
+    Ok(notes)
+}
+
 /// «nov 2025: -7 % vs oct» for the measure and for the rows of `plan`, with
 /// the whole periods and the words of the report.
 pub(super) fn metric_changes(
@@ -2137,13 +2411,7 @@ pub(super) fn metric_changes(
     metric: &ReportMetric,
     date: &str,
 ) -> Result<(Option<String>, Option<String>), String> {
-    let figures = Figures {
-        plan,
-        measured: metric.column().cloned().into_iter().collect(),
-        categories: RefCell::default(),
-        days: RefCell::default(),
-        everything: OnceCell::new(),
-    };
+    let figures = Figures::of_metric(plan, metric);
     let Some(bounds) = date_bounds(&figures, date)? else {
         return Ok((None, None));
     };
@@ -2156,9 +2424,9 @@ pub(super) fn metric_changes(
     ))
 }
 
-fn natural_metric(column: &str) -> ReportMetric {
+pub(super) fn natural_metric(column: &str) -> ReportMetric {
     let column = column.to_owned();
-    if number_kind(&column) < NumberKind::Level {
+    if matches!(number_kind(&column), NumberKind::Amount | NumberKind::Count) {
         ReportMetric::Sum { column }
     } else {
         ReportMetric::Average { column }
@@ -2195,9 +2463,8 @@ pub(super) fn report_preview(
             .filter(|column| counted(column))
             .cloned(),
     );
-    measures.retain(|column| number_kind(column) != NumberKind::Label);
-    // What most people look for goes first: money, then units, then the rest.
-    measures.sort_by_key(|column| number_kind(column));
+    measures.retain(|column| !is_label(column));
+    by_importance(&mut measures);
     let metric = match request.metric {
         Some(metric) => {
             if let ReportMetric::Sum { column } | ReportMetric::Average { column } = &metric {
@@ -2342,6 +2609,7 @@ pub(super) fn report_preview(
         locale: system_locale(),
         options: ReportOptions {
             measures: offered.measures,
+            metrics: offered.metrics,
             dates: offered.dates,
             categories: offered.categories,
             text_dates: offered.text_dates,
@@ -3216,6 +3484,7 @@ fn visual_document(
                 column,
                 measure,
                 even,
+                natural,
             },
             VisualContent::Bars { format, .. },
         ) => {
@@ -3233,11 +3502,16 @@ fn visual_document(
                 "selector": { "data": [{ "dataViewWildcard": { "matchingOption": 1 } }] },
             }]);
             let one_color = json!([{ "properties": { "defaultColor": solid(colors.main) } }]);
+            let category = &model.column(column)?.name;
             chart(
                 "clusteredBarChart",
-                &model.column(column)?.name,
+                category,
                 measure,
-                sorted("Measure", name, "Descending"),
+                if *natural {
+                    sorted("Column", category, "Ascending")
+                } else {
+                    sorted("Measure", name, "Descending")
+                },
                 json!({
                     "categoryAxis": categorical(),
                     "valueAxis": hidden_axis(),

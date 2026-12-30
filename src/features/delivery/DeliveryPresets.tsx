@@ -271,7 +271,7 @@ export function DeliveryPresets({ dataset, currentPreset, onApply }: DeliveryPre
                 <p>
                   {openedPresetSchemaMatches
                     ? `Esquema verificado: ${plural(openedPreset.selectedColumns.length, "columna", "columnas")}, mismo orden.`
-                    : "El esquema guardado no coincide exactamente con el dataset actual; revisa la diferencia antes de aplicar."}
+                    : "El esquema guardado no coincide exactamente con el archivo actual; revisa la diferencia antes de aplicar."}
                 </p>
                 {!openedPresetSchemaMatches && (
                   <p>

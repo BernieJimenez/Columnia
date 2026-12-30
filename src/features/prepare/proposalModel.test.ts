@@ -15,6 +15,7 @@ import {
   proposalItemTitle,
   proposalOptions,
   selectedProposalCount,
+  uncheckedProposalNote,
 } from "./proposalModel";
 
 const column = (overrides: Partial<ColumnProfile>) =>
@@ -462,5 +463,91 @@ describe("unir valores escritos de otra forma", () => {
 
   it("no propone nada sin variantes ni con un perfil guardado antes", () => {
     expect(buildPrepareProposal(profile(), dataset).some(({ id }) => id === "variants")).toBe(false);
+  });
+});
+
+describe("«Importe» = cantidad × precio", () => {
+  const sales: DatasetPreview = {
+    ...dataset,
+    columns: [{ name: "Quantity", dataType: "i64" }, { name: "UnitPrice", dataType: "f64" }],
+    rows: [["6", "2.55"], [null, "1"], ["3", "3.39"]],
+  };
+  const salesProfile = (names: [string, string][], overrides: Partial<DatasetProfile> = {}) => profile({
+    columns: names.map(([name, dataType]) => column({ name, dataType, uniqueCount: 50 })),
+    ...overrides,
+  });
+  const amountOf = (items: ReturnType<typeof buildPrepareProposal>) => items.find((item) => item.id === "amount");
+
+  it("is offered checked for one quantity and one unit price, with real examples", () => {
+    const items = buildPrepareProposal(salesProfile([["Quantity", "i64"], ["UnitPrice", "f64"]]), sales);
+    const selection = defaultProposalSelection(items);
+    expect(amountOf(items)?.title).toBe("Añadir «Importe» = Quantity × UnitPrice");
+    expect(amountOf(items)?.examples[0]).toEqual({ column: "Importe", before: "6 × 2,55", after: "15,30" });
+    expect(selection.amount).toBe(true);
+    expect(proposalOptions(items, selection).lineAmount).toEqual({ quantity: "Quantity", price: "UnitPrice", name: "Importe" });
+  });
+
+  it("is offered unchecked, with the reason, when the price does not say it is per unit", () => {
+    const items = buildPrepareProposal(salesProfile([["cantidad", "i64"], ["precio", "f64"]]), sales);
+    expect(defaultProposalSelection(items).amount).toBe(false);
+    expect(amountOf(items)?.optIn).toContain("«precio»");
+  });
+
+  it.each([
+    [[["Units Sold", "i64"], ["Price", "f64"]]],
+    [[["Quantity", "i64"], ["UnitPrice", "f64"], ["TotalAmount", "f64"]]],
+    [[["Quantity", "i64"], ["qty", "i64"], ["UnitPrice", "f64"]]],
+    [[["Quantity", "str"], ["UnitPrice", "f64"]]],
+  ] as [[string, string][]][])("is not offered for %j", (names) => {
+    expect(amountOf(buildPrepareProposal(salesProfile(names), sales))).toBeUndefined();
+  });
+
+  it("needs the conversion of a text column in the same plan", () => {
+    const items = buildPrepareProposal(profile({
+      columns: [
+        column({ name: "Quantity", dataType: "str", suggestedType: "integer", invalidTypeCount: 0 }),
+        column({ name: "UnitPrice", dataType: "f64" }),
+      ],
+    }), sales);
+    const selection = defaultProposalSelection(items);
+    expect(proposalOptions(items, selection).lineAmount).toBeDefined();
+
+    const without = { ...selection, types: false };
+    const amount = amountOf(items);
+    expect(amount && proposalItemTitle(amount, without)).toBe("Añadir «Importe»: requiere convertir «Quantity» a número");
+    expect(proposalOptions(items, without).lineAmount).toBeUndefined();
+    expect(selectedProposalCount(items, without)).toBe(0);
+    expect(uncheckedProposalNote(items, without, null, (item) => item.title)).toContain("no cuenta mientras no conviertas «Quantity»");
+  });
+});
+
+describe("filas duplicadas y marcadores", () => {
+  const repeated = (keyUniques: number) => profile({
+    duplicateRowCount: 10,
+    columns: [
+      column({ name: "InvoiceNo", uniqueCount: keyUniques }),
+      column({ name: "Quantity", dataType: "i64", uniqueCount: 5 }),
+    ],
+  });
+
+  it("leaves them unchecked when equal lines of a sale may be real", () => {
+    const items = buildPrepareProposal(repeated(40), dataset);
+    expect(defaultProposalSelection(items).duplicates).toBe(false);
+    expect(uncheckedProposalNote(items, defaultProposalSelection(items), null, (item) => item.title)).toContain(
+      "«Quitar 10 filas duplicadas» viene sin marcar porque dos líneas iguales de una venta pueden ser reales: mira los ejemplos en «Ver»",
+    );
+  });
+
+  it("keeps them checked when a column tells every row apart", () => {
+    expect(defaultProposalSelection(buildPrepareProposal(repeated(90), dataset)).duplicates).toBe(true);
+  });
+
+  it("lists the markers found per column with their cells", () => {
+    const items = buildPrepareProposal(profile({
+      columns: [column({ name: "Description", sentinelCount: 47, sentinelTexts: [{ value: "?", cellCount: 47 }] })],
+    }), dataset);
+    expect(items.find((item) => item.id === "sentinels")?.examples).toEqual([
+      { column: "Description", before: "?", after: null, cells: "47 celdas" },
+    ]);
   });
 });

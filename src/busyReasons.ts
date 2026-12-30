@@ -17,14 +17,14 @@ export interface BusyFlags {
 
 // Order matters: the first active reason is the one shown to the user.
 const REASONS: ReadonlyArray<{ code: string; active: (flags: BusyFlags) => boolean; phrase: string }> = [
-  { code: "dataset", active: (f) => f.dataset, phrase: "la carga del dataset" },
+  { code: "dataset", active: (f) => f.dataset, phrase: "la carga del archivo" },
   { code: "page", active: (f) => f.page, phrase: "el cambio de página" },
   { code: "profile", active: (f) => f.profile, phrase: "el análisis de calidad" },
   { code: "prepare", active: (f) => f.prepare, phrase: "la aplicación de cambios" },
   { code: "quality-gate", active: (f) => f.qualityGate, phrase: "la comprobación de calidad" },
   { code: "export", active: (f) => f.exportRunning, phrase: "la exportación" },
   { code: "comparison", active: (f) => f.comparison, phrase: "la comparación" },
-  { code: "join", active: (f) => f.join, phrase: "el cruce de datasets" },
+  { code: "join", active: (f) => f.join, phrase: "el cruce de archivos" },
   { code: "review-mutation", active: (f) => f.reviewMutation, phrase: "la modificación en revisión" },
   { code: "selection", active: (f) => f.selection !== null, phrase: "la selección del archivo" },
   { code: "project", active: (f) => f.project, phrase: "la operación del proyecto" },

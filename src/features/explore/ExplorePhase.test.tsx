@@ -56,7 +56,7 @@ const panel = (rowCount: number): ExplorePanel => ({
   categories: [
     { column: "estado", bars: [{ value: "CA", count: 3 }, { value: "FL", count: 3 }, { value: null, count: 2 }], otherCount: 0, distinctCount: 3 },
   ],
-  options: { categories: ["estado", "ciudad"], measures: ["precio", "metros"], dates: ["fecha", "alta"], textDates: [] },
+  options: { categories: ["estado", "ciudad"], measures: ["precio", "metros"], metrics: [{ kind: "sum", column: "precio" }, { kind: "average", column: "precio" }, { kind: "sum", column: "metros" }, { kind: "average", column: "metros" }], dates: ["fecha", "alta"], textDates: [] },
   histogram: { column: "precio", bins: [{ lower: 100, upper: 450, count: 4 }, { lower: 450, upper: 800, count: 4 }], ignoredCount: 0, integer: false },
   trend: { column: "fecha", granularity: "month", points: [{ period: "2025-01", count: 2 }, { period: "2025-02", count: 6 }] },
 });
@@ -328,7 +328,7 @@ describe("ExplorePhase", () => {
       categories: [],
       histogram: null,
       trend: null,
-      options: { categories: [], measures: [], dates: [], textDates: ["fecha"] },
+      options: { categories: [], measures: [], metrics: [], dates: [], textDates: ["fecha"] },
     });
     render(<ExplorePhase dataset={dataset} datasetRevision={1} profileReady />);
     // One notice with the reason and the way out; nothing that only makes sense with charts.
@@ -345,7 +345,7 @@ describe("ExplorePhase", () => {
       categories: [],
       histogram: null,
       trend: null,
-      options: { categories: [], measures: [], dates: [], textDates: ["fecha"] },
+      options: { categories: [], measures: [], metrics: [], dates: [], textDates: ["fecha"] },
     });
     const onGoToPrepare = vi.fn();
     render(<ExplorePhase dataset={dataset} datasetRevision={1} profileReady onGoToPrepare={onGoToPrepare} />);
@@ -373,7 +373,7 @@ describe("ExplorePhase", () => {
       categories: [],
       histogram: null,
       trend: null,
-      options: { categories: [], measures: [], dates: [], textDates: ["alta", "baja"] },
+      options: { categories: [], measures: [], metrics: [], dates: [], textDates: ["alta", "baja"] },
     });
     render(<ExplorePhase dataset={dataset} datasetRevision={1} profileReady />);
     expect(await screen.findByText(/«alta», «baja» parecen fechas guardadas como texto/)).toBeInTheDocument();
@@ -774,5 +774,43 @@ describe("cifras de la medida", () => {
     expect(trendScale([5_354_138, 3_700_000]).ticks).toEqual([0, 2_000_000, 4_000_000, 6_000_000]);
     expect(trendScale([0]).upper).toBeGreaterThan(0);
     expect(percentOf(1, 1000)).toBe("<1 %");
+  });
+});
+
+describe("measures, notes and years", () => {
+  it("shows the six most important measures and the rest after «Ver todas»", async () => {
+    const columns = ["a", "b", "c", "d", "e", "f", "g"];
+    const metrics = columns.flatMap((column) => [
+      { kind: "sum", column } as const,
+      { kind: "average", column } as const,
+    ]);
+    vi.spyOn(bridge, "getExplorePanel").mockResolvedValue({
+      ...panel(8),
+      metric: { kind: "sum", column: "a" },
+      options: { ...panel(8).options, measures: columns, metrics },
+    });
+    render(<ExplorePhase dataset={dataset} datasetRevision={0} profileReady />);
+    const more = await screen.findByRole("button", { name: "Ver todas (14)" });
+    const offered = () => within(screen.getByRole("combobox", { name: "Otra medida" })).getAllByRole("option").map((option) => option.textContent);
+    expect(offered()).toEqual(["Número de filas", "Suma de a", "Suma de b", "Suma de c", "Suma de d", "Suma de e", "Suma de f"]);
+    fireEvent.click(more);
+    expect(offered()).toHaveLength(15);
+    expect(screen.getByRole("button", { name: "Ver menos" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("warns under the trend and writes years without separator", async () => {
+    vi.spyOn(bridge, "getExplorePanel").mockResolvedValue({
+      ...panel(8),
+      kpis: [{ kind: "count", column: null, value: 8 }, { kind: "median", column: "release_year", value: 2017, year: true }],
+      trend: { ...panel(8).trend!, notes: ["Sin fecha: 98 % de las filas"] },
+    });
+    render(<ExplorePhase dataset={dataset} datasetRevision={0} profileReady />);
+    expect(await screen.findByText("Sin fecha: 98 % de las filas")).toBeInTheDocument();
+    expect(screen.getByText("2017")).toBeInTheDocument();
+  });
+
+  it("finds the leader when the bars are in their own order", () => {
+    const chart = { column: "Mes", bars: [{ value: "1", count: 2 }, { value: "2", count: 6 }], otherCount: 0, distinctCount: 2 };
+    expect(leadingBar(chart, { kind: "rows" })).toEqual({ value: "2", share: "75 %" });
   });
 });

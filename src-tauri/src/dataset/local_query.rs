@@ -273,7 +273,7 @@ fn parse_local_projection(
             };
             if let Some(column) = &column {
                 frame.column(column).map_err(|_| {
-                    format!("La columna '{column}' no existe en el dataset activo.")
+                    format!("La columna '{column}' no existe en el archivo abierto.")
                 })?;
             }
             let default_name = match (&function, &column) {
@@ -307,7 +307,7 @@ fn parse_local_projection(
             }
             frame
                 .column(&name)
-                .map_err(|_| format!("La columna '{name}' no existe en el dataset activo."))?;
+                .map_err(|_| format!("La columna '{name}' no existe en el archivo abierto."))?;
             projections.push(LocalProjection::Column {
                 name: name.clone(),
                 output_name: name,
@@ -495,7 +495,7 @@ fn parse_local_join_query_spec_with_input_limit(
         return Ok(None);
     };
     let compared = compared.ok_or_else(|| {
-        "No hay un dataset comparado cargado. Selecciona una fuente en Comparar datasets antes de usar JOIN."
+        "No hay ningún archivo comparado cargado. Selecciona una fuente en «Comparar con otro archivo» antes de usar JOIN."
             .to_owned()
     })?;
     if enforce_input_limit
@@ -612,7 +612,7 @@ fn parse_local_predicates(
                 let column =
                     local_identifier(captures.get(1).expect("la columna debe existir").as_str())?;
                 frame.column(&column).map_err(|_| {
-                    format!("La columna '{column}' no existe en el dataset activo.")
+                    format!("La columna '{column}' no existe en el archivo abierto.")
                 })?;
                 return Ok(LocalPredicate {
                     column,
@@ -632,7 +632,7 @@ fn parse_local_predicates(
                 local_identifier(captures.get(1).expect("la columna debe existir").as_str())?;
             frame
                 .column(&column)
-                .map_err(|_| format!("La columna '{column}' no existe en el dataset activo."))?;
+                .map_err(|_| format!("La columna '{column}' no existe en el archivo abierto."))?;
             let operator = match captures.get(2).expect("el operador debe existir").as_str() {
                 "=" => LocalPredicateOperator::Eq,
                 "!=" | "<>" => LocalPredicateOperator::Neq,
@@ -715,9 +715,9 @@ pub(super) fn parse_local_query(query: &str, frame: &DataFrame) -> Result<LocalQ
                 if !unique.insert(group) {
                     return Err(format!("La clave GROUP BY '{group}' está duplicada."));
                 }
-                frame
-                    .column(group)
-                    .map_err(|_| format!("La columna '{group}' no existe en el dataset activo."))?;
+                frame.column(group).map_err(|_| {
+                    format!("La columna '{group}' no existe en el archivo abierto.")
+                })?;
             }
             Ok(groups)
         })

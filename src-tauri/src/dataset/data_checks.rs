@@ -30,12 +30,52 @@ const FEW_ROWS: usize = 10;
 /// How far over the whole average the first bar must stand to mislead.
 const LEAD: f64 = 1.5;
 const MAX_FEW: usize = 2;
+/// Groups read from the top of an average while they have few rows.
+const MAX_LEADERS: IdxSize = 50;
+/// More than this part of negatives is how the column is, not a mistake.
+const MAX_NEGATIVE_SHARE: f64 = 0.05;
+/// Names of columns where going under zero is ordinary: any word that starts
+/// with one of the stems, or equals one of the short words.
+const SIGNED_STEMS: [&str; 18] = [
+    "gananc",
+    "profit",
+    "gain",
+    "perdid",
+    "saldo",
+    "balance",
+    "diferenc",
+    "differenc",
+    "variac",
+    "change",
+    "temperat",
+    "latitud",
+    "longitud",
+    "margen",
+    "margin",
+    "crecim",
+    "growth",
+    "devol",
+];
+const SIGNED_WORDS: [&str; 9] = [
+    "delta", "diff", "net", "neto", "temp", "lat", "lon", "lng", "loss",
+];
+/// Odd values this rare in a category are looked for in other columns.
+const MAX_MISPLACED_SHARE: f64 = 0.005;
+/// Bounds that keep the search cheap on big files.
+const MAX_CATEGORY_VALUES: usize = 1_000;
+const MAX_SHAPED_VALUES: usize = 5_000;
+const MAX_SHAPED_LENGTH: usize = 20;
+const MAX_SHAPED_COLUMNS: usize = 8;
+/// A column written one way holds it in this part of its rows, in this many shapes.
+const SHAPED_SHARE: f64 = 0.9;
+const MAX_SHAPES: usize = 3;
+const MAX_EXAMPLES: usize = 3;
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DataCheck {
-    /// "extremes", "codes", "zeros", "negatives", "repeated",
-    /// "few" or "duplicates".
+    /// "extremes", "codes", "zeros", "negatives", "rareNegatives", "repeated",
+    /// "few", "misplaced" or "duplicates".
     pub(super) kind: String,
     pub(super) column: Option<String>,
     /// The rows it speaks of.
@@ -50,8 +90,15 @@ pub struct DataCheck {
     pub(super) figure: Option<f64>,
     pub(super) without: Option<f64>,
     /// "repeated": the column whose rows carry the same amount. "few": the
-    /// value of `column` whose average comes from few rows.
+    /// value of `column` whose average comes from few rows. "misplaced": the
+    /// column the values seem to belong to.
     pub(super) key: Option<String>,
+    /// "few" over several groups: all of them. "misplaced": some of the values.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) names: Vec<String>,
+    /// "few" over several groups: the fewest rows of one; `count` is the most.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) fewest: Option<usize>,
 }
 
 fn failed(error: PolarsError) -> String {
@@ -121,23 +168,20 @@ pub(super) fn data_checks(
             checks.extend(found);
         }
     }
+    for category in categories {
+        checks.extend(misplaced_values(plan, profile, category)?);
+    }
     if profile.duplicate_row_count > 0 {
         checks.push(DataCheck {
             kind: "duplicates".to_owned(),
-            column: None,
             count: profile.duplicate_row_count,
-            average: false,
-            value: None,
-            usual: None,
-            figure: None,
-            without: None,
-            key: None,
+            ..DataCheck::default()
         });
     }
     Ok(checks)
 }
 
-/// The first bar of an average, when it stands out thanks to a few rows.
+/// The leading bars of an average, when they stand out thanks to a few rows.
 fn average_of_few(
     plan: &LazyFrame,
     category: &str,
@@ -150,6 +194,11 @@ fn average_of_few(
             number(column).count().alias("numbers"),
         ],
     )?;
+    // A small file has few rows everywhere: nothing stands out for that.
+    let mean = whole.get("mean");
+    if mean <= 0.0 || whole.count("numbers") < FEW_ROWS * 10 {
+        return Ok(None);
+    }
     let groups = plan
         .clone()
         .filter(col(category).is_not_null())
@@ -163,38 +212,202 @@ fn average_of_few(
         ])
         .filter(col("numbers").gt(lit(0)))
         .sort(
-            ["mean"],
-            SortMultipleOptions::default().with_order_descending(true),
+            ["mean", "value"],
+            SortMultipleOptions::default().with_order_descending_multi([true, false]),
         )
-        .limit(1)
+        .limit(MAX_LEADERS)
         .collect()
         .map_err(failed)?;
-    let value = groups
+    let values = groups
         .column("value")
-        .ok()
-        .and_then(|values| values.str().ok()?.get(0).map(str::to_owned));
-    let first = Row(groups);
-    let (mean, numbers) = (first.get("mean"), first.count("numbers"));
-    // A small file has few rows everywhere: nothing stands out for that.
-    let stands_out = whole.get("mean") > 0.0 && mean >= whole.get("mean") * LEAD;
-    if value.is_none()
-        || numbers >= FEW_ROWS
-        || whole.count("numbers") < FEW_ROWS * 10
-        || !stands_out
+        .and_then(|c| c.str())
+        .map_err(failed)?;
+    let means = groups
+        .column("mean")
+        .and_then(|c| c.f64())
+        .map_err(failed)?;
+    let numbers = groups
+        .column("numbers")
+        .and_then(|c| c.u64())
+        .map_err(failed)?;
+    let leaders = values
+        .iter()
+        .zip(means.iter())
+        .zip(numbers.iter())
+        .map_while(|((value, group), rows)| {
+            let (value, rows) = (value?, rows? as usize);
+            (rows < FEW_ROWS && group? >= mean * LEAD).then(|| (value.to_owned(), rows))
+        })
+        .collect::<Vec<_>>();
+    let Some((first, rows)) = leaders.first().cloned() else {
+        return Ok(None);
+    };
+    let found = DataCheck {
+        kind: "few".to_owned(),
+        column: Some(category.to_owned()),
+        count: rows,
+        average: true,
+        ..DataCheck::default()
+    };
+    Ok(Some(if leaders.len() == 1 {
+        DataCheck {
+            figure: means.get(0),
+            key: Some(first),
+            ..found
+        }
+    } else {
+        DataCheck {
+            count: leaders.iter().map(|(_, rows)| *rows).max().unwrap_or(rows),
+            fewest: leaders.iter().map(|(_, rows)| *rows).min(),
+            names: leaders.into_iter().map(|(value, _)| value).collect(),
+            ..found
+        }
+    }))
+}
+
+/// Whether going under zero is ordinary for a column of this name.
+fn signed_name(column: &str) -> bool {
+    // «netProfit» is two words.
+    let mut spaced = String::new();
+    let mut lower = false;
+    for character in column.chars() {
+        if lower && character.is_uppercase() {
+            spaced.push(' ');
+        }
+        lower = character.is_lowercase();
+        spaced.push(character);
+    }
+    normalize_text_value(&spaced, true)
+        .split(|character: char| !character.is_alphanumeric())
+        .any(|word| {
+            SIGNED_WORDS.contains(&word) || SIGNED_STEMS.iter().any(|stem| word.starts_with(stem))
+        })
+}
+
+/// How a value is written: «74 min» and «102 min» are both «0 min».
+fn shape(value: &str) -> String {
+    let mut shape = String::with_capacity(value.len());
+    for character in value.chars() {
+        if !character.is_ascii_digit() {
+            shape.push(character);
+        } else if !shape.ends_with('0') {
+            shape.push('0');
+        }
+    }
+    shape
+}
+
+/// Numbers with a word: a shape that tells columns apart.
+fn telling(shape: &str) -> bool {
+    shape.contains('0') && shape.chars().any(char::is_alphabetic)
+}
+
+/// The values of a text column with their rows, in order of appearance.
+fn value_rows(plan: &LazyFrame, column: &str) -> Result<Vec<(String, usize)>, String> {
+    let read = plan
+        .clone()
+        .filter(col(column).is_not_null())
+        .group_by_stable([col(column).cast(DataType::String).alias("value")])
+        .agg([len().cast(DataType::UInt64).alias("rows")])
+        .collect()
+        .map_err(failed)?;
+    let values = read.column("value").and_then(|c| c.str()).map_err(failed)?;
+    let rows = read.column("rows").and_then(|c| c.u64()).map_err(failed)?;
+    Ok(values
+        .iter()
+        .zip(rows.iter())
+        .filter_map(|(value, rows)| Some((value?.to_owned(), rows? as usize)))
+        .collect())
+}
+
+/// The rows of every shape, and of all of them.
+fn shape_rows(values: &[(String, usize)]) -> (HashMap<String, usize>, usize) {
+    let mut shapes = HashMap::new();
+    let mut total = 0;
+    for (value, rows) in values {
+        *shapes.entry(shape(value)).or_insert(0) += rows;
+        total += rows;
+    }
+    (shapes, total)
+}
+
+/// A handful of values of a shown category written as another column writes
+/// all of its own: a duration among the ratings.
+fn misplaced_values(
+    plan: &LazyFrame,
+    profile: &DatasetProfile,
+    category: &str,
+) -> Result<Option<DataCheck>, String> {
+    let text = |column: &&ColumnProfile| column.data_type == "str" && column.name != "_cambios";
+    if !profile
+        .columns
+        .iter()
+        .filter(text)
+        .any(|column| column.name == category && column.unique_count <= MAX_CATEGORY_VALUES)
     {
         return Ok(None);
     }
-    Ok(Some(DataCheck {
-        kind: "few".to_owned(),
-        column: Some(category.to_owned()),
-        count: numbers,
-        average: true,
-        value: None,
-        usual: None,
-        figure: Some(mean),
-        without: None,
-        key: value,
-    }))
+    let values = value_rows(plan, category)?;
+    let (shapes, total) = shape_rows(&values);
+    let rare = total as f64 * MAX_MISPLACED_SHARE;
+    let odd = values
+        .iter()
+        .filter(|(value, _)| {
+            let shape = shape(value);
+            telling(&shape) && shapes[&shape] as f64 <= rare
+        })
+        .collect::<Vec<_>>();
+    if odd.is_empty() || odd.iter().map(|(_, rows)| *rows).sum::<usize>() as f64 > rare {
+        return Ok(None);
+    }
+    let others = profile
+        .columns
+        .iter()
+        .filter(text)
+        .filter(|column| {
+            column.name != category
+                && column.unique_count <= MAX_SHAPED_VALUES
+                && column
+                    .maximum_length
+                    .is_some_and(|length| length <= MAX_SHAPED_LENGTH)
+        })
+        .take(MAX_SHAPED_COLUMNS);
+    for other in others {
+        let (shapes, total) = shape_rows(&value_rows(plan, &other.name)?);
+        let mut common = shapes.into_iter().collect::<Vec<_>>();
+        common.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+        common.truncate(MAX_SHAPES);
+        let covered = common.iter().map(|(_, rows)| rows).sum::<usize>();
+        if total < MIN_NUMBERS || (covered as f64) < total as f64 * SHAPED_SHARE {
+            continue;
+        }
+        // Every one of them must be telling, or the column has no one way.
+        if !common.iter().all(|(shape, _)| telling(shape)) {
+            continue;
+        }
+        let found = odd
+            .iter()
+            .filter(|(value, _)| {
+                let shape = shape(value);
+                common.iter().any(|(known, _)| *known == shape)
+            })
+            .collect::<Vec<_>>();
+        if !found.is_empty() {
+            return Ok(Some(DataCheck {
+                kind: "misplaced".to_owned(),
+                column: Some(category.to_owned()),
+                count: found.iter().map(|(_, rows)| *rows).sum(),
+                key: Some(other.name.clone()),
+                names: found
+                    .iter()
+                    .take(MAX_EXAMPLES)
+                    .map(|(value, _)| value.clone())
+                    .collect(),
+                ..DataCheck::default()
+            }));
+        }
+    }
+    Ok(None)
 }
 
 fn column_checks(plan: &LazyFrame, column: &str, average: bool) -> Result<Vec<DataCheck>, String> {
@@ -246,8 +459,7 @@ fn column_checks(plan: &LazyFrame, column: &str, average: bool) -> Result<Vec<Da
         value: None,
         usual: None,
         figure: Some(shown),
-        without: None,
-        key: None,
+        ..DataCheck::default()
     };
     let mut checks = Vec::new();
 
@@ -311,6 +523,19 @@ fn column_checks(plan: &LazyFrame, column: &str, average: bool) -> Result<Vec<Da
             value: Some(zeros as f64 / numbers as f64),
             without: Some(sum / (numbers - zeros) as f64),
             ..check("zeros", zeros)
+        });
+    }
+    // A few values under zero where all the rest are not: told even when they
+    // hardly move the average.
+    if average
+        && !coded
+        && negatives > 0
+        && negatives as f64 <= numbers as f64 * MAX_NEGATIVE_SHARE
+        && !signed_name(column)
+    {
+        checks.push(DataCheck {
+            value: Some(read.get("min")),
+            ..check("rareNegatives", negatives)
         });
     }
     let taken = read.get("negative_sum");
@@ -390,8 +615,126 @@ fn repeated_amount(
                 figure: Some(sum),
                 without: Some(once),
                 key: Some(key.name.clone()),
+                ..DataCheck::default()
             }));
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn checks_of(frame: &DataFrame, metric: &str, categories: &[&str]) -> Vec<DataCheck> {
+        let metrics: Vec<ReportMetric> = vec![serde_json::from_value(
+            serde_json::json!({ "kind": "average", "column": metric }),
+        )
+        .unwrap()];
+        let mut found = data_checks(
+            &frame.clone().lazy(),
+            &profile_dataset(frame).unwrap(),
+            &metrics,
+            &categories
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        // The invented rows repeat; that is not what is tested here.
+        found.retain(|check| check.kind != "duplicates");
+        found
+    }
+
+    #[test]
+    fn a_few_negatives_among_positives_are_told_unless_the_column_is_signed() {
+        let values = (0..1_000)
+            .map(|row| {
+                if row % 100 == 0 {
+                    -0.5
+                } else {
+                    100.0 + (row % 7) as f64
+                }
+            })
+            .collect::<Vec<f64>>();
+        let many = (0..1_000)
+            .map(|row| if row % 10 == 0 { -1.0 } else { 100.0 })
+            .collect::<Vec<f64>>();
+        let frame = df!(
+            "Demand Forecast" => values.clone(),
+            "netProfit" => values.clone(),
+            "Variación" => values,
+            "often" => many,
+        )
+        .unwrap();
+        let found = checks_of(&frame, "Demand Forecast", &[]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            (found[0].kind.as_str(), found[0].count, found[0].value),
+            ("rareNegatives", 10, Some(-0.5))
+        );
+        for column in ["netProfit", "Variación", "often"] {
+            assert!(checks_of(&frame, column, &[]).is_empty(), "{column}");
+        }
+    }
+
+    #[test]
+    fn every_leading_group_of_few_rows_goes_in_one_check() {
+        // WI 1 row, IN 3, UT 2, then NV with enough rows to stop.
+        let mut state = vec!["WI", "IN", "IN", "IN", "UT", "UT"];
+        let mut range = vec![220.0, 160.0, 160.0, 160.0, 150.0, 150.0];
+        state.extend(vec!["NV"; 20]);
+        range.extend(vec![110.0; 20]);
+        state.extend(vec!["WA"; 500]);
+        range.extend(vec![40.0; 500]);
+        let frame = df!("State" => state, "range" => range).unwrap();
+        let found = checks_of(&frame, "range", &["State"]);
+        let few = found.iter().find(|check| check.kind == "few").unwrap();
+        assert_eq!(few.names, ["WI", "IN", "UT"]);
+        assert_eq!(
+            (few.fewest, few.count, few.key.as_deref()),
+            (Some(1), 3, None)
+        );
+    }
+
+    #[test]
+    fn durations_among_the_ratings_are_told_and_ordinary_rare_values_are_not() {
+        let rows = 1_000;
+        let rating = (0..rows)
+            .map(|row| match row {
+                10 => "74 min",
+                20 => "84 min",
+                30 => "66 min",
+                40 => "NC-17",
+                _ => ["TV-MA", "PG-13", "R", "TV-14"][row % 4],
+            })
+            .collect::<Vec<_>>();
+        let duration = (0..rows)
+            .map(|row| match row % 10 {
+                0 => "1 Season".to_owned(),
+                1 => format!("{} Seasons", 2 + row % 5),
+                _ => format!("{} min", 60 + row % 90),
+            })
+            .collect::<Vec<_>>();
+        // One brand of one row, and codes that are not written any one way.
+        let brand = (0..rows)
+            .map(|row| if row == 5 { "Ferrari" } else { "Kia" })
+            .collect::<Vec<_>>();
+        let frame = df!(
+            "rating" => rating,
+            "duration" => duration,
+            "brand" => brand,
+            "year" => (0..rows).map(|row| 2_000 + (row % 20) as i64).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let found = checks_of(&frame, "year", &["rating", "brand"]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].kind, "misplaced");
+        assert_eq!(
+            (found[0].column.as_deref(), found[0].key.as_deref()),
+            (Some("rating"), Some("duration"))
+        );
+        assert_eq!(found[0].count, 3);
+        assert_eq!(found[0].names, ["74 min", "84 min", "66 min"]);
+    }
 }

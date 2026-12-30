@@ -1,11 +1,13 @@
 use super::date_inference::{DateInference, DateTally};
-use super::written_numbers::{WrittenNumber, WrittenNumberTally};
+use super::written_numbers::{WrittenNumber, WrittenNumberTally, WrittenNumberText};
 use super::*;
 
 pub(super) struct TextStatistics {
     pub(super) value_count: usize,
     pub(super) empty_count: usize,
     pub(super) sentinel_count: usize,
+    /// The «sin dato» texts and their cells; they add up to `sentinel_count`.
+    pub(super) sentinel_texts: Option<Vec<WrittenNumberText>>,
     pub(super) encoding_issue_count: usize,
     pub(super) minimum_length: Option<usize>,
     pub(super) maximum_length: Option<usize>,
@@ -637,9 +639,31 @@ struct TextTally {
     written: WrittenNumberTally,
     /// How many cells hold each word marker; lone ones are data (FUN-19).
     word_markers: HashMap<String, usize>,
+    /// Cells per «sin dato» text, without the spaces around it.
+    sentinel_texts: HashMap<String, usize>,
     /// Non-dates allowed before date parsing stops (REN-01).
     date_failure_budget: Option<usize>,
     date_failures: usize,
+}
+
+/// Most repeated first. Lone word markers are data (FUN-19), so they are left
+/// out, as in the count.
+fn sentinel_text_list(
+    texts: HashMap<String, usize>,
+    word_markers: &HashMap<String, usize>,
+) -> Option<Vec<WrittenNumberText>> {
+    let mut listed = texts
+        .into_iter()
+        .filter(|(value, _)| word_markers.get(&normalize_text_value(value, true)) != Some(&1))
+        .map(|(value, cell_count)| WrittenNumberText { value, cell_count })
+        .collect::<Vec<_>>();
+    listed.sort_by(|left, right| {
+        right
+            .cell_count
+            .cmp(&left.cell_count)
+            .then_with(|| left.value.cmp(&right.value))
+    });
+    (!listed.is_empty()).then_some(listed)
 }
 
 impl TextTally {
@@ -673,6 +697,9 @@ impl TextTally {
         for (marker, count) in later.word_markers {
             *self.word_markers.entry(marker).or_insert(0) += count;
         }
+        for (text, count) in later.sentinel_texts {
+            *self.sentinel_texts.entry(text).or_insert(0) += count;
+        }
         self.date_failures += later.date_failures;
     }
 
@@ -691,6 +718,9 @@ impl TextTally {
         let is_sentinel = short && SENTINEL_VALUES.contains(&normalized.as_str());
         if is_sentinel && is_word_sentinel(&normalized) {
             *self.word_markers.entry(normalized.clone()).or_insert(0) += count;
+        }
+        if is_sentinel {
+            *self.sentinel_texts.entry(trimmed.to_owned()).or_insert(0) += count;
         }
         self.empty_count += count * usize::from(trimmed.is_empty());
         self.sentinel_count += count * usize::from(is_sentinel);
@@ -775,6 +805,7 @@ impl TextTally {
             value_count: self.value_count,
             empty_count: self.empty_count,
             sentinel_count: self.sentinel_count,
+            sentinel_texts: sentinel_text_list(self.sentinel_texts, &self.word_markers),
             encoding_issue_count: self.encoding_issue_count,
             minimum_length: self.minimum_length,
             maximum_length: self.maximum_length,
@@ -953,6 +984,9 @@ where
         sentinel_count: text_statistics
             .as_ref()
             .map(|statistics| statistics.sentinel_count),
+        sentinel_texts: text_statistics
+            .as_ref()
+            .and_then(|statistics| statistics.sentinel_texts.clone()),
         encoding_issue_count: text_statistics
             .as_ref()
             .map(|statistics| statistics.encoding_issue_count),
@@ -1070,6 +1104,8 @@ pub(super) struct SourceTextAccumulator {
     written: WrittenNumberTally,
     /// How many cells hold each word marker; lone ones are data (FUN-19).
     word_markers: HashMap<String, usize>,
+    /// Cells per «sin dato» text, without the spaces around it.
+    sentinel_texts: HashMap<String, usize>,
     /// REN-01: the last date text read and what it gave (date and month-first
     /// date). Rows sorted by time repeat a timestamp many times in a row, and
     /// reading one tries every supported format.
@@ -1100,6 +1136,7 @@ impl SourceTextAccumulator {
             points: PointReading::default(),
             written: WrittenNumberTally::default(),
             word_markers: HashMap::new(),
+            sentinel_texts: HashMap::new(),
             last_date: None,
         }
     }
@@ -1109,9 +1146,9 @@ impl SourceTextAccumulator {
         column: &Column,
         numeric: &mut SourceNumericAccumulator,
     ) -> Result<(), String> {
-        let values = column
-            .str()
-            .map_err(|error| format!("No se pudo analizar la columna source-backed: {error}"))?;
+        let values = column.str().map_err(|error| {
+            format!("No se pudo analizar la columna del archivo grande: {error}")
+        })?;
         // REN-01: a long text column, such as a timestamp read as text, is
         // checked in consecutive parts at the same time and merged in order.
         // Group counts stay in one ordered pass beside them, because the first
@@ -1186,6 +1223,9 @@ impl SourceTextAccumulator {
         for (marker, count) in later.word_markers {
             *self.word_markers.entry(marker).or_insert(0) += count;
         }
+        for (text, count) in later.sentinel_texts {
+            *self.sentinel_texts.entry(text).or_insert(0) += count;
+        }
     }
 
     /// Everything but the group counts for one cell; a number read from it,
@@ -1208,6 +1248,14 @@ impl SourceTextAccumulator {
         let is_sentinel = short && SENTINEL_VALUES.contains(&normalized.as_str());
         if is_sentinel && is_word_sentinel(&normalized) {
             *self.word_markers.entry(normalized.clone()).or_insert(0) += 1;
+        }
+        if is_sentinel {
+            match self.sentinel_texts.get_mut(trimmed) {
+                Some(count) => *count += 1,
+                None => {
+                    self.sentinel_texts.insert(trimmed.to_owned(), 1);
+                }
+            }
         }
         self.sentinel_count = self.sentinel_count.saturating_add(usize::from(is_sentinel));
         self.marker_count = self
@@ -1310,6 +1358,7 @@ impl SourceTextAccumulator {
                 value_count: self.value_count,
                 empty_count: self.empty_count,
                 sentinel_count: self.sentinel_count,
+                sentinel_texts: sentinel_text_list(self.sentinel_texts, &self.word_markers),
                 encoding_issue_count: self.encoding_issue_count,
                 minimum_length: self.minimum_length,
                 maximum_length: self.maximum_length,
@@ -1443,7 +1492,7 @@ impl SourceColumnAccumulator {
         } else if self.is_primitive_numeric {
             for row_index in 0..column.len() {
                 let value = column.get(row_index).map_err(|error| {
-                    format!("No se pudo analizar la columna numérica source-backed: {error}")
+                    format!("No se pudo analizar la columna numérica del archivo grande: {error}")
                 })?;
                 // FUN-37: integers keep their exact bounds, not an f64 copy.
                 if let Some(integer) = exact_integer_value(&value) {
@@ -1457,7 +1506,7 @@ impl SourceColumnAccumulator {
         } else if self.is_temporal {
             for row_index in 0..column.len() {
                 let value = column.get(row_index).map_err(|error| {
-                    format!("No se pudo analizar la columna temporal source-backed: {error}")
+                    format!("No se pudo analizar la columna de fecha del archivo grande: {error}")
                 })?;
                 if let Some(datetime) = quality_datetime_value(value.clone()) {
                     let display_value =
@@ -1584,6 +1633,9 @@ impl SourceColumnAccumulator {
                     .as_ref()
                     .and_then(|statistics| statistics.invalid_type_count),
                 sentinel_count: text.as_ref().map(|statistics| statistics.sentinel_count),
+                sentinel_texts: text
+                    .as_ref()
+                    .and_then(|statistics| statistics.sentinel_texts.clone()),
                 encoding_issue_count: text
                     .as_ref()
                     .map(|statistics| statistics.encoding_issue_count),
@@ -2441,10 +2493,10 @@ where
     C: Fn() -> bool + Sync,
 {
     let date_values = frame.column(date_column).map_err(|_| {
-        format!("La columna de fecha '{date_column}' no existe en el dataset activo.")
+        format!("La columna de fecha '{date_column}' no existe en el archivo abierto.")
     })?;
     let metric_values = frame.column(value_column).map_err(|_| {
-        format!("La columna numérica '{value_column}' no existe en el dataset activo.")
+        format!("La columna numérica '{value_column}' no existe en el archivo abierto.")
     })?;
     let mut data = TemporalAggregationSummaryData {
         total_row_count: frame.height(),
@@ -2565,7 +2617,9 @@ where
         source_format,
         DuckDbFileFormat::Parquet | DuckDbFileFormat::Json
     ) {
-        return Err("El formato source-backed no admite tendencias temporales.".to_owned());
+        return Err(
+            "Este formato no permite ver tendencias en el tiempo con archivos grandes.".to_owned(),
+        );
     }
     let directory = tempfile::tempdir()
         .map_err(|error| format!("No se pudo preparar el agregado temporal: {error}"))?;
@@ -2632,7 +2686,9 @@ where
             )?;
             Ok((Some(WorkingCopyHold::Temporary(directory)), snapshot))
         }
-        DuckDbFileFormat::Json => Err("El formato no admite un perfil source-backed.".to_owned()),
+        DuckDbFileFormat::Json => {
+            Err("Este formato no permite analizar un archivo grande.".to_owned())
+        }
     }
 }
 
@@ -2866,7 +2922,7 @@ where
             (Some(directory), snapshot)
         }
         DuckDbFileFormat::Json => {
-            return Err("El formato no admite un perfil source-backed.".to_owned())
+            return Err("Este formato no permite analizar un archivo grande.".to_owned())
         }
     };
     let schema = read_parquet_schema_frame(&snapshot_path)?;
@@ -2985,10 +3041,10 @@ where
     report("Analizando columnas", 100);
     ensure_not_cancelled(is_cancelled())?;
     let final_size = fs::metadata(source_path)
-        .map_err(|error| format!("No se pudieron verificar los metadatos source-backed: {error}"))?
+        .map_err(|error| format!("No se pudieron verificar los datos del archivo grande: {error}"))?
         .len();
     if final_size != expected_file_size {
-        return Err("El archivo source-backed cambió durante el perfilado.".to_owned());
+        return Err("El archivo grande cambió durante el perfilado.".to_owned());
     }
     if let (Some(directory), Some(size)) = (snapshot_directory, size_before_copy) {
         remember_profile_snapshot(
@@ -3136,5 +3192,32 @@ mod parallel_text_tally_tests {
         assert_eq!(whole_numeric.value_count, blocks_numeric.value_count);
         assert_eq!(whole_numeric.mean, blocks_numeric.mean);
         assert_eq!(whole_numeric.m2, blocks_numeric.m2);
+    }
+}
+
+#[cfg(test)]
+mod sentinel_text_tests {
+    use super::*;
+
+    /// The texts listed in «Ver» add up to the count of the title, the same in
+    /// memory and on disk.
+    #[test]
+    fn marker_texts_add_up_to_the_count_on_both_paths() {
+        // «unknown» alone is data (FUN-19), so it is not listed.
+        let values = ["?", " ? ", "N/A", "Unknown", "abc", "?", ""];
+        let frame = df!("nota" => values).unwrap();
+        let memory = profile_dataset(&frame).unwrap();
+        let listed = memory.columns[0].sentinel_texts.clone().unwrap();
+        let shown = listed
+            .iter()
+            .map(|text| (text.value.as_str(), text.cell_count))
+            .collect::<Vec<_>>();
+        assert_eq!(shown, vec![("?", 3), ("", 1), ("N/A", 1)]);
+        assert_eq!(memory.columns[0].sentinel_count, Some(5));
+
+        let mut accumulator = SourceColumnAccumulator::new(&frame.columns()[0]);
+        accumulator.update(&frame.columns()[0]).unwrap();
+        let (disk, _) = accumulator.finish(values.len(), 6).unwrap();
+        assert_eq!(disk.sentinel_texts, Some(listed));
     }
 }

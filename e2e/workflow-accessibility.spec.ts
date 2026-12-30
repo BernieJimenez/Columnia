@@ -29,7 +29,7 @@ const explore = {
   }],
   histogram: { column: "importe", bins: [{ lower: 0, upper: 10, count: 2 }, { lower: 10, upper: 20, count: 1 }], ignoredCount: 0, integer: false },
   trend: null,
-  options: { categories: [], measures: [], dates: [], textDates: [] },
+  options: { categories: [], measures: [], metrics: [], dates: [], textDates: [] },
 } satisfies ExplorePanel;
 
 const exportResult = {

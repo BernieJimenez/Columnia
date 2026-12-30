@@ -67,7 +67,7 @@ describe("ProjectsPanel", () => {
 
     fireEvent.click(summary);
     expect(options).toHaveAttribute("open");
-    expect(screen.getByText(/^Espacio persistente \(snapshot \+ historial\): 1[.,]5 KiB$/)).toBeInTheDocument();
+    expect(screen.getByText(/^Espacio que ocupa \(copia \+ historial\): 1[.,]5 KiB$/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Recuperar proyecto" }));
     expect(props.onOpen).toHaveBeenCalledWith("recovery-id");
     expect(screen.queryByText(/C:\\/)).not.toBeInTheDocument();
@@ -103,7 +103,7 @@ describe("ProjectsPanel", () => {
   it("presenta la eliminación como alertdialog y conserva el dataset en memoria", () => {
     const props = renderPanel({ deletion: { kind: "confirming", project: recovery } });
     expect(screen.getByRole("alertdialog", { name: "Eliminar “Ventas recuperables”" })).toHaveTextContent(
-      "El dataset abierto en memoria no se descartará.",
+      "El archivo que tengas abierto no se cierra.",
     );
     fireEvent.click(screen.getByRole("button", { name: "Eliminar proyecto" }));
     expect(props.onDeleteConfirm).toHaveBeenCalledOnce();

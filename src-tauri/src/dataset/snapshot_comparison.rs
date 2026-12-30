@@ -30,9 +30,9 @@ pub(super) async fn compare_history_snapshots_impl(
         let (before_frame, before_label, after_frame, after_label) = {
             let state = app.state::<DatasetState>();
             let current = state.current.lock_recovering();
-            let dataset = current
-                .as_ref()
-                .ok_or_else(|| "No hay un dataset activo para comparar revisiones.".to_owned())?;
+            let dataset = current.as_ref().ok_or_else(|| {
+                "No hay ningún archivo abierto para comparar versiones.".to_owned()
+            })?;
             if !dataset.history.snapshots_enabled {
                 return Err(dataset.history.degraded_reason.clone().unwrap_or_else(|| {
                     "La comparación no está disponible porque el historial está desactivado."
@@ -67,7 +67,7 @@ pub(super) async fn compare_history_snapshots_impl(
         let current = state.current.lock_recovering();
         let dataset = current
             .as_ref()
-            .ok_or_else(|| "El dataset cambió durante la comparación.".to_owned())?;
+            .ok_or_else(|| "El archivo cambió durante la comparación.".to_owned())?;
         if !dataset.history.contains_id(&before_snapshot_id)
             || !dataset.history.contains_id(&after_snapshot_id)
         {

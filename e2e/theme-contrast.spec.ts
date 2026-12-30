@@ -69,7 +69,7 @@ const explore = {
   categories: [{ column: "cliente", bars: [{ value: "Ana", count: 2, amount: 21 }, { value: null, count: 1, amount: 10.5 }], otherCount: 0, distinctCount: 2 }],
   histogram: { column: "total", bins: [{ lower: 10, upper: 11, count: 2 }], ignoredCount: 0, integer: false },
   trend: { column: "fecha", granularity: "month", points: [{ period: "2025-01", count: 1, amount: 16 }, { period: "2025-02", count: 2, amount: 15.5 }] },
-  options: { categories: ["cliente"], measures: ["total"], dates: ["fecha"], textDates: [] },
+  options: { categories: ["cliente"], measures: ["total"], metrics: [{ kind: "sum", column: "total" }, { kind: "average", column: "total" }], dates: ["fecha"], textDates: [] },
 } satisfies ExplorePanel;
 
 async function installContrastMock(page: Page) {

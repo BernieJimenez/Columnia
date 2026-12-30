@@ -1979,7 +1979,7 @@ where
                     &is_cancelled,
                 )?;
                 let rule_result = result.rules.first().ok_or_else(|| {
-                    "La validación source-backed no devolvió la regla esperada.".to_owned()
+                    "La validación del archivo grande no devolvió la regla esperada.".to_owned()
                 })?;
                 counts[index] = (rule_result.checked_count, rule_result.invalid_count);
             }
@@ -2102,10 +2102,10 @@ where
         .collect::<Vec<_>>();
     let failed_rules = results.iter().filter(|result| !result.passed).count();
     let final_size = fs::metadata(source_path)
-        .map_err(|error| format!("No se pudieron verificar los metadatos source-backed: {error}"))?
+        .map_err(|error| format!("No se pudieron verificar los datos del archivo grande: {error}"))?
         .len();
     if final_size != expected_file_size {
-        return Err("El archivo source-backed cambió durante la validación de calidad.".to_owned());
+        return Err("El archivo grande cambió durante la validación de calidad.".to_owned());
     }
     Ok(QualityValidationResult {
         passed: failed_rules == 0,

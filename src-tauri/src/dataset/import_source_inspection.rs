@@ -8,7 +8,7 @@ pub(super) async fn pick_dataset_source_impl(
         .dialog()
         .file()
         .add_filter(
-            "Datasets compatibles",
+            "Archivos compatibles",
             &[
                 "csv", "tsv", "txt", "json", "jsonl", "ndjson", "parquet", "xlsx", "xls", "xlsb",
                 "ods",

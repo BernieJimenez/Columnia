@@ -87,9 +87,9 @@ where
         .map_err(|error| format!("No se pudo inspeccionar la fuente comparada: {error}"))?
         .len();
     let directory = locked_directory(COMPARISON_DIRECTORY_PREFIX)
-        .map_err(|error| format!("No se pudo preparar el snapshot comparado: {error}"))?;
+        .map_err(|error| format!("No se pudo preparar la copia comparada: {error}"))?;
     let mut temporary = tempfile::NamedTempFile::new_in(directory.path())
-        .map_err(|error| format!("No se pudo crear el snapshot comparado: {error}"))?;
+        .map_err(|error| format!("No se pudo crear la copia comparada: {error}"))?;
     let mut source = File::open(path)
         .map_err(|error| format!("No se pudo abrir la fuente comparada: {error}"))?;
     let mut buffer = [0_u8; 64 * 1024];
@@ -110,17 +110,17 @@ where
     }
     ensure_not_cancelled(is_cancelled())?;
     if copied != source_size {
-        return Err("La fuente comparada cambió durante la copia al snapshot.".to_owned());
+        return Err("La fuente comparada cambió durante la copia.".to_owned());
     }
     temporary
         .as_file()
         .sync_all()
-        .map_err(|error| format!("No se pudo sincronizar el snapshot comparado: {error}"))?;
+        .map_err(|error| format!("No se pudo sincronizar la copia comparada: {error}"))?;
     ensure_not_cancelled(is_cancelled())?;
     let destination = directory.path().join("compared.parquet");
     temporary
         .persist(&destination)
-        .map_err(|error| format!("No se pudo publicar el snapshot comparado: {}", error.error))?;
+        .map_err(|error| format!("No se pudo publicar la copia comparada: {}", error.error))?;
     ensure_not_cancelled(is_cancelled())?;
     Ok((directory, destination))
 }
@@ -137,7 +137,7 @@ where
 {
     ensure_not_cancelled(is_cancelled())?;
     let directory = locked_directory(COMPARISON_DIRECTORY_PREFIX)
-        .map_err(|error| format!("No se pudo preparar el snapshot comparado: {error}"))?;
+        .map_err(|error| format!("No se pudo preparar la copia comparada: {error}"))?;
     let temporary = directory.path().join("compared.partial.parquet");
     crate::duckdb_query::materialize_file_to_parquet_with_cancel(
         path,
@@ -149,7 +149,7 @@ where
     ensure_not_cancelled(is_cancelled())?;
     let destination = directory.path().join("compared.parquet");
     fs::rename(&temporary, &destination)
-        .map_err(|error| format!("No se pudo publicar el snapshot comparado: {error}"))?;
+        .map_err(|error| format!("No se pudo publicar la copia comparada: {error}"))?;
     ensure_not_cancelled(is_cancelled())?;
     Ok((directory, destination))
 }
@@ -169,7 +169,7 @@ where
 {
     ensure_not_cancelled(is_cancelled())?;
     let directory = locked_directory(PROFILE_DIRECTORY_PREFIX)
-        .map_err(|error| format!("No se pudo preparar el snapshot comparado: {error}"))?;
+        .map_err(|error| format!("No se pudo preparar la copia comparada: {error}"))?;
     let temporary = directory.directory.path().join("compared.partial.parquet");
     crate::duckdb_query::materialize_file_to_parquet_with_progress(
         path,
@@ -181,7 +181,7 @@ where
     ensure_not_cancelled(is_cancelled())?;
     let destination = directory.directory.path().join("compared.parquet");
     fs::rename(&temporary, &destination)
-        .map_err(|error| format!("No se pudo publicar el snapshot comparado: {error}"))?;
+        .map_err(|error| format!("No se pudo publicar la copia comparada: {error}"))?;
     Ok((directory, destination))
 }
 
@@ -196,7 +196,7 @@ where
     let column_names = json_record_column_names_with_cancel(path, is_cancelled.clone())?;
     ensure_not_cancelled(is_cancelled())?;
     let directory = locked_directory(COMPARISON_DIRECTORY_PREFIX)
-        .map_err(|error| format!("No se pudo preparar el snapshot comparado: {error}"))?;
+        .map_err(|error| format!("No se pudo preparar la copia comparada: {error}"))?;
     let temporary = directory.path().join("compared.partial.parquet");
     crate::duckdb_query::materialize_file_to_parquet_with_cancel(
         path,
@@ -208,7 +208,7 @@ where
     ensure_not_cancelled(is_cancelled())?;
     let destination = directory.path().join("compared.parquet");
     fs::rename(&temporary, &destination)
-        .map_err(|error| format!("No se pudo publicar el snapshot comparado: {error}"))?;
+        .map_err(|error| format!("No se pudo publicar la copia comparada: {error}"))?;
     ensure_not_cancelled(is_cancelled())?;
     Ok((directory, destination))
 }
@@ -231,7 +231,7 @@ where
         .first()
         .ok_or_else(|| "El libro no contiene hojas que se puedan comparar.".to_owned())?;
     let directory = locked_directory(COMPARISON_DIRECTORY_PREFIX)
-        .map_err(|error| format!("No se pudo preparar el snapshot comparado: {error}"))?;
+        .map_err(|error| format!("No se pudo preparar la copia comparada: {error}"))?;
     let temporary = directory.path().join("compared.partial.parquet");
     let row_count = if matches!(extension, "xlsx" | "xlsb") {
         let plan = spreadsheet_snapshot_plan_from_stream(
@@ -261,11 +261,11 @@ where
         .map_err(|error| format!("No se pudo verificar la fuente comparada: {error}"))?
         .len();
     if final_size != source_size {
-        return Err("La fuente comparada cambió durante la creación del snapshot.".to_owned());
+        return Err("La fuente comparada cambió durante la preparación de la copia.".to_owned());
     }
     let destination = directory.path().join("compared.parquet");
     fs::rename(&temporary, &destination)
-        .map_err(|error| format!("No se pudo publicar el snapshot comparado: {error}"))?;
+        .map_err(|error| format!("No se pudo publicar la copia comparada: {error}"))?;
     ensure_not_cancelled(is_cancelled())?;
     Ok((directory, destination, row_count))
 }
@@ -279,44 +279,44 @@ where
 {
     ensure_not_cancelled(is_cancelled())?;
     let directory = locked_directory(COMPARISON_DIRECTORY_PREFIX)
-        .map_err(|error| format!("No se pudo preparar el snapshot comparado: {error}"))?;
+        .map_err(|error| format!("No se pudo preparar la copia comparada: {error}"))?;
     let mut temporary = tempfile::NamedTempFile::new_in(directory.path())
-        .map_err(|error| format!("No se pudo crear el snapshot comparado: {error}"))?;
+        .map_err(|error| format!("No se pudo crear la copia comparada: {error}"))?;
     let schema_frame = frame.slice(0, 0);
     let mut writer = ParquetWriter::new(temporary.as_file_mut())
         .set_parallel(false)
         .batched(schema_frame.schema())
-        .map_err(|error| format!("No se pudo preparar el snapshot comparado: {error}"))?;
+        .map_err(|error| format!("No se pudo preparar la copia comparada: {error}"))?;
     let mut offset = 0usize;
     while offset < frame.height() {
         ensure_not_cancelled(is_cancelled())?;
         let row_count = LOCAL_QUERY_BLOCK_ROWS.min(frame.height() - offset);
         let slice_offset = i64::try_from(offset)
-            .map_err(|_| "El snapshot comparado supera la capacidad del escritor.".to_owned())?;
+            .map_err(|_| "La copia comparada supera la capacidad del escritor.".to_owned())?;
         let mut batch = frame.slice(slice_offset, row_count);
         // The batched writer requires every column to share the chunk layout.
         batch.align_chunks_par();
         ensure_not_cancelled(is_cancelled())?;
         writer
             .write_batch(&batch)
-            .map_err(|error| format!("No se pudo escribir el snapshot comparado: {error}"))?;
+            .map_err(|error| format!("No se pudo escribir la copia comparada: {error}"))?;
         offset += row_count;
         ensure_not_cancelled(is_cancelled())?;
     }
     ensure_not_cancelled(is_cancelled())?;
     writer
         .finish()
-        .map_err(|error| format!("No se pudo cerrar el snapshot comparado: {error}"))?;
+        .map_err(|error| format!("No se pudo cerrar la copia comparada: {error}"))?;
     ensure_not_cancelled(is_cancelled())?;
     temporary
         .as_file()
         .sync_all()
-        .map_err(|error| format!("No se pudo sincronizar el snapshot comparado: {error}"))?;
+        .map_err(|error| format!("No se pudo sincronizar la copia comparada: {error}"))?;
     ensure_not_cancelled(is_cancelled())?;
     let destination = directory.path().join("compared.parquet");
     temporary
         .persist(&destination)
-        .map_err(|error| format!("No se pudo publicar el snapshot comparado: {}", error.error))?;
+        .map_err(|error| format!("No se pudo publicar la copia comparada: {}", error.error))?;
     ensure_not_cancelled(is_cancelled())?;
     Ok((directory, destination))
 }

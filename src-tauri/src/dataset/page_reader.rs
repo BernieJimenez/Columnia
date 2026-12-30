@@ -12,7 +12,7 @@ fn validate_dataset_page_request(
     }
 
     if offset > row_count {
-        return Err("La página solicitada está fuera del dataset activo.".into());
+        return Err("La página solicitada está fuera del archivo abierto.".into());
     }
     Ok(())
 }
@@ -161,7 +161,7 @@ where
 /// ARQ-07: a source that no longer matches the dataset is said, not hidden
 /// behind a full materialization.
 pub(super) const SOURCE_CHANGED_DURING_PAGE: &str =
-    "La fuente cambió durante la lectura y ya no coincide con el dataset activo.";
+    "La fuente cambió durante la lectura y ya no coincide con el archivo abierto.";
 
 /// Where a page can be read from without materializing the dataset.
 enum PageSource {
@@ -194,9 +194,9 @@ where
         // A page does not wait for a pending initial history snapshot: the
         // frame in memory is that version, and 50 rows of it cost nothing.
         let current = state.current.lock_now();
-        let dataset = current.as_ref().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_ref()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         if dataset.history.baseline_pending() && !dataset.source_backed {
             return dataset_page_with_cancel(&dataset.frame, offset, limit, is_cancelled);
         }
@@ -256,9 +256,9 @@ where
     }
 
     let mut current = state.current.lock_recovering();
-    let dataset = current.as_mut().ok_or_else(|| {
-        "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-    })?;
+    let dataset = current
+        .as_mut()
+        .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
     materialize_loaded_dataset_with_cancel(dataset, is_cancelled)?;
     ensure_not_cancelled(is_cancelled())?;
     dataset_page_with_cancel(&dataset.frame, offset, limit, is_cancelled)

@@ -32,7 +32,7 @@ const visuals: ReportVisual[] = [
   { ...box, id: "v4", edits: ["date", "metric"], title: "Total por mes", content: { kind: "line", items: [{ label: "2025-01", value: 10 }, { label: "2025-02", value: 40 }, { label: "2025-03", value: 20 }], even: false, format: exact } },
   { ...box, id: "v5", title: "Ciudad", content: { kind: "slicer", values: [null, "Cali"], moreCount: 1 } },
   { ...box, id: "v6", title: "Zona", height: 88, content: { kind: "slicer", values: ["A"], moreCount: 0 } },
-  { ...box, id: "v7", title: "Detalle", content: { kind: "table", columns: ["ciudad", "total"], numeric: [false, true], rows: [["Cali", "30"], [null, "2"]] } },
+  { ...box, id: "v7", title: "Detalle", content: { kind: "table", columns: ["ciudad", "total"], numeric: [false, true], rows: [["Cali", "30"], [null, "2.55"]] } },
   { ...box, id: "v8", title: "Vacío", content: { kind: "bars", items: [], moreCount: 0, lowest: 0, even: false, format: exact } },
   { ...box, id: "v9", title: "Total por canal", content: { kind: "share", items: [{ label: "Tienda", value: 60 }, { label: "Web", value: 30 }, { label: null, value: 10 }] } },
   { ...box, id: "v10", title: "Total por año", content: { kind: "columns", items: Array.from({ length: 12 }, (_, index) => ({ label: `${2010 + index}`, value: 20_000 + index })), format: { unit: 1_000, decimals: 0 } } },
@@ -42,7 +42,7 @@ const palettes: ReportPreview["options"]["palettes"] = [
   { id: "green", high: "#0b6b5d", low: "#7fc0b3", main: "#008672", desk: "#eef3f1", edge: "#dbe5e1", series: ["#008672"] },
   { id: "blue", high: "#1f4e8c", low: "#9dbce4", main: "#3b74c9", desk: "#eef2f8", edge: "#d9e2ee", series: ["#3b74c9"] },
 ];
-const options = { measures: ["total", "edad"], dates: ["fecha", "alta"], categories: ["ciudad", "zona", "canal"], textDates: [], textNumbers: [], palettes };
+const options = { measures: ["total", "edad"], metrics: [{ kind: "sum" as const, column: "total" }, { kind: "average" as const, column: "total" }, { kind: "average" as const, column: "edad" }], dates: ["fecha", "alta"], categories: ["ciudad", "zona", "canal"], textDates: [], textNumbers: [], palettes };
 
 /** Answers like the engine: the choices made, over the automatic ones. */
 function answer(request: ReportRequest): ReportPreview {
@@ -76,7 +76,7 @@ function open(current: ReportDesign | null = null) {
 }
 
 describe("ReportDesigner", () => {
-  it("enseña los promedios casi iguales en una tabla y con los números de Power BI", async () => {
+  it("enseña los promedios casi iguales en una tabla, con los números en español", async () => {
     const even: ReportVisual[] = [
       { ...box, id: "v1", title: "Uso de CPU promedio", notes: [{ kind: "range", before: "De", from: 0, to: 1000, decimals: 0 }], content: { kind: "card", value: 49.96, format: { unit: 1, decimals: 2 }, change: null, main: true } },
       { ...box, id: "v2", title: "Uso de CPU promedio por mes", content: { kind: "line", items: [{ label: "2025-01", value: 50 }, { label: "2025-02", value: 49.9 }], even: true, format: { unit: 1, decimals: 2 } } },
@@ -90,8 +90,8 @@ describe("ReportDesigner", () => {
 
     const card = await findFigure("Uso de CPU promedio");
     expect(card).toHaveAttribute("data-main");
-    expect(within(card).getByText("De 0 a 1,000")).toBeInTheDocument();
-    expect(within(card).getByText("49.96")).toBeInTheDocument();
+    expect(within(card).getByText("De 0 a 1.000")).toBeInTheDocument();
+    expect(within(card).getByText("49,96")).toBeInTheDocument();
     // A level line with its points and a scale without idle decimals, not a block.
     const line = figure("Uso de CPU promedio por mes");
     expect(line.querySelector("polygon")).toBeNull();
@@ -100,7 +100,7 @@ describe("ReportDesigner", () => {
     const table = within(figure("Por prioridad"));
     expect(table.getByText("Sin este dato: 10 % de las filas")).toBeInTheDocument();
     expect(table.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Prioridad", "% de filas", "Uso de CPU"]);
-    expect(table.getAllByRole("row").slice(1).map((row) => row.textContent)).toEqual(["alta60 %49.96", "baja40 %"]);
+    expect(table.getAllByRole("row").slice(1).map((row) => row.textContent)).toEqual(["alta60 %49,96", "baja40 %"]);
     expect(table.getByText("Y 2 más en Power BI")).toBeInTheDocument();
   });
 
@@ -131,6 +131,7 @@ describe("ReportDesigner", () => {
     expect(screen.getByText(/^No salen en la página: id, correo\./)).toBeInTheDocument();
     expect(within(figure("Detalle")).getAllByRole("row")).toHaveLength(3);
     expect(within(figure("Detalle")).getByRole("columnheader", { name: "total" })).toHaveClass("report-table__number");
+    expect(within(figure("Detalle")).getByRole("cell", { name: "2,55" })).toBeInTheDocument();
     // The short name says what is shown; the line below, how it is calculated.
     expect(bars).toHaveTextContent("Total por ciudadSuma, de mayor a menor");
     expect(within(figure("Total por canal")).getAllByRole("listitem").map((part) => part.textContent)).toEqual(["Tienda60 %", "Web30 %", "(En blanco)10 %"]);

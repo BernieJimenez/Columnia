@@ -386,7 +386,7 @@ describe("LoadPhase", () => {
 
     expect(screen.getByRole("heading", { name: "anterior.csv" })).toBeInTheDocument();
     expect(screen.getByRole("alertdialog", { name: "El esquema difiere del perfil guardado" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Cancelar y conservar dataset" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar y conservar el archivo actual" }));
     expect(onSchemaMismatchAction).toHaveBeenCalledWith({ kind: "cancelled" });
     expect(screen.getByRole("heading", { name: "anterior.csv" })).toBeInTheDocument();
   });
@@ -796,7 +796,7 @@ describe("LoadPhase: ramas de error, cancelación, codificación y perfil (QA-12
     view.rerender(<LoadPhase {...minimal} inspection={{ kind: "resource_preflight", source: delimitedSource }} />);
     fireEvent.click(screen.getByRole("button", { name: "Continuar con la carga" }));
     view.rerender(<LoadPhase {...minimal} inspection={{ kind: "schema_mismatch", source: delimitedSource, profile, mismatch: { code: "importProfileSchemaMismatch", missingColumns: ["a"], addedColumns: [], changedTypes: [] }, sheetId: null, headerMode: null }} />);
-    fireEvent.click(screen.getByRole("button", { name: "Cancelar y conservar dataset" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar y conservar el archivo actual" }));
     view.rerender(<LoadPhase {...minimal} inspection={{ ...pending, headerReviewLoading: false, error: `${LEGACY_ENCODING_PREFIX}x` }} />);
     fireEvent.click(screen.getByRole("button", { name: "Convertir y continuar" }));
     view.rerender(<LoadPhase {...minimal} inspection={{ ...pending, headerReviewLoading: false, error: "y" }} />);
@@ -946,7 +946,7 @@ describe("LoadPhase: dataset cargado, errores, atajo y diálogo (crítica del 20
     );
 
     const header = screen.getByRole("heading", { name: "ventas.csv" }).closest("header");
-    const metrics = screen.getByLabelText("Resumen del dataset");
+    const metrics = screen.getByLabelText("Resumen del archivo");
     // The figures follow the heading, not the end of the page.
     expect(header?.nextElementSibling).toBe(metrics);
     const primaries = document.querySelectorAll(".primary-action");
@@ -998,7 +998,7 @@ describe("LoadPhase: dataset cargado, errores, atajo y diálogo (crítica del 20
   it("con un dataset, el error de elegir archivo sale junto a «Elegir otro archivo»", () => {
     render(<LoadPhase {...loadPhaseProps()} datasetStatus={loaded} inspection={{ kind: "error", message: "formato desconocido" }} />);
     const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("Tu dataset actual no cambió.");
+    expect(alert).toHaveTextContent("Tu archivo actual no cambió.");
     expect(alert.closest(".load-change")).toBe(screen.getByRole("button", { name: "Elegir otro archivo" }).closest(".load-change"));
   });
 
@@ -1157,12 +1157,12 @@ describe("LoadPhase: dataset cargado, errores, atajo y diálogo (crítica del 20
     expect(options()).toHaveAttribute("open");
   });
 
-  it("dice «Nada se carga» sin dataset y «Tu dataset actual no cambia» con uno", () => {
+  it("dice «Nada se carga» sin dataset y «Tu archivo actual no cambia» con uno", () => {
     const view = render(<LoadPhase {...loadPhaseProps()} inspection={workbookInspection(workbook)} />);
     expect(screen.getByRole("dialog")).toHaveTextContent("Nada se carga hasta que confirmes.");
-    expect(screen.getByRole("dialog")).not.toHaveTextContent("Tu dataset actual");
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("Tu archivo actual");
     view.rerender(<LoadPhase {...loadPhaseProps()} datasetStatus={loaded} inspection={workbookInspection(workbook)} />);
-    expect(screen.getByRole("dialog")).toHaveTextContent("Tu dataset actual no cambia hasta que confirmes.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("Tu archivo actual no cambia hasta que confirmes.");
   });
 
   it("solo habla de la lectura por bloques con un archivo que la use", () => {

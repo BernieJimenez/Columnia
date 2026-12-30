@@ -1017,4 +1017,24 @@ describe("usePrepareController", () => {
     expect(hook.current.changeStatus).toMatchObject({ message: "No quedaba ningún nulo que rellenar.", unchanged: true });
     expect(onDatasetChanged).toHaveBeenCalledOnce();
   });
+
+  it("applies a plan that only adds the computed column", async () => {
+    const result = {
+      dataset, changedCellCount: 0, renamedColumnCount: 0, removedRowCount: 0,
+      typedColumnCount: 0, datedColumnCount: 0, nullifiedCellCount: 0, mergedCellCount: 0, imputedCellCount: 0,
+      lineAmountColumn: "Importe",
+    } as Awaited<ReturnType<typeof bridge.applySafeCorrections>>;
+    vi.spyOn(bridge, "applySafeCorrections").mockResolvedValue(result);
+    vi.spyOn(bridge, "getHistoryState").mockResolvedValue(history);
+    const onDatasetChanged = vi.fn();
+    const { result: hook } = renderHook(() => usePrepareController({
+      activeDataset: dataset, onDatasetChanged, onProfileInvalidated: vi.fn(), onDeliveryInvalidated: vi.fn(),
+    }));
+    await act(() => hook.current.applyRecommendedCorrections({
+      trimText: false, normalizeSentinels: false, normalizeColumnNames: false, removeDuplicates: false,
+      lineAmount: { quantity: "Quantity", price: "UnitPrice", name: "Importe" },
+    }));
+    expect(hook.current.changeStatus).toMatchObject({ kind: "applied", changes: ["Columna «Importe» añadida"], unchanged: false });
+    expect(onDatasetChanged).toHaveBeenCalledOnce();
+  });
 });

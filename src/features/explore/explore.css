@@ -10,8 +10,8 @@
 .explore__summary { min-width: 0; margin: 0; }
 .explore__summary > span + span::before { content: " "; }
 .explore__customize { margin-left: auto; }
-/* Alone in its row, it sits level with the title. */
-@media (min-width: 901px) { .explore__filters:not(:has(.explore__chip, .explore__summary > :not(.visually-hidden), .explore__clear)) { margin-top: -62px; } }
+/* Alone in its row, it sits level with the title; with «Ver todas» it is wide enough to cover the text under it. */
+@media (min-width: 901px) { .explore__filters:not(:has(.explore__all, .explore__chip, .explore__summary > :not(.visually-hidden), .explore__clear)) { margin-top: -62px; } }
 .explore__custom { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 20px; padding: 14px 16px; border: 1px solid var(--border-subtle); border-radius: var(--radius-card); font-size: .85rem; }
 .explore__custom fieldset { flex: 1 1 100%; min-width: 0; margin: 0; padding: 0; border: 0; }
 .explore__custom legend { padding: 0; color: var(--text-secondary); }
@@ -36,7 +36,7 @@
 /* What to measure: the quantity, the rows, and the rest in a native list under «Más». */
 .explore__metric { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; padding: 3px; border-radius: 24px; background: var(--surface-subtle); }
 .explore__metric button, .explore__metric-more { min-height: 44px; padding: 0 14px; border: 1px solid transparent; border-radius: 22px; background: none; color: var(--text-secondary); font: inherit; font-size: .88rem; font-weight: 600; overflow-wrap: anywhere; cursor: pointer; }
-:root:root .workspace .explore__metric button[aria-pressed="false"] { border-color: transparent; background: none; box-shadow: none; }
+:root:root .workspace .explore__metric button:is([aria-pressed="false"], .explore__all) { border-color: transparent; background: none; box-shadow: none; }
 .explore__metric button[aria-pressed="true"] { border-color: var(--border-subtle); background: var(--surface); color: var(--text-primary); }
 .explore__metric button:focus-visible, .explore__metric-more:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .explore__metric-more { position: relative; display: inline-flex; align-items: center; }

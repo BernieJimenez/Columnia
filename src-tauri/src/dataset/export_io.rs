@@ -47,7 +47,7 @@ where
         ensure_not_cancelled(is_cancelled())?;
         let batch_rows = EAGER_EXPORT_BATCH_ROWS.min(frame.height() - offset);
         let row_offset = i64::try_from(offset)
-            .map_err(|_| "El dataset excede el rango de exportación por bloques.".to_owned())?;
+            .map_err(|_| "El archivo excede el rango de exportación por bloques.".to_owned())?;
         let batch = frame.slice(row_offset, batch_rows);
         write_batch(&batch)?;
         offset = offset.saturating_add(batch_rows);
@@ -376,12 +376,12 @@ fn ensure_excel_dimensions(data_rows: usize, columns: usize) -> Result<(), Strin
     // FUN-68: past column XFD Excel declares the whole workbook damaged.
     if columns > EXCEL_MAX_COLUMNS {
         return Err(format!(
-            "Excel admite como máximo 16.384 columnas por hoja y este dataset tiene {columns}. Exporta a CSV o Parquet, o quita columnas antes de exportar."
+            "Excel admite como máximo 16.384 columnas por hoja y este archivo tiene {columns}. Exporta a CSV o Parquet, o quita columnas antes de exportar."
         ));
     }
     if data_rows > EXCEL_MAX_DATA_ROWS {
         return Err(format!(
-            "Excel admite como máximo 1.048.575 filas de datos por hoja y este dataset tiene {data_rows}. Exporta a CSV o Parquet para conservar todas las filas."
+            "Excel admite como máximo 1.048.575 filas de datos por hoja y este archivo tiene {data_rows}. Exporta a CSV o Parquet para conservar todas las filas."
         ));
     }
     Ok(())
@@ -612,10 +612,9 @@ pub(super) fn xlsx_source_cell(
             return Ok(format!("<c r=\"{reference}\" t=\"n\"><v>{value}</v></c>"));
         }
     } else if matches!(data_type, DataType::Float32 | DataType::Float64) {
-        let number = value.parse::<f64>().map_err(|_| {
-            "Excel no puede representar un valor de punto flotante source-backed inválido."
-                .to_owned()
-        })?;
+        let number = value
+            .parse::<f64>()
+            .map_err(|_| "Excel no puede representar un número decimal no válido.".to_owned())?;
         if !number.is_finite() {
             return Err("Excel no puede representar valores numéricos no finitos.".to_owned());
         }
@@ -754,7 +753,10 @@ where
         source_format,
         |values| {
             if values.len() != schema.width() {
-                return Err("La transmisión source-backed devolvió un ancho inesperado.".to_owned());
+                return Err(
+                    "La lectura del archivo grande devolvió un número de columnas inesperado."
+                        .to_owned(),
+                );
             }
             let row_index = streamed_rows;
             archive
@@ -803,12 +805,12 @@ where
         .collect::<Vec<_>>();
     if actual_columns != expected_columns {
         return Err(
-            "La transmisión source-backed devolvió columnas distintas al esquema.".to_owned(),
+            "La lectura del archivo grande devolvió columnas distintas al esquema.".to_owned(),
         );
     }
     if streamed_rows != row_count {
         return Err(
-            "El conteo del dataset source-backed cambió durante la exportación.".to_owned(),
+            "El número de filas del archivo grande cambió durante la exportación.".to_owned(),
         );
     }
     archive
@@ -860,14 +862,14 @@ where
         .ok_or_else(|| "No se pudo resolver la carpeta de exportación.".to_owned())?;
     let (source_path, source_size, extension) = validate_dataset_file(source_path)?;
     if source_size != expected_file_size {
-        return Err("El archivo source-backed cambió después de la validación.".to_owned());
+        return Err("El archivo grande cambió después de la validación.".to_owned());
     }
     ensure_destination_is_not_source(&destination, &[source_path.as_path()])?;
     // AUD-108: `source_format` is how the loaded dataset reads the file (see
     // `current_duckdb_file_source`), so a headerless CSV keeps its generated names.
     if source_format == crate::duckdb_query::DuckDbFileFormat::Json {
         return Err(format!(
-            "El formato source-backed no se puede exportar a {}.",
+            "Con archivos grandes este formato no se puede exportar a {}.",
             format.label()
         ));
     }
@@ -888,10 +890,10 @@ where
         .map_err(|error| format!("No se pudo sincronizar la exportación: {error}"))?;
     ensure_not_cancelled(is_cancelled())?;
     let final_source_size = fs::metadata(&source_path)
-        .map_err(|error| format!("No se pudieron verificar los metadatos source-backed: {error}"))?
+        .map_err(|error| format!("No se pudieron verificar los datos del archivo grande: {error}"))?
         .len();
     if final_source_size != expected_file_size {
-        return Err("El archivo source-backed cambió durante la exportación.".to_owned());
+        return Err("El archivo grande cambió durante la exportación.".to_owned());
     }
     report("Publicando archivo completo", 90);
     temporary
@@ -1017,7 +1019,9 @@ where
         |source, temporary, report, cancel| {
             let schema = source_scan(source.path, source.extension)?
                 .collect_schema()
-                .map_err(|error| format!("No se pudo leer el esquema source-backed: {error}"))?;
+                .map_err(|error| {
+                    format!("No se pudo leer las columnas del archivo grande: {error}")
+                })?;
             let schema_frame = DataFrame::empty_with_schema(&schema);
             let read = export_read_of(source);
             let replaced = write_source_backed_xlsx(
@@ -1302,17 +1306,17 @@ pub(super) fn sqlite_source_value(
             } else if value.eq_ignore_ascii_case("false") || value == "0" {
                 Ok(SqlValue::Integer(0))
             } else {
-                Err("SQLite recibió un booleano source-backed inválido.".to_owned())
+                Err("SQLite recibió un booleano inválido.".to_owned())
             }
         }
         DataType::Int8 | DataType::Int16 | DataType::Int32 | DataType::Int64 => value
             .parse::<i64>()
             .map(SqlValue::Integer)
-            .map_err(|_| "SQLite recibió un entero source-backed inválido.".to_owned()),
+            .map_err(|_| "SQLite recibió un entero inválido.".to_owned()),
         DataType::UInt8 | DataType::UInt16 | DataType::UInt32 | DataType::UInt64 => {
             let number = value
                 .parse::<u64>()
-                .map_err(|_| "SQLite recibió un entero source-backed inválido.".to_owned())?;
+                .map_err(|_| "SQLite recibió un entero inválido.".to_owned())?;
             Ok(i64::try_from(number)
                 .map(SqlValue::Integer)
                 .unwrap_or_else(|_| SqlValue::Text(value.to_owned())))
@@ -1320,7 +1324,7 @@ pub(super) fn sqlite_source_value(
         DataType::Float32 | DataType::Float64 => {
             let number = value
                 .parse::<f64>()
-                .map_err(|_| "SQLite recibió un decimal source-backed inválido.".to_owned())?;
+                .map_err(|_| "SQLite recibió un decimal inválido.".to_owned())?;
             if !number.is_finite() {
                 return Err("SQLite no puede representar valores numéricos no finitos.".to_owned());
             }
@@ -1392,7 +1396,10 @@ where
         |values| {
             ensure_not_cancelled(row_cancellation())?;
             if values.len() != schema.width() {
-                return Err("La transmisión source-backed devolvió un ancho inesperado.".to_owned());
+                return Err(
+                    "La lectura del archivo grande devolvió un número de columnas inesperado."
+                        .to_owned(),
+                );
             }
             let sqlite_values = schema
                 .columns()
@@ -1431,12 +1438,12 @@ where
         .collect::<Vec<_>>();
     if actual_columns != expected_columns {
         return Err(
-            "La transmisión source-backed devolvió columnas distintas al esquema.".to_owned(),
+            "La lectura del archivo grande devolvió columnas distintas al esquema.".to_owned(),
         );
     }
     if streamed_rows != expected_row_count {
         return Err(
-            "El conteo del dataset source-backed cambió durante la exportación.".to_owned(),
+            "El número de filas del archivo grande cambió durante la exportación.".to_owned(),
         );
     }
     transaction
@@ -1473,7 +1480,9 @@ where
         |source, temporary, report, cancel| {
             let schema = source_scan(source.path, source.extension)?
                 .collect_schema()
-                .map_err(|error| format!("No se pudo leer el esquema source-backed: {error}"))?;
+                .map_err(|error| {
+                    format!("No se pudo leer las columnas del archivo grande: {error}")
+                })?;
             let schema_frame = DataFrame::empty_with_schema(&schema);
             let read = export_read_of(source);
             write_source_backed_sqlite(
@@ -1603,12 +1612,14 @@ where
 {
     use crate::duckdb_query::DuckDbFileFormat;
     if mode == PrivacyMode::None {
-        return Err("La protección source-backed requiere un modo explícito.".to_owned());
+        return Err(
+            "Proteger un archivo grande necesita elegir cómo proteger los datos.".to_owned(),
+        );
     }
     ensure_not_cancelled(is_cancelled())?;
     let (source_path, source_size, extension) = validate_dataset_file(source_path)?;
     if source_size != expected_file_size {
-        return Err("El archivo source-backed cambió antes de protegerse.".to_owned());
+        return Err("El archivo grande cambió antes de protegerse.".to_owned());
     }
     // AUD-112: the names come from how the dataset reads the file (see
     // `current_duckdb_file_source`), so a CSV without header keeps its generated
@@ -1617,7 +1628,9 @@ where
         DuckDbFileFormat::Parquet | DuckDbFileFormat::Delimited { .. } => true,
         DuckDbFileFormat::DelimitedWithoutHeader { .. } => false,
         DuckDbFileFormat::Json => {
-            return Err("El formato source-backed no admite protección incremental.".to_owned())
+            return Err(
+                "Este formato no permite proteger los datos de un archivo grande.".to_owned(),
+            )
         }
     };
     let schema = source_scan_with_header(&source_path, &extension, has_header)?
@@ -1668,16 +1681,16 @@ where
         is_cancelled,
     )?;
     let snapshot_size = fs::metadata(destination)
-        .map_err(|error| format!("No se pudo verificar el snapshot protegido: {error}"))?
+        .map_err(|error| format!("No se pudo verificar la copia protegida: {error}"))?
         .len();
     if snapshot_size == 0 {
-        return Err("El snapshot protegido quedó vacío.".to_owned());
+        return Err("La copia protegida quedó vacía.".to_owned());
     }
     let final_source_size = fs::metadata(&source_path)
-        .map_err(|error| format!("No se pudieron verificar los metadatos source-backed: {error}"))?
+        .map_err(|error| format!("No se pudieron verificar los datos del archivo grande: {error}"))?
         .len();
     if final_source_size != expected_file_size {
-        return Err("El archivo source-backed cambió durante la protección.".to_owned());
+        return Err("El archivo grande cambió durante la protección.".to_owned());
     }
     Ok(protected_columns)
 }
@@ -1954,7 +1967,9 @@ where
         |source, temporary, report, cancel| {
             let schema = source_scan(source.path, source.extension)?
                 .collect_schema()
-                .map_err(|error| format!("No se pudo leer el esquema source-backed: {error}"))?;
+                .map_err(|error| {
+                    format!("No se pudo leer las columnas del archivo grande: {error}")
+                })?;
             let schema_frame = DataFrame::empty_with_schema(&schema);
             let column_names = schema_frame
                 .columns()
@@ -1986,7 +2001,7 @@ where
             )?;
             if null_counts.len() != column_names.len() {
                 return Err(
-                    "DuckDB no devolvió todos los conteos del diccionario source-backed."
+                    "DuckDB no devolvió todos los conteos del diccionario del archivo grande."
                         .to_owned(),
                 );
             }
@@ -2005,7 +2020,7 @@ where
                     .collect(),
             };
             let mut dataset_file = File::open(&dataset_path).map_err(|error| {
-                format!("No se pudo leer el dataset temporal del paquete: {error}")
+                format!("No se pudo leer los datos temporales del paquete: {error}")
             })?;
             let (dataset_bytes, dataset_sha256) =
                 hash_and_rewind_with_cancel(&mut dataset_file, &cancel)?;
@@ -2373,7 +2388,7 @@ where
 {
     ensure_not_cancelled(is_cancelled())?;
     file.seek(SeekFrom::Start(0))
-        .map_err(|error| format!("No se pudo leer el dataset temporal del paquete: {error}"))?;
+        .map_err(|error| format!("No se pudo leer los datos temporales del paquete: {error}"))?;
     let mut hasher = Sha256::new();
     let mut bytes = 0_u64;
     let mut buffer = [0_u8; 64 * 1024];
@@ -2387,11 +2402,11 @@ where
         }
         hasher.update(&buffer[..read]);
         bytes = bytes.checked_add(read as u64).ok_or_else(|| {
-            "El tamaño del dataset del paquete excede la capacidad local.".to_owned()
+            "El tamaño de los datos del paquete excede la capacidad local.".to_owned()
         })?;
     }
     file.seek(SeekFrom::Start(0))
-        .map_err(|error| format!("No se pudo rebobinar el dataset temporal: {error}"))?;
+        .map_err(|error| format!("No se pudo releer los datos temporales: {error}"))?;
     ensure_not_cancelled(is_cancelled())?;
     Ok((bytes, hex::encode(hasher.finalize())))
 }
@@ -2501,14 +2516,14 @@ where
     let mut archive = ZipWriter::new(output);
     archive
         .start_file("dataset.csv", zip_entry_options(dataset_bytes))
-        .map_err(|error| format!("No se pudo preparar el dataset del paquete: {error}"))?;
+        .map_err(|error| format!("No se pudo preparar los datos del paquete: {error}"))?;
     let mut copied = 0_u64;
     let mut buffer = [0_u8; 64 * 1024];
     loop {
         ensure_not_cancelled(is_cancelled())?;
         let read = dataset_file
             .read(&mut buffer)
-            .map_err(|error| format!("No se pudo leer el dataset del paquete: {error}"))?;
+            .map_err(|error| format!("No se pudo leer los datos del paquete: {error}"))?;
         if read == 0 {
             break;
         }
@@ -3000,12 +3015,12 @@ where
     // El dataset se materializa en disco antes de abrir el ZIP para poder
     // calcular su hash sin duplicar datasets grandes en memoria.
     let mut dataset_file = tempfile::tempfile()
-        .map_err(|error| format!("No se pudo preparar el dataset del paquete: {error}"))?;
+        .map_err(|error| format!("No se pudo preparar los datos del paquete: {error}"))?;
     write_csv_frame_with_cancel(frame, &mut dataset_file, &is_cancelled)
-        .map_err(|error| format!("No se pudo escribir el dataset del paquete: {error}"))?;
+        .map_err(|error| format!("No se pudo escribir los datos del paquete: {error}"))?;
     dataset_file
         .sync_all()
-        .map_err(|error| format!("No se pudo sincronizar el dataset del paquete: {error}"))?;
+        .map_err(|error| format!("No se pudo guardar los datos del paquete: {error}"))?;
     let (dataset_bytes, dataset_sha256) =
         hash_and_rewind_with_cancel(&mut dataset_file, &is_cancelled)?;
     ensure_not_cancelled(is_cancelled())?;

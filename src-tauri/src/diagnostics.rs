@@ -209,7 +209,7 @@ impl DiagnosticReport {
                 all_buckets_are_not_applicable
             };
             if !metrics_are_consistent {
-                return Err("Los rangos del diagnóstico no coinciden con el estado del dataset.");
+                return Err("Los rangos del diagnóstico no coinciden con los datos abiertos.");
             }
         }
         Ok(())

@@ -145,7 +145,7 @@ export function DeliveryResult({
     ? "Se creó antes de cambiar el destino o el formato; la entrega actual aún no se ha hecho."
     : database
       ? `${result.rowCount === 1 ? "La fila quedó" : rows ? `Las ${rows} quedaron` : "Los datos quedaron"} en ${where}.${tableOutcome}`
-      : `Se guardó ${where}. El dataset preparado sigue disponible en Columnia.`;
+      : `Se guardó ${where}. Los datos preparados siguen disponibles en Columnia.`;
   const protectedCells = result.formulaProtectedCellCount ?? 0;
   const actionClass = current ? "primary-action" : "secondary-action";
 

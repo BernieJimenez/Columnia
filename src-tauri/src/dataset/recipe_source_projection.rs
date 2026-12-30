@@ -1453,7 +1453,9 @@ fn duckdb_calculation_expression(
                 CalculatedOperation::Multiply => "*",
                 CalculatedOperation::Divide => "/",
                 _ => {
-                    unreachable!("el match exterior limita las operaciones numéricas source-backed")
+                    unreachable!(
+                        "el match exterior limita las operaciones numéricas del archivo grande"
+                    )
                 }
             };
             let operand = if calculation.operation == CalculatedOperation::Divide {

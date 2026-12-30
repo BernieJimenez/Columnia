@@ -3,7 +3,10 @@
 //! rows; each chart applies every filter except its own column (crossfilter).
 
 use super::data_checks::{data_checks, DataCheck};
-use super::power_bi_report::{metric_changes, proposed_metric, ReportMetric};
+use super::power_bi_report::{
+    by_importance, can_be_added_up, is_label, metric_changes, names_year, natural_metric,
+    natural_order, proposed_metric, says_quantity, trend_notes, ReportMetric,
+};
 use super::*;
 use chrono::Datelike;
 use std::collections::BTreeMap;
@@ -115,6 +118,9 @@ pub struct ExploreLayout {
 pub struct ExploreOptions {
     categories: Vec<String>,
     measures: Vec<String>,
+    /// What can be asked of each measure, by importance; the natural figure of
+    /// a column goes before its other one.
+    metrics: Vec<ReportMetric>,
     dates: Vec<String>,
     /// UX-09: text columns that look like dates; once interpreted in
     /// Preparar they can draw the trend.
@@ -156,6 +162,9 @@ pub struct ExploreKpi {
     kind: String,
     column: Option<String>,
     value: Option<f64>,
+    /// The figure is a year: written without thousands separator.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    year: bool,
     /// FUN-78: rows of the median or mean without a usable number (text,
     /// empty or not finite), left out of the figure.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -215,6 +224,10 @@ pub struct ExploreTrend {
     /// "day", "month" or "year".
     granularity: String,
     points: Vec<ExplorePoint>,
+    /// What the report would say under this line: a period cut short, rows
+    /// without a date.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -306,6 +319,23 @@ fn looks_like_identifier(column: &ColumnProfile, row_count: usize, numeric: bool
     }
 }
 
+fn bounds(column: &ColumnProfile) -> Option<(f64, f64)> {
+    let bound = |value: &Option<String>| value.as_deref()?.parse::<f64>().ok();
+    bound(&column.minimum).zip(bound(&column.maximum))
+}
+
+/// A few repeated whole numbers in a row from 0 or 1: a code or a short scale.
+fn short_scale(column: &ColumnProfile, row_count: usize) -> bool {
+    let unique = column.unique_count;
+    (2..=MAX_NUMERIC_CATEGORY_VALUES).contains(&unique)
+        && unique.saturating_mul(2) <= row_count
+        && bounds(column).is_some_and(|(minimum, maximum)| {
+            (minimum == 0.0 || minimum == 1.0)
+                && maximum.fract() == 0.0
+                && maximum - minimum + 1.0 == unique as f64
+        })
+}
+
 fn plan_panel(profile: &DatasetProfile) -> PanelPlan {
     let columns = profile
         .columns
@@ -315,15 +345,22 @@ fn plan_panel(profile: &DatasetProfile) -> PanelPlan {
     let mut numeric_categories = Vec::new();
     let mut binary_categories = Vec::new();
     let mut measures = Vec::new();
+    let mut years = Vec::new();
     let mut date = None;
     let mut options = ExploreOptions::default();
     for column in columns {
+        // Text is a number only when every value in it is one.
         let numeric = is_numeric_type(&column.data_type)
             || (is_text_type(&column.data_type)
                 && matches!(
                     column.suggested_type.as_deref(),
                     Some("integer" | "decimal")
-                ));
+                )
+                && column.invalid_type_count == Some(0)
+                && column.sentinel_count.unwrap_or(0) == 0);
+        let label = numeric && is_label(&column.name);
+        let scale = numeric && short_scale(column, profile.row_count);
+        let code = scale && !label && !says_quantity(&column.name);
         let identifier = is_row_identifier(column, profile.row_count);
         let dated = is_date_type(&column.data_type);
         let short_text = column.average_length.unwrap_or(0.0) <= MAX_CATEGORY_TEXT_LENGTH;
@@ -333,13 +370,19 @@ fn plan_panel(profile: &DatasetProfile) -> PanelPlan {
         if dated {
             options.dates.push(column.name.clone());
         } else {
+            // A continuous number has no groups to compare.
+            let comparable = if numeric {
+                label || column.unique_count <= MAX_NUMERIC_CATEGORY_VALUES
+            } else {
+                short_text
+            };
             if (2..=MAX_CUSTOM_CATEGORY_VALUES).contains(&column.unique_count)
-                && (numeric || short_text)
+                && comparable
                 && !identifier
             {
                 options.categories.push(column.name.clone());
             }
-            if numeric && !identifier && column.unique_count >= 2 {
+            if numeric && !identifier && !label && !code && column.unique_count >= 2 {
                 options.measures.push(column.name.clone());
             }
         }
@@ -358,8 +401,13 @@ fn plan_panel(profile: &DatasetProfile) -> PanelPlan {
                 && repeats
             {
                 numeric_categories.push(entry);
-            } else if !identifier && column.unique_count > 1 {
+            } else if !identifier && column.unique_count > 1 && !label && !code {
                 measures.push(column.name.clone());
+            } else if label
+                && names_year(&column.name)
+                && bounds(column).is_some_and(|(low, high)| low >= 1000.0 && high <= 2999.0)
+            {
+                years.push(column.name.clone());
             }
         } else if column.unique_count >= 2
             && column.unique_count <= MAX_CATEGORY_VALUES
@@ -367,6 +415,31 @@ fn plan_panel(profile: &DatasetProfile) -> PanelPlan {
         {
             text_categories.push(entry);
         }
+    }
+    by_importance(&mut options.measures);
+    options.metrics = options
+        .measures
+        .iter()
+        .flat_map(|column| {
+            let average = ReportMetric::Average {
+                column: column.clone(),
+            };
+            if !can_be_added_up(column) {
+                return vec![average];
+            }
+            let sum = ReportMetric::Sum {
+                column: column.clone(),
+            };
+            if natural_metric(column) == sum {
+                vec![sum, average]
+            } else {
+                vec![average, sum]
+            }
+        })
+        .collect();
+    // Years are not measured, but alone they still have a distribution.
+    if measures.is_empty() {
+        measures = years;
     }
     PanelPlan {
         categories: text_categories
@@ -626,6 +699,18 @@ fn category_chart(
             .then_with(|| left_value.cmp(right_value))
     });
     let distinct_count = groups.len();
+    if distinct_count <= max_bars
+        && natural_order(
+            column,
+            groups.iter().filter_map(|(value, _)| value.as_deref()),
+        )
+    {
+        // Rows without a value go last.
+        groups.sort_by_key(|(value, _)| {
+            let number = value.as_deref().and_then(|value| value.parse::<i64>().ok());
+            (number.is_none(), number)
+        });
+    }
     let mut others = GroupTally::default();
     for (_, tally) in groups.iter().skip(max_bars) {
         others.add(*tally);
@@ -756,6 +841,7 @@ fn trend(
         points.entry(period).or_default().add(tally);
     }
     Ok(Some(ExploreTrend {
+        notes: trend_notes(&filtered(plan, filters, Some(column)), metric, column)?,
         column: column.to_owned(),
         granularity: granularity.to_owned(),
         points: points
@@ -803,6 +889,7 @@ pub(super) struct ReportColumns {
     pub(super) automatic_date: Option<String>,
     pub(super) categories: Vec<String>,
     pub(super) measures: Vec<String>,
+    pub(super) metrics: Vec<ReportMetric>,
     pub(super) dates: Vec<String>,
     pub(super) text_dates: Vec<String>,
     pub(super) text_numbers: Vec<String>,
@@ -833,6 +920,7 @@ pub(super) fn report_columns(
                     column.suggested_type.as_deref(),
                     Some("integer" | "decimal")
                 )
+                && !is_label(&column.name)
         })
         .map(|column| column.name.clone())
         .collect();
@@ -854,6 +942,12 @@ pub(super) fn report_columns(
         automatic_date: layout.date,
         categories: layout.options.categories,
         measures: measures.collect(),
+        metrics: layout
+            .options
+            .metrics
+            .into_iter()
+            .filter(|metric| metric.column().is_some_and(&numeric))
+            .collect(),
         dates: layout.options.dates,
         text_dates: layout.options.text_dates,
         text_numbers,
@@ -908,7 +1002,10 @@ pub(super) fn explore_panel(
         }
     };
     if let Some(measure) = custom.measure.as_ref() {
-        offered(&layout.options.measures, measure)?;
+        // Also the column the distribution already shows, though not offered.
+        if !layout.measures.contains(measure) {
+            offered(&layout.options.measures, measure)?;
+        }
         layout.measures.retain(|column| column != measure);
         layout.measures.insert(0, measure.clone());
     }
@@ -959,6 +1056,7 @@ pub(super) fn explore_panel(
         kind: "count".to_owned(),
         column: None,
         value: Some(row_count as f64),
+        year: false,
         ignored_count: None,
         change: row_change,
     };
@@ -973,6 +1071,11 @@ pub(super) fn explore_panel(
         )?;
         let sum = values.iter().sum::<f64>();
         let total = values.len();
+        let year = names_year(column)
+            && !values.is_empty()
+            && values
+                .iter()
+                .all(|value| value.fract() == 0.0 && (1000.0..=2999.0).contains(value));
         Ok(kinds
             .iter()
             .map(|kind| ExploreKpi {
@@ -984,6 +1087,7 @@ pub(super) fn explore_panel(
                     "sum" => Some(sum),
                     _ => Some(sum / total as f64),
                 },
+                year,
                 ignored_count: Some(ignored_count),
                 change: None,
             })

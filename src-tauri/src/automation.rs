@@ -2474,7 +2474,7 @@ C,3
         assert!(!absent_output.exists());
         assert_eq!(
             error.to_string(),
-            "La receta no es válida para el dataset de entrada. Causa: La columna 'missing' no existe en el dataset activo."
+            "La receta no es válida para el dataset de entrada. Causa: La columna 'missing' no existe en el archivo abierto."
         );
         assert!(!error
             .to_string()

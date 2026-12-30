@@ -1466,7 +1466,7 @@ export function App() {
         {/* ACC-11: inside the navigation landmark, and only while it applies. */}
         {!activeDataset && (
           <p id="dataset-required-hint" className="visually-hidden">
-            Carga un dataset para habilitar las etapas Limpiar y Entregar.
+            Carga un archivo para habilitar las etapas Limpiar y Entregar.
           </p>
         )}
         <div className="app-brand">
@@ -1493,7 +1493,7 @@ export function App() {
                   onFocus={() => preloadPhase(phase.id)}
                   onClick={() => available && goToStep(phase.id)}
                   disabled={navigationBusy}
-                  title={!available ? "Carga un dataset para habilitar esta etapa" : undefined}
+                  title={!available ? "Carga un archivo para habilitar esta etapa" : undefined}
                 >
                   <span className="flow-nav__marker" aria-hidden="true">
                     {phaseComplete ? <Icon name="check" size={16} /> : phaseIndex + 1}
@@ -1587,7 +1587,7 @@ export function App() {
             <h2>Privacidad local</h2>
             <p>Los archivos seleccionados, proyectos, perfiles y artefactos temporales permanecen en el dispositivo, salvo las filas que el usuario elija enviar mediante una exportación ODBC explícita. Cuando se elige una base de datos en Cargar, se abre además una conexión que solo lee, con confirmación; las filas leídas se quedan en este equipo. La cadena de conexión y la contraseña solo viven durante esa sesión. No se usan telemetría, cuentas ni analítica remota.</p>
             <h2>Retención y borrado</h2>
-            <p>El usuario controla la carpeta de proyectos y puede eliminar proyectos desde la aplicación o borrar sus archivos locales. Los snapshots huérfanos se limpian de forma oportunista después de una hora de gracia.</p>
+            <p>El usuario controla la carpeta de proyectos y puede eliminar proyectos desde la aplicación o borrar sus archivos locales. Las copias que ya no se usan se borran solas pasada una hora.</p>
           </div>
           </details>
         </div>
@@ -1599,9 +1599,9 @@ export function App() {
           <div className="dataset-bar">
             <span className="icon-tile dataset-bar__icon" aria-hidden="true"><Icon name="file" size={22} /></span>
             <div className="dataset-bar__copy">
-              <p className="visually-hidden">Dataset activo:</p>
+              <p className="visually-hidden">Archivo abierto:</p>
               <p className="dataset-bar__name" title={activeDataset?.dataset.fileName}>
-                {activeDataset ? activeDataset.dataset.fileName : "Sin dataset"}
+                {activeDataset ? activeDataset.dataset.fileName : "Sin archivo"}
               </p>
               <p className="dataset-bar__meta">
                 {activeDataset
@@ -2033,7 +2033,7 @@ export function App() {
         >
           <h2 id="discard-work-title">Cambios sin guardar</h2>
           <p id="discard-work-description">
-            Los cambios de este dataset no están guardados en un proyecto. Si continúas, se perderán.
+            Los cambios de este archivo no están guardados en un proyecto. Si continúas, se perderán.
           </p>
           <div className="sheet-dialog__actions">
             <button type="button" className="secondary-action" onClick={() => setDiscardRequest(null)}>

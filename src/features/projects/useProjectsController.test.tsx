@@ -226,7 +226,7 @@ describe("useProjectsController", () => {
     await act(async () => result.current.save("   "));
     expect(result.current.operation).toMatchObject({ kind: "error" });
     await act(async () => result.current.save("Proyecto sin datos"));
-    expect(result.current.operation).toMatchObject({ kind: "error", message: expect.stringContaining("dataset") });
+    expect(result.current.operation).toMatchObject({ kind: "error", message: expect.stringContaining("Abre un archivo") });
     expect(bridge.saveProject).not.toHaveBeenCalled();
   });
 

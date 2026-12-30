@@ -758,7 +758,7 @@ export function QualityRulesEditor({ rules, dataset, busy, validationErrorRuleIn
                               columns: values,
                             })}
                           />
-                          <span className="quality-rule__help">Una columna por línea; el dataset puede tener columnas adicionales si se permite abajo.</span>
+                          <span className="quality-rule__help">Una columna por línea; el archivo puede tener columnas adicionales si se permite abajo.</span>
                         </label>
                         <label className="quality-rule__check">
                           <input

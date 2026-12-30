@@ -56,4 +56,8 @@ describe("estilos de Explorar", () => {
     expect(message).toMatch(/flex:\s*1 1/);
     expect(message).toMatch(/min-width:\s*0/);
   });
+
+  it("con «Ver todas» el selector de medidas baja a su propia fila y no tapa el texto de la cabecera", () => {
+    expect(css).toMatch(/\.explore__filters:not\(:has\(\.explore__all,[^{]*\{ margin-top: -62px/);
+  });
 });

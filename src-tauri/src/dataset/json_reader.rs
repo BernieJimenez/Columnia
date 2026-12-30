@@ -124,7 +124,7 @@ fn json_records_to_frame(records: &[JsonMap<String, JsonValue>]) -> Result<DataF
         columns.push(column);
     }
     DataFrame::new(records.len(), columns)
-        .map_err(|error| format!("No se pudo construir el dataset JSON: {error}"))
+        .map_err(|error| format!("No se pudo leer los datos del archivo JSON: {error}"))
 }
 
 struct CancellableJsonRecordsSeed<C> {

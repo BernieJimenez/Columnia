@@ -50,7 +50,7 @@ function preview(template: ReportPreview["design"]["template"], visuals: ReportV
     ],
     leftOut: [],
     locale: "es-DO",
-    options: { measures: ["total"], dates: ["fecha"], categories: ["ciudad", "canal"], textDates: ["alta"], textNumbers: [], palettes: PALETTES },
+    options: { measures: ["total"], metrics: [{ kind: "sum", column: "total" }, { kind: "average", column: "total" }], dates: ["fecha"], categories: ["ciudad", "canal"], textDates: ["alta"], textNumbers: [], palettes: PALETTES },
   };
 }
 
@@ -82,7 +82,7 @@ const summary: ReportPreview = {
   ...base,
   design: { ...base.design, categories: ["ciudad", "canal", "categoria", "metodo_de_pago"], otherMetrics: [{ kind: "sum", column: "cantidad" }, { kind: "average", column: "precio_unitario" }] },
   leftOut: ["id_pedido", "correo_del_cliente", "alta"],
-  options: { ...base.options, measures: ["total", "cantidad", "precio_unitario"], categories: ["ciudad", "canal", "categoria", "metodo_de_pago"] },
+  options: { ...base.options, measures: ["total", "cantidad", "precio_unitario"], metrics: [{ kind: "sum", column: "total" }, { kind: "sum", column: "cantidad" }, { kind: "average", column: "precio_unitario" }], categories: ["ciudad", "canal", "categoria", "metodo_de_pago"] },
 };
 
 const averages = [["alta", 0.34], ["media", 0.33], ["baja", 0.33]] as const;

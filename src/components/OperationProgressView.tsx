@@ -10,10 +10,10 @@ interface OperationProgressViewProps {
 }
 
 const OPERATION_TITLES: Record<OperationProgress["operation"], string> = {
-  load: "Cargando dataset",
+  load: "Cargando archivo",
   profile: "Analizando calidad",
   prepare: "Aplicando cambios",
-  export: "Exportando dataset",
+  export: "Exportando datos",
 };
 
 function formatElapsed(seconds: number) {

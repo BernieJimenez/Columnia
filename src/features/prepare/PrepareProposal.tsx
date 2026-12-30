@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import type { DatasetProfile, SafeCorrectionOptions, SafeCorrectionsPreview } from "../../bridge";
+import type { DatasetProfile, DuplicateExamples, SafeCorrectionOptions, SafeCorrectionsPreview } from "../../bridge";
 import { busyDescribedBy } from "../../busyReasons";
 import { plural } from "../../plural";
 import { CellText } from "../../components/CellText";
@@ -49,6 +49,8 @@ interface PrepareProposalProps {
   onApply: (options: SafeCorrectionOptions) => void;
   /** Simulates the selected chain: what «Rellenar» fills and how the rows will look. */
   onPreview?: (options: SafeCorrectionOptions) => Promise<SafeCorrectionsPreview>;
+  /** Real repeated rows, read once when «Ver» of the duplicates opens. */
+  onDuplicateExamples?: () => Promise<DuplicateExamples | null>;
   onUndo: () => void;
   onDismissResult: () => void;
   /** «Continuar a Entregar», the primary action once the changes are applied. */
@@ -93,6 +95,10 @@ const STEP_QUESTIONS: Record<ProposalItemId, { one: StepQuestion; many: StepQues
     one: { question: "¿Quitamos la fila duplicada?", yes: "Sí, quitarla", no: "No, puede ser un registro distinto" },
     many: { question: "¿Quitamos las filas duplicadas?", yes: "Sí, quitarlas", no: "No, pueden ser registros distintos" },
   },
+  amount: {
+    one: { question: "¿Añadimos la columna «Importe»?", yes: "Sí, añadirla", no: "No, dejar las columnas como están" },
+    many: { question: "¿Añadimos la columna «Importe»?", yes: "Sí, añadirla", no: "No, dejar las columnas como están" },
+  },
   impute: {
     one: { question: "¿Rellenamos el nulo?", yes: "Sí, rellenarlo", no: "No, dejarlo como nulo" },
     many: { question: "¿Rellenamos los nulos?", yes: "Sí, rellenarlos", no: "No, dejarlos como nulos" },
@@ -128,6 +134,7 @@ const ITEM_ICONS: Record<ProposalItemId, IconName> = {
   dates: "calendar",
   duplicates: "copies",
   impute: "fill",
+  amount: "number",
 };
 
 const ITEM_TONES: Record<ProposalItemId, string> = {
@@ -139,6 +146,7 @@ const ITEM_TONES: Record<ProposalItemId, string> = {
   dates: "red",
   duplicates: "amber",
   impute: "pink",
+  amount: "blue",
 };
 
 /** The title with its first figure stressed; a digit inside a «column name» is not a figure. */
@@ -156,6 +164,7 @@ export function PrepareProposal({
   result,
   onApply,
   onPreview,
+  onDuplicateExamples,
   onUndo,
   onDismissResult,
   onContinue,
@@ -208,6 +217,16 @@ export function PrepareProposal({
     // Without a simulation the profile estimate stays visible.
     onPreview(options).then(finish, () => finish(null));
   }, [previewKey, onPreview, fills]);
+  // Read on demand, and only once per proposal: on a large file it takes time.
+  const [repeated, setRepeated] = useState<{ items: ProposalItem[]; data: DuplicateExamples | null } | null>(null);
+  const askedRepeated = useRef<ProposalItem[] | null>(null);
+  const showsDuplicates = mode === "steps" ? items[step]?.id === "duplicates" : openRows.has("duplicates");
+  useEffect(() => {
+    if (!showsDuplicates || !onDuplicateExamples || askedRepeated.current === items) return;
+    askedRepeated.current = items;
+    const keep = (data: DuplicateExamples | null) => setRepeated({ items, data });
+    onDuplicateExamples().then(keep, () => keep(null));
+  }, [showsDuplicates, items, onDuplicateExamples]);
   // ACC-17: «Siguiente», «Atrás», «Personalizar» and «Aplicar» replace the
   // button just pressed; the new view's title takes the focus instead of
   // leaving it on the page body. Not on the first render, except for the
@@ -228,7 +247,7 @@ export function PrepareProposal({
   const titleOf = (item: ProposalItem) => (
     item.id === "impute" && !fillsReady
       ? "Rellenar nulos: calculando cuántos…"
-      : item.id === "duplicates" && !fillsReady
+      : item.id === "duplicates" && selection.duplicates && !fillsReady
         ? "Quitar filas duplicadas: calculando cuántas…"
       : item.id === "dates"
         ? datesItemTitle(item, ambiguousDateOrder)
@@ -361,7 +380,7 @@ export function PrepareProposal({
             </label>
           ))}
         </fieldset>
-        {(current?.id === "variants" || current?.id === "textNumbers") && details(current, currentTitle, false)}
+        {current && ["sentinels", "variants", "textNumbers", "duplicates", "amount"].includes(current.id) && details(current, currentTitle, false)}
         {current?.id === "dates" && value && hasAmbiguousDates(current) && dateOrderQuestion(current)}
         <div className="prepare-proposal__actions">
           <button
@@ -424,6 +443,19 @@ export function PrepareProposal({
   function details(item: ProposalItem, title: string, withHint = true) {
     const hint = withHint ? <p id={`prepare-hint-${item.id}`}>{item.hint}</p> : null;
     if (item.id === "impute" && selection.impute && !fillsReady) return <>{hint}<p>Calculando qué se rellenará…</p></>;
+    if (item.id === "duplicates") return <>{hint}{onDuplicateExamples && repeatedRows(title)}</>;
+    if (item.id === "amount") {
+      return (
+        <>
+          {hint}
+          {item.examples.length > 0 && (
+            <ul aria-label={`Ejemplos: ${title}`}>
+              {item.examples.map((example, index) => <li key={index}>{example.before} = <strong>{example.after}</strong></li>)}
+            </ul>
+          )}
+        </>
+      );
+    }
     const examples = item.id === "dates"
       ? dateExamples(item, ambiguousDateOrder)
       : item.id === "impute" && preview
@@ -435,8 +467,12 @@ export function PrepareProposal({
     ))).values()];
     // Every filled column and every joined value keeps its row: the person
     // decides on that list.
-    const rows = item.id === "impute" || item.id === "variants" || item.id === "textNumbers" ? unique : unique.slice(0, MAX_BEFORE_AFTER_ROWS);
+    const rows = ["sentinels", "impute", "variants", "textNumbers"].includes(item.id) ? unique : unique.slice(0, MAX_BEFORE_AFTER_ROWS);
     if (rows.length === 0) return hint;
+    // A cut list still names every column it leaves out.
+    const listed = new Set(rows.map((example) => example.column));
+    const rest = [...new Set([...unique.map((example) => example.column), ...(item.dateColumns ?? []).map((column) => column.name)])]
+      .filter((column) => !listed.has(column));
     return (
       <>
       {hint}
@@ -458,7 +494,36 @@ export function PrepareProposal({
           </tbody>
         </table>
       </div>
+      {rest.length > 0 && <p>y {plural(rest.length, "columna más", "columnas más")}: {rest.join(", ")}.</p>}
       </>
+    );
+  }
+
+  function repeatedRows(title: string) {
+    if (repeated?.items !== items) return <p role="status">Buscando ejemplos de filas repetidas…</p>;
+    const data = repeated.data;
+    if (!data || data.rows.length === 0) return <p>No se pudieron mostrar ejemplos de estas filas.</p>;
+    return (
+      <div className="table-region" role="region" tabIndex={0} aria-label={`Filas repetidas: ${title}`}>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Veces que sale</th>
+              {data.columns.map((column) => <th key={column} scope="col">{column}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {data.rows.map((row, index) => (
+              <tr key={index}>
+                <th scope="row">{row.count.toLocaleString("es-ES")}</th>
+                {row.values.map((value, column) => (
+                  <td key={data.columns[column] ?? column}>{value === null ? <MissingValue /> : <CellText value={value} />}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     );
   }
 

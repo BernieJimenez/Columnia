@@ -766,7 +766,7 @@ async function inspectPage(page) {
         panelLinks,
       };
     });
-    const hasNoDataset = !accessible.datasetFileName || accessible.datasetFileName === "Sin dataset";
+    const hasNoDataset = !accessible.datasetFileName || accessible.datasetFileName === "Sin archivo";
 
     const checks = {
       headingRegion: {

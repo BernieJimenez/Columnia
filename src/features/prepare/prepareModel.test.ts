@@ -143,6 +143,10 @@ describe("appliedPlanChanges", () => {
       "6 celdas unidas a la forma más repetida de su valor",
     ]);
   });
+
+  it("names the computed column", () => {
+    expect(appliedPlanChanges(options, { ...none, lineAmountColumn: "Importe" })).toEqual(["Columna «Importe» añadida"]);
+  });
 });
 
 describe("resumen común de un cambio (PROD-10)", () => {

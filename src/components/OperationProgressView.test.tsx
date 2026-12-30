@@ -16,10 +16,10 @@ describe("OperationProgressView", () => {
     );
 
     expect(screen.getByRole("status")).toHaveAttribute("aria-atomic", "true");
-    expect(screen.getByRole("heading", { name: "Cargando dataset" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Cargando archivo" })).toBeInTheDocument();
     expect(screen.getByText("Leyendo columnas")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Cargando dataset: Leyendo columnas.");
-    expect(screen.getByRole("region", { name: "Cargando dataset" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("status")).toHaveTextContent("Cargando archivo: Leyendo columnas.");
+    expect(screen.getByRole("region", { name: "Cargando archivo" })).toHaveAttribute("aria-busy", "true");
     expect(screen.getByRole("progressbar", { name: "Progreso: Leyendo columnas" })).toHaveValue(35);
     fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
     expect(onCancel).toHaveBeenCalledOnce();
@@ -34,7 +34,7 @@ describe("OperationProgressView", () => {
     );
 
     expect(screen.getByRole("button", { name: "Cancelando…" })).toBeDisabled();
-    expect(screen.getByRole("region", { name: "Exportando dataset" })).toHaveAttribute("aria-busy", "false");
+    expect(screen.getByRole("region", { name: "Exportando datos" })).toHaveAttribute("aria-busy", "false");
     expect(screen.getByText("Cancelación solicitada")).toBeInTheDocument();
   });
 

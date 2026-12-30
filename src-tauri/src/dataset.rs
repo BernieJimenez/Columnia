@@ -55,6 +55,8 @@ mod date_inference;
 pub(crate) const PLAUSIBLE_DATE_YEARS: std::ops::RangeInclusive<i32> = 1900..=2100;
 #[path = "dataset/delimited_header_import.rs"]
 mod delimited_header_import;
+mod duplicate_examples;
+use duplicate_examples::{file_duplicate_examples, frame_duplicate_examples, DuplicateExamples};
 mod file_validation;
 mod history;
 pub(crate) use history::purge_finished_history_directories;
@@ -87,6 +89,8 @@ mod import_schema_preview;
 mod import_source_inspection;
 #[path = "dataset/json_reader.rs"]
 mod json_reader;
+mod line_amount;
+use line_amount::{append_line_amount, line_amount_label, source_line_amount_stage, LineAmount};
 #[path = "dataset/local_query.rs"]
 mod local_query;
 mod numeric_profile;
@@ -276,7 +280,9 @@ use value_variants::{
     may_have_variants, merge_values_expression, merge_values_in_frame, mergeable,
     value_variant_groups, ValueMerge, ValueVariantGroup,
 };
-use written_numbers::{number_column, NumberCast, NumberColumnCheck, WrittenNumber};
+use written_numbers::{
+    number_column, NumberCast, NumberColumnCheck, WrittenNumber, WrittenNumberText,
+};
 pub(crate) mod samples;
 
 use crate::dataset_fingerprints::{
@@ -307,8 +313,8 @@ pub(crate) fn parquet_row_group_rows(frame: &DataFrame) -> usize {
 const SOURCE_BACKED_LOAD_THRESHOLD_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_QUERY_CHARS: usize = 2 * 1024;
 const LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX: &str =
-    "No se pudo usar el snapshot Parquet para la consulta local:";
-const SOURCE_BACKED_QUERY_ERROR: &str = "La consulta source-backed no pudo ejecutarse sin materializar el dataset; revisa que la consulta sea compatible con el motor DuckDB y que la fuente siga intacta.";
+    "No se pudo usar la copia de trabajo para la consulta local:";
+const SOURCE_BACKED_QUERY_ERROR: &str = "La consulta no pudo hacerse sin cargar todo el archivo en memoria; revisa la consulta y que el archivo siga en su sitio sin cambios.";
 const MAX_CONFLICT_PREVIEW: usize = 50;
 const HIGH_NULL_COLUMN_THRESHOLD_PERCENTAGE: usize = 80;
 const SENTINEL_VALUES: &[&str] = &[
@@ -428,7 +434,7 @@ const MATERIALIZATION_RESERVE_BYTES: u64 = 256 * 1024 * 1024;
 const SOURCE_BACKED_CONSOLIDATION_CONFLICT_ERROR: &str = "No se pueden consolidar claves con conflictos o duplicados. Revisa la comparación antes de continuar.";
 const SOURCE_BACKED_RESOLUTION_MAX_CONFLICTS: usize = 8_192;
 const SOURCE_BACKED_RESOLUTION_LIMIT_REACHED: &str =
-    "La resolución source-backed superó su límite seguro.";
+    "La resolución de conflictos superó el límite seguro para archivos grandes.";
 const LOCAL_QUERY_AGGREGATE_MAX_MATCHING_ROWS: usize = 2_000_000;
 const LOCAL_QUERY_MAX_GROUP_COLUMNS: usize = 8;
 const LOCAL_QUERY_MAX_JOIN_COLUMNS: usize = 8;
@@ -1113,6 +1119,9 @@ pub struct ColumnProfile {
     invalid_type_count: Option<usize>,
     #[serde(default)]
     sentinel_count: Option<usize>,
+    /// The «sin dato» texts and their cells; absent when there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sentinel_texts: Option<Vec<WrittenNumberText>>,
     #[serde(default)]
     encoding_issue_count: Option<usize>,
     #[serde(default)]
@@ -1178,7 +1187,7 @@ pub struct DatasetProfile {
 
 /// Raise it when the profile learns to detect something the proposal offers: a
 /// project saved with other rules is then analysed again when it opens.
-const PROFILE_RULES_VERSION: u32 = 1;
+const PROFILE_RULES_VERSION: u32 = 2;
 
 impl DatasetProfile {
     pub(crate) fn has_current_rules(&self) -> bool {
@@ -1388,6 +1397,9 @@ pub struct SafeCorrectionsResult {
     dated_column_count: usize,
     /// Cells filled by the optional conservative imputation of the same plan.
     imputed_cell_count: usize,
+    /// The column the plan computed as quantity × price, if it added one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line_amount_column: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -2207,55 +2219,55 @@ fn snapshot_pending_comparison_for_review(
     let comparison = state.comparison.lock_recovering();
     let pending = comparison
         .as_ref()
-        .ok_or_else(|| "No hay un dataset comparado listo para consolidar.".to_owned())?;
+        .ok_or_else(|| "No hay ningún archivo comparado listo para consolidar.".to_owned())?;
     let identity_path = pending.snapshot_path.clone();
     let file_name = pending.file_name.clone();
     let row_count = pending.row_count;
     let key_columns = pending.key_columns.clone();
     let options = pending.options;
     let source_size = fs::metadata(&pending.snapshot_path)
-        .map_err(|error| format!("No se pudo inspeccionar el snapshot comparado: {error}"))?
+        .map_err(|error| format!("No se pudo inspeccionar el archivo comparado: {error}"))?
         .len();
     if source_size != pending.file_size_bytes {
-        return Err("El snapshot comparado cambió antes de consolidar.".to_owned());
+        return Err("El archivo comparado cambió antes de consolidar.".to_owned());
     }
 
     // A private copy lets the review operation release the comparison lock
     // while DuckDB reads it. If another comparison replaces it, publication
     // checks the original path and rejects the stale candidate.
     let directory = locked_directory(COMPARISON_DIRECTORY_PREFIX)
-        .map_err(|error| format!("No se pudo preparar el snapshot de Review: {error}"))?;
+        .map_err(|error| format!("No se pudo preparar el archivo comparado: {error}"))?;
     let mut input = File::open(&pending.snapshot_path)
-        .map_err(|error| format!("No se pudo leer el snapshot comparado: {error}"))?;
+        .map_err(|error| format!("No se pudo leer el archivo comparado: {error}"))?;
     let mut temporary = tempfile::NamedTempFile::new_in(directory.path())
-        .map_err(|error| format!("No se pudo copiar el snapshot comparado: {error}"))?;
+        .map_err(|error| format!("No se pudo copiar el archivo comparado: {error}"))?;
     let mut buffer = [0; 64 * 1024];
     loop {
         cancellation.ensure()?;
         let bytes_read = input
             .read(&mut buffer)
-            .map_err(|error| format!("No se pudo leer el snapshot comparado: {error}"))?;
+            .map_err(|error| format!("No se pudo leer el archivo comparado: {error}"))?;
         if bytes_read == 0 {
             break;
         }
         temporary
             .as_file_mut()
             .write_all(&buffer[..bytes_read])
-            .map_err(|error| format!("No se pudo copiar el snapshot comparado: {error}"))?;
+            .map_err(|error| format!("No se pudo copiar el archivo comparado: {error}"))?;
     }
     temporary
         .as_file()
         .sync_all()
-        .map_err(|error| format!("No se pudo sincronizar el snapshot comparado: {error}"))?;
+        .map_err(|error| format!("No se pudo sincronizar el archivo comparado: {error}"))?;
     let path = directory.path().join("compared.parquet");
     temporary
         .persist(&path)
-        .map_err(|error| format!("No se pudo publicar el snapshot de Review: {}", error.error))?;
+        .map_err(|error| format!("No se pudo publicar el archivo comparado: {}", error.error))?;
     let copied_size = fs::metadata(&path)
-        .map_err(|error| format!("No se pudo verificar el snapshot comparado: {error}"))?
+        .map_err(|error| format!("No se pudo verificar el archivo comparado: {error}"))?
         .len();
     if copied_size != source_size {
-        return Err("La copia del snapshot comparado quedó incompleta.".to_owned());
+        return Err("La copia del archivo comparado quedó incompleta.".to_owned());
     }
     cancellation.ensure()?;
     Ok(ReviewComparisonSnapshot {
@@ -2662,7 +2674,7 @@ fn remove_empty_rows_from_frame(frame: &DataFrame) -> Result<(DataFrame, usize),
 
 fn source_backed_projection(columns: &[String], audit_label: &str) -> Result<String, String> {
     if columns.is_empty() {
-        return Err("La fuente source-backed no contiene columnas utilizables.".to_owned());
+        return Err("El archivo grande no contiene columnas utilizables.".to_owned());
     }
     let audit_literal = duckdb_string_literal(audit_label);
     let projection = columns
@@ -2695,7 +2707,7 @@ fn source_backed_empty_row_projection(
 
 fn source_backed_empty_row_query(schema: &DataFrame) -> Result<String, String> {
     if schema.width() == 0 {
-        return Err("La fuente source-backed no contiene columnas utilizables.".to_owned());
+        return Err("El archivo grande no contiene columnas utilizables.".to_owned());
     }
     let conditions = schema
         .get_column_names()
@@ -2713,7 +2725,7 @@ fn source_backed_empty_row_query(schema: &DataFrame) -> Result<String, String> {
 
 fn source_backed_duplicate_query(schema: &DataFrame, projection: &str) -> Result<String, String> {
     if schema.width() == 0 {
-        return Err("La fuente source-backed no contiene columnas utilizables.".to_owned());
+        return Err("El archivo grande no contiene columnas utilizables.".to_owned());
     }
     let columns = schema
         .get_column_names()
@@ -2744,7 +2756,7 @@ fn source_backed_near_duplicate_query(
     projection: &str,
 ) -> Result<String, String> {
     if schema.width() == 0 {
-        return Err("La fuente source-backed no contiene columnas utilizables.".to_owned());
+        return Err("El archivo grande no contiene columnas utilizables.".to_owned());
     }
     let schema_names = schema
         .get_column_names()
@@ -2988,7 +3000,7 @@ where
     let output_bytes = output.bytes;
     let output_row_count = output.row_count;
     if baseline.is_none() && !history.snapshots_enabled {
-        return Err("No se pudo preparar el historial source-backed.".to_owned());
+        return Err("No se pudo preparar el historial del archivo grande.".to_owned());
     }
     if let Some(baseline) = baseline.as_ref() {
         if baseline.bytes > history.disk_budget_bytes {
@@ -3037,7 +3049,7 @@ where
         let baseline = baseline.expect("la línea base debe acompañar su destino");
         if let Err(error) = persist(baseline, path) {
             return Err(format!(
-                "No se pudo publicar el snapshot inicial del historial: {error}"
+                "No se pudo publicar la primera versión del historial: {error}"
             ));
         }
         installed.push(path.clone());
@@ -3047,7 +3059,7 @@ where
             let _ = fs::remove_file(path);
         }
         return Err(format!(
-            "No se pudo publicar el snapshot de la receta: {error}"
+            "No se pudo publicar el resultado de la receta: {error}"
         ));
     }
 
@@ -3148,12 +3160,12 @@ fn publish_source_backed_query_staged(
     let original_source_path = dataset
         .source_path
         .clone()
-        .ok_or_else(|| "La fuente source-backed ya no está disponible.".to_owned())?;
+        .ok_or_else(|| "El archivo grande ya no está disponible.".to_owned())?;
     let (_, source_size_before, _) = validate_dataset_file(&original_source_path)?;
     if source_size_before != dataset.file_size_bytes
         || source_modified_since_load(&original_source_path)
     {
-        return Err("El archivo source-backed cambió antes de aplicar la limpieza.".to_owned());
+        return Err("El archivo grande cambió antes de aplicar la limpieza.".to_owned());
     }
 
     // AUD-019: the output and DuckDB's spill need about three times the source.
@@ -3163,7 +3175,9 @@ fn publish_source_backed_query_staged(
 
     let temporary =
         tempfile::NamedTempFile::with_suffix_in(".parquet", dataset.history.directory.path())
-            .map_err(|error| format!("No se pudo preparar la salida source-backed: {error}"))?;
+            .map_err(|error| {
+                format!("No se pudo preparar la salida del archivo grande: {error}")
+            })?;
     let output_path = temporary.path().to_owned();
     drop(temporary);
     let mut output_guard = SourceBackedJoinOutputGuard::new(&output_path);
@@ -3227,7 +3241,7 @@ fn publish_source_backed_query_staged(
 
     cancellation.ensure()?;
     let output_size = fs::metadata(&output_path)
-        .map_err(|error| format!("No se pudo verificar la salida source-backed: {error}"))?
+        .map_err(|error| format!("No se pudo verificar la salida del archivo grande: {error}"))?
         .len();
     let output_schema = read_parquet_schema_frame(&output_path)?;
     cancellation.ensure()?;
@@ -3239,9 +3253,7 @@ fn publish_source_backed_query_staged(
     cancellation.ensure()?;
     if output_row_count > dataset.row_count {
         let _ = fs::remove_file(&output_path);
-        return Err(
-            "La limpieza source-backed aumentó inesperadamente el conteo de filas.".to_owned(),
-        );
+        return Err("La limpieza del archivo grande aumentó inesperadamente las filas.".to_owned());
     }
 
     let output_columns = output_schema
@@ -3262,14 +3274,14 @@ fn publish_source_backed_query_staged(
     } else {
         collect_lazy_frame_streaming(
             parquet_scan(&output_path)?.slice(0, PREVIEW_ROW_LIMIT as IdxSize),
-            "No se pudo leer la vista previa de la limpieza source-backed",
+            "No se pudo leer la vista previa de la limpieza del archivo grande",
         )?
     };
     cancellation.ensure()?;
     let (_, source_size_after, _) = validate_dataset_file(&original_source_path)?;
     if source_size_before != source_size_after {
         let _ = fs::remove_file(&output_path);
-        return Err("El archivo source-backed cambió durante la limpieza.".to_owned());
+        return Err("El archivo grande cambió durante la limpieza.".to_owned());
     }
 
     if !force_publish && !stage_wrote && affected_row_count == 0 && !schema_changed {
@@ -3382,40 +3394,40 @@ fn publish_review_source_backed_result_output(
     let _output_guard = SourceBackedJoinOutputGuard::new(output.output_path);
     cancellation.ensure()?;
     if !expected_stamp.matches(dataset) {
-        return Err("El dataset activo cambió durante la operación de Review.".to_owned());
+        return Err("Los datos cambiaron durante la operación; vuelve a intentarlo.".to_owned());
     }
     if let Some(expected_path) = expected_comparison_path {
         let matches = comparison
             .as_ref()
             .is_some_and(|pending| pending.snapshot_path == expected_path);
         if !matches {
-            return Err("La comparación cambió durante la operación de Review.".to_owned());
+            return Err("La comparación cambió durante la operación.".to_owned());
         }
     } else if expected_comparison_must_be_absent && comparison.is_some() {
-        return Err("La comparación cambió durante la operación de Review.".to_owned());
+        return Err("La comparación cambió durante la operación.".to_owned());
     }
 
     let original_source_path = if context.snapshot_only {
         let Some(current_entry) = dataset.history.entries.get(dataset.history.cursor) else {
-            return Err("El snapshot activo ya no está disponible.".to_owned());
+            return Err("La copia de trabajo ya no está disponible.".to_owned());
         };
         let current_entry_path = fs::canonicalize(&current_entry.path)
-            .map_err(|_| "El snapshot activo ya no está disponible.".to_owned())?;
+            .map_err(|_| "La copia de trabajo ya no está disponible.".to_owned())?;
         if current_entry_path != context.source_path {
             return Err(
-                "El dataset activo cambió durante la preparación source-backed.".to_owned(),
+                "Los datos cambiaron mientras se preparaban; vuelve a intentarlo.".to_owned(),
             );
         }
         None
     } else {
         let Some(original_source_path) = dataset.source_path.as_ref() else {
-            return Err("La fuente source-backed ya no está disponible.".to_owned());
+            return Err("El archivo grande ya no está disponible.".to_owned());
         };
         if original_source_path != &context.original_source_path
             || dataset.file_size_bytes != context.original_file_size_bytes
         {
             return Err(
-                "El dataset activo cambió durante la preparación source-backed.".to_owned(),
+                "Los datos cambiaron mientras se preparaban; vuelve a intentarlo.".to_owned(),
             );
         }
         Some(original_source_path)
@@ -3424,23 +3436,21 @@ fn publish_review_source_backed_result_output(
     if let Some(original_source_path) = original_source_path {
         let (_, original_source_size_before, _) = validate_dataset_file(original_source_path)?;
         if original_source_size_before != context.original_file_size_bytes {
-            return Err(
-                "El archivo source-backed cambió antes de aplicar la operación.".to_owned(),
-            );
+            return Err("El archivo grande cambió antes de aplicar la operación.".to_owned());
         }
     }
     let (_, source_size_before, _) = validate_dataset_file(&context.source_path)?;
     if source_size_before != context.source_size_bytes {
-        return Err("La fuente source-backed cambió antes de ejecutar la operación.".to_owned());
+        return Err("El archivo grande cambió antes de ejecutar la operación.".to_owned());
     }
     let (_, compared_size_before, _) = validate_dataset_file(output.compared_path)?;
     if compared_size_before != output.compared_size_bytes {
-        return Err("El dataset comparado cambió antes de aplicar la operación.".to_owned());
+        return Err("El archivo comparado cambió antes de aplicar la operación.".to_owned());
     }
 
     cancellation.ensure()?;
     let output_size = fs::metadata(output.output_path)
-        .map_err(|error| format!("No se pudo verificar la salida source-backed: {error}"))?
+        .map_err(|error| format!("No se pudo verificar la salida del archivo grande: {error}"))?
         .len();
     let output_schema = read_parquet_schema_frame(output.output_path)?;
     cancellation.ensure()?;
@@ -3450,7 +3460,7 @@ fn publish_review_source_backed_result_output(
         cancellation.callback(),
     )?;
     if verified_row_count != output.output_row_count {
-        return Err("El conteo del resultado source-backed no coincide con DuckDB.".to_owned());
+        return Err("El número de filas del resultado no coincide.".to_owned());
     }
     let page = if output.output_row_count == 0 {
         output_schema.slice(0, 0)
@@ -3458,7 +3468,7 @@ fn publish_review_source_backed_result_output(
         cancellation.ensure()?;
         let page = collect_lazy_frame_streaming(
             parquet_scan(output.output_path)?.slice(0, PREVIEW_ROW_LIMIT as IdxSize),
-            "No se pudo leer la vista previa source-backed",
+            "No se pudo leer la vista previa del archivo grande",
         )?;
         cancellation.ensure()?;
         page
@@ -3473,7 +3483,7 @@ fn publish_review_source_backed_result_output(
         || source_size_after != context.source_size_bytes
         || compared_size_after != output.compared_size_bytes
     {
-        return Err("Una fuente cambió durante la ejecución source-backed.".to_owned());
+        return Err("Uno de los archivos cambió durante la operación.".to_owned());
     }
 
     let preview = dataset_preview_from_schema_and_page(
@@ -3518,7 +3528,7 @@ fn publish_review_source_backed_result_output(
             output.label,
         )?;
         let Some((current_path, current_size)) = history_commit.active_snapshot.clone() else {
-            return Err("No se pudo preparar el historial source-backed.".to_owned());
+            return Err("No se pudo preparar el historial del archivo grande.".to_owned());
         };
         dataset.source_path = Some(current_path);
         dataset.file_name = output.file_name.to_owned();
@@ -3565,11 +3575,11 @@ fn publish_review_eager_candidate(
 ) -> Result<DatasetPreview, String> {
     cancellation.ensure()?;
     let mut current = state.current.lock_recovering();
-    let dataset = current.as_mut().ok_or_else(|| {
-        "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-    })?;
+    let dataset = current
+        .as_mut()
+        .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
     if !expected_stamp.matches(dataset) {
-        return Err("El dataset activo cambió durante la operación de Review.".to_owned());
+        return Err("Los datos cambiaron durante la operación; vuelve a intentarlo.".to_owned());
     }
     let mut comparison = state.comparison.lock_recovering();
     if let Some(expected_path) = expected_comparison_path {
@@ -3577,10 +3587,10 @@ fn publish_review_eager_candidate(
             .as_ref()
             .is_some_and(|pending| pending.snapshot_path == expected_path)
         {
-            return Err("La comparación cambió durante la operación de Review.".to_owned());
+            return Err("La comparación cambió durante la operación.".to_owned());
         }
     } else if expected_comparison_must_be_absent && comparison.is_some() {
-        return Err("La comparación cambió durante la operación de Review.".to_owned());
+        return Err("La comparación cambió durante la operación.".to_owned());
     }
 
     if dataset
@@ -3690,9 +3700,7 @@ fn join_source_backed_dataset(
         context.row_count,
     )?;
     let temporary = tempfile::NamedTempFile::with_suffix_in(".parquet", &context.history_directory)
-        .map_err(|error| {
-            format!("No se pudo preparar la salida del JOIN source-backed: {error}")
-        })?;
+        .map_err(|error| format!("No se pudo preparar la salida de la unión: {error}"))?;
     let output_path = temporary.path().to_owned();
     drop(temporary);
     let _output_guard = SourceBackedJoinOutputGuard::new(&output_path);
@@ -3727,14 +3735,14 @@ fn join_source_backed_dataset(
     let mut current = state.current.lock_recovering();
     let dataset = current.as_mut().ok_or_else(|| {
         let _ = fs::remove_file(&output_path);
-        "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
+        "No hay ningún archivo abierto. Abre primero un archivo.".to_owned()
     })?;
     let file_name = format!(
         "Join {} · {} + {compared_file_name}",
         join_type.label(),
         context.file_name
     );
-    let label = format!("Unir datasets ({})", join_type.label());
+    let label = format!("Unir archivos ({})", join_type.label());
     let mut comparison = state.comparison.lock_recovering();
     let preview = publish_review_source_backed_result_output(
         dataset,
@@ -3775,13 +3783,11 @@ fn consolidate_source_backed_dataset(
     cancellation.ensure()?;
     let (_, current_size_before, _) = validate_dataset_file(&context.source_path)?;
     if current_size_before != context.source_size_bytes {
-        return Err(
-            "La fuente source-backed cambió antes de ejecutar la consolidación.".to_owned(),
-        );
+        return Err("El archivo grande cambió antes de ejecutar la consolidación.".to_owned());
     }
     let (_, compared_size_before, _) = validate_dataset_file(&compared_path)?;
     if compared_size_before != compared_size_bytes {
-        return Err("El dataset comparado cambió antes de consolidar.".to_owned());
+        return Err("El archivo comparado cambió antes de consolidar.".to_owned());
     }
     let (dataset_view_query, output_query, current_order_column, compared_order_column) =
         source_backed_consolidation_plan(
@@ -3812,9 +3818,7 @@ fn consolidate_source_backed_dataset(
         }
     }
     let temporary = tempfile::NamedTempFile::with_suffix_in(".parquet", &context.history_directory)
-        .map_err(|error| {
-            format!("No se pudo preparar la salida de la consolidación source-backed: {error}")
-        })?;
+        .map_err(|error| format!("No se pudo preparar la salida de la consolidación: {error}"))?;
     let output_path = temporary.path().to_owned();
     drop(temporary);
     let _output_guard = SourceBackedJoinOutputGuard::new(&output_path);
@@ -3846,11 +3850,13 @@ fn consolidate_source_backed_dataset(
         };
 
     let mut current = state.current.lock_recovering();
-    let dataset = current.as_mut().ok_or_else(|| {
-        "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-    })?;
+    let dataset = current
+        .as_mut()
+        .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
     if !expected_stamp.matches(dataset) {
-        return Err("El dataset activo cambió durante la consolidación.".to_owned());
+        return Err(
+            "Los datos cambiaron durante la consolidación; vuelve a intentarlo.".to_owned(),
+        );
     }
     let mut comparison = state.comparison.lock_recovering();
     let file_name = format!("Consolidado · {} + {compared_file_name}", context.file_name);
@@ -3865,7 +3871,7 @@ fn consolidate_source_backed_dataset(
             output_path: &output_path,
             output_row_count,
             file_name: &file_name,
-            label: "Consolidar datasets",
+            label: "Consolidar archivos",
         },
         Some(expected_comparison_path),
         false,
@@ -3894,11 +3900,11 @@ fn resolve_source_backed_conflicts(
     cancellation.ensure()?;
     let (_, source_size_before, _) = validate_dataset_file(&context.source_path)?;
     if source_size_before != context.source_size_bytes {
-        return Err("La fuente source-backed cambió antes de resolver conflictos.".to_owned());
+        return Err("El archivo grande cambió antes de resolver conflictos.".to_owned());
     }
     let (_, compared_size_before, _) = validate_dataset_file(&compared_path)?;
     if compared_size_before != compared_size_bytes {
-        return Err("El dataset comparado cambió antes de resolver conflictos.".to_owned());
+        return Err("El archivo comparado cambió antes de resolver conflictos.".to_owned());
     }
     let Some((current_path, current_row_count, _current_snapshot_directory)) =
         source_backed_parquet_snapshot_with_cancel(&context, cancellation.callback())?
@@ -3914,7 +3920,9 @@ fn resolve_source_backed_conflicts(
             .zip(context.schema.columns())
             .any(|(left, right)| left.dtype() != right.dtype())
     {
-        return Err("El esquema source-backed cambió antes de resolver conflictos.".to_owned());
+        return Err(
+            "Las columnas del archivo grande cambiaron antes de resolver conflictos.".to_owned(),
+        );
     }
     let shared_columns = current_schema
         .get_column_names()
@@ -3944,9 +3952,7 @@ fn resolve_source_backed_conflicts(
             &choices,
         )?;
     let temporary = tempfile::NamedTempFile::with_suffix_in(".parquet", &context.history_directory)
-        .map_err(|error| {
-            format!("No se pudo preparar la salida de conflictos source-backed: {error}")
-        })?;
+        .map_err(|error| format!("No se pudo preparar la salida de los conflictos: {error}"))?;
     let output_path = temporary.path().to_owned();
     drop(temporary);
     let _output_guard = SourceBackedJoinOutputGuard::new(&output_path);
@@ -3976,9 +3982,9 @@ fn resolve_source_backed_conflicts(
         };
     cancellation.ensure()?;
     let mut current = state.current.lock_recovering();
-    let dataset = current.as_mut().ok_or_else(|| {
-        "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-    })?;
+    let dataset = current
+        .as_mut()
+        .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
     let mut comparison = state.comparison.lock_recovering();
     let file_name = format!("Resuelto · {} + {compared_file_name}", context.file_name);
     let preview = publish_review_source_backed_result_output(
@@ -4269,7 +4275,7 @@ fn source_backed_mask_projection(
     audit_label: &str,
 ) -> Result<String, String> {
     if schema.width() == 0 {
-        return Err("La fuente source-backed no contiene columnas utilizables.".to_owned());
+        return Err("El archivo grande no contiene columnas utilizables.".to_owned());
     }
     let audit_literal = duckdb_string_literal(audit_label);
     let mask_literal = duckdb_string_literal(REDACTED_VALUE);
@@ -4379,7 +4385,7 @@ fn source_backed_rename_projection(
     audit_label: &str,
 ) -> Result<String, String> {
     if schema.width() != names.len() || names.is_empty() {
-        return Err("La fuente source-backed no contiene un esquema renombrable.".to_owned());
+        return Err("El archivo grande no tiene columnas que se puedan renombrar.".to_owned());
     }
     let audit_literal = duckdb_string_literal(audit_label);
     Ok(schema
@@ -4896,7 +4902,8 @@ fn source_backed_text_cleaning_projection(
             source_backed_text_expression(&identifier, mode, suggested_type, lone)
         else {
             return Err(
-                "La limpieza de texto source-backed no es compatible con este modo.".to_owned(),
+                "Con archivos grandes este modo de limpieza de texto no está disponible."
+                    .to_owned(),
             );
         };
         if selected_columns
@@ -4916,7 +4923,7 @@ fn source_backed_text_cleaning_projection(
             .map_or(&[][..], Vec::as_slice);
         let expression = source_backed_text_expression(&identifier, mode, suggested_type, lone)
             .ok_or_else(|| {
-                "La limpieza de texto source-backed no es compatible con este modo.".to_owned()
+                "Con archivos grandes este modo de limpieza de texto no está disponible.".to_owned()
             })?;
         expressions.push((name.clone(), expression));
     }
@@ -6022,6 +6029,7 @@ fn fill_label(columns: Option<&[String]>) -> String {
     }
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn source_backed_safe_corrections_with_cancellation(
     dataset: &mut LoadedDataset,
@@ -6036,6 +6044,39 @@ fn source_backed_safe_corrections_with_cancellation(
     report: &mut dyn FnMut(&'static str, u8),
     merges: &[ValueMerge],
     nullify_columns: &[String],
+) -> Result<Option<SafeCorrectionsResult>, String> {
+    source_backed_plan(
+        dataset,
+        trim_text,
+        normalize_column_names,
+        normalize_sentinels,
+        remove_duplicates,
+        cast_columns,
+        date_columns,
+        impute_columns,
+        cancellation,
+        report,
+        merges,
+        nullify_columns,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn source_backed_plan(
+    dataset: &mut LoadedDataset,
+    trim_text: bool,
+    normalize_column_names: bool,
+    normalize_sentinels: bool,
+    remove_duplicates: bool,
+    cast_columns: Option<&[String]>,
+    date_columns: Option<&[DateColumnPlan]>,
+    impute_columns: Option<&[String]>,
+    cancellation: &PrepareCancellation,
+    report: &mut dyn FnMut(&'static str, u8),
+    merges: &[ValueMerge],
+    nullify_columns: &[String],
+    line_amount: Option<&LineAmount>,
 ) -> Result<Option<SafeCorrectionsResult>, String> {
     // REN-14: a large file takes minutes; each step says what it does.
     report("Revisando el archivo", 2);
@@ -6187,7 +6228,8 @@ fn source_backed_safe_corrections_with_cancellation(
     let cast_candidates = number_candidates(cast_columns, nullify_columns);
     let staged_work = !cast_candidates.is_empty()
         || date_columns.is_some_and(|plans| !plans.is_empty())
-        || impute_columns.is_some();
+        || impute_columns.is_some()
+        || line_amount.is_some();
     if changed_cell_count == 0
         && merged_cell_count == 0
         && renames.is_empty()
@@ -6206,6 +6248,7 @@ fn source_backed_safe_corrections_with_cancellation(
             nullified_cell_count: 0,
             dated_column_count: 0,
             imputed_cell_count: 0,
+            line_amount_column: None,
         }));
     }
 
@@ -6278,6 +6321,8 @@ fn source_backed_safe_corrections_with_cancellation(
             .collect(),
         impute: impute_columns.map(|columns| columns.iter().map(|name| renamed(name)).collect()),
     };
+    let line_amount = line_amount.map(|spec| spec.renamed(&renames));
+    let mut amount_column = None;
     let mut stage_outcome = SourceStageOutcome::default();
     let stage_cancellation = cancellation.clone();
     let report = std::cell::RefCell::new(report);
@@ -6295,7 +6340,7 @@ fn source_backed_safe_corrections_with_cancellation(
                 report.borrow_mut()("Convirtiendo números, fechas y huecos", percent);
             }
         };
-        match source_date_and_impute_stage(
+        let mut changed = match source_date_and_impute_stage(
             input,
             output,
             &stage_plan,
@@ -6311,10 +6356,23 @@ fn source_backed_safe_corrections_with_cancellation(
                     // Nothing was typed, dated or filled: keep DuckDB's output.
                     let _ = fs::remove_file(output);
                 }
-                Ok(changed)
+                changed
             }
-            None => Ok(false),
+            None => false,
+        };
+        // The computed column reads the typed and filled values.
+        if let Some(spec) = &line_amount {
+            let beside = output.with_extension("amount.parquet");
+            let source = if changed { output } else { input };
+            amount_column = source_line_amount_stage(source, &beside, spec, &is_cancelled)?;
+            if amount_column.is_some() {
+                fs::rename(&beside, output).map_err(|error| {
+                    format!("No se pudo preparar la versión corregida: {error}")
+                })?;
+                changed = true;
+            }
         }
+        Ok(changed)
     };
     // AUD-016: the stage decides for itself (`stage_wrote`); asking for the
     // publication because a stage is planned labelled identical versions.
@@ -6328,22 +6386,28 @@ fn source_backed_safe_corrections_with_cancellation(
             report.borrow_mut()("Escribiendo la versión corregida", percent);
         }
     };
+    let base_label = safe_corrections_label(
+        trim_text,
+        normalize_sentinels,
+        normalize_column_names,
+        remove_duplicates,
+        !cast_candidates.is_empty(),
+        date_columns.is_some_and(|plans| !plans.is_empty()),
+        impute_columns.is_some(),
+        impute_columns,
+        merged_cell_count > 0,
+    );
+    let label_with = |name: Option<&str>| match name {
+        Some(name) => line_amount_label(base_label.clone(), name),
+        None => base_label.clone(),
+    };
+    let planned_label = label_with(line_amount.as_ref().map(|spec| spec.name.as_str()));
     let Some(mutation) = publish_source_backed_query_staged(
         dataset,
         &source_path,
         source_format,
         &query,
-        &safe_corrections_label(
-            trim_text,
-            normalize_sentinels,
-            normalize_column_names,
-            remove_duplicates,
-            !cast_candidates.is_empty(),
-            date_columns.is_some_and(|plans| !plans.is_empty()),
-            impute_columns.is_some(),
-            impute_columns,
-            merged_cell_count > 0,
-        ),
+        &planned_label,
         force_publish,
         cancellation.clone(),
         staged_work.then_some(&mut stage as SourceBackedStage<'_>),
@@ -6352,6 +6416,12 @@ fn source_backed_safe_corrections_with_cancellation(
     else {
         return Ok(None);
     };
+    // The label was written before the column: it may have another name, or not
+    // be there if one of its two columns did not become a number.
+    let done_label = label_with(amount_column.as_deref());
+    if done_label != planned_label {
+        dataset.history.relabel_current(&done_label);
+    }
     report.borrow_mut()("Guardando la versión", 99);
     Ok(Some(SafeCorrectionsResult {
         removed_row_count: mutation.affected_row_count,
@@ -6365,6 +6435,7 @@ fn source_backed_safe_corrections_with_cancellation(
         nullified_cell_count: stage_outcome.nullified_cell_count,
         dated_column_count: stage_outcome.dated_column_count,
         imputed_cell_count: stage_outcome.imputed_cell_count,
+        line_amount_column: amount_column,
     }))
 }
 
@@ -6942,7 +7013,7 @@ fn clean_text_column(
     }
     let column = frame
         .column(&name)
-        .map_err(|_| format!("La columna '{name}' no existe en el dataset activo."))?;
+        .map_err(|_| format!("La columna '{name}' no existe en el archivo abierto."))?;
     if column.dtype() != &DataType::String {
         return Err(format!("La columna '{name}' no es de texto."));
     }
@@ -7783,6 +7854,9 @@ pub struct SafeCorrectionsPreview {
     imputed_cell_count: usize,
     imputations: Vec<ImputationPreview>,
     sample: CorrectionSample,
+    /// Only when they are asked for («Ver» of the duplicates).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duplicate_examples: Option<DuplicateExamples>,
 }
 
 /// How many rows the before-and-after sample carries.
@@ -7858,26 +7932,34 @@ pub(super) fn correction_sample(
     let one_row = |frame: &DataFrame, row: usize| {
         dataset_page(frame, row, 1).map(|page| page.rows.into_iter().next().unwrap_or_default())
     };
+    // A column the plan computes goes last and has no value before.
+    let added = plan.frame.width().saturating_sub(source.width());
     let rows = picked
         .into_iter()
         .map(|kept_row| {
             let source_row = plan.kept_rows[kept_row];
+            let mut before = one_row(source, source_row)?;
+            before.extend(std::iter::repeat_n(None, added));
             Ok(CorrectionSampleRow {
                 row_number: source_row + 1,
-                before: one_row(source, source_row)?,
+                before,
                 after: one_row(&plan.frame, kept_row)?,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    // The plan never adds, drops or reorders columns, so they pair by position.
-    let columns = source
+    // The plan never drops or reorders columns, so they pair by position.
+    let columns = plan
+        .frame
         .columns()
         .iter()
-        .zip(plan.frame.columns())
-        .map(|(before, after)| CorrectionSampleColumn {
-            name: before.name().to_string(),
-            before_type: before.dtype().to_string(),
-            after_type: after.dtype().to_string(),
+        .enumerate()
+        .map(|(index, after)| {
+            let before = source.columns().get(index);
+            CorrectionSampleColumn {
+                name: before.map_or(after.name(), Column::name).to_string(),
+                before_type: before.map_or_else(String::new, |column| column.dtype().to_string()),
+                after_type: after.dtype().to_string(),
+            }
         })
         .collect();
     Ok(CorrectionSample { columns, rows })
@@ -8717,7 +8799,7 @@ where
                 }
                 let mut collected = callback_collected.lock().map_err(|_| {
                     PolarsError::ComputeError(
-                        "No se pudo acumular un bloque leído del dataset.".into(),
+                        "No se pudo acumular un bloque leído del archivo.".into(),
                     )
                 })?;
                 collected.vstack_mut(&batch)?;
@@ -8756,7 +8838,7 @@ where
     let mut frame = collected
         .lock()
         .map(|mut frame| std::mem::replace(&mut *frame, DataFrame::empty()))
-        .map_err(|_| "No se pudo recuperar el dataset leído por bloques.".to_owned())?;
+        .map_err(|_| "No se pudo recuperar el archivo leído por bloques.".to_owned())?;
     // The batches arrive as chunks of `CANCELLABLE_READ_BATCH_ROWS` rows (923
     // per column for 2 M rows). One chunk per column costs ~40 ms there and
     // takes 0,4 s off the profile, and pages and mutations read it faster.
@@ -9081,7 +9163,7 @@ pub async fn join_dataset(
     let (_review_guard, cancellation) = ReviewMutationCancellation::begin(&app)?;
     let key_columns = normalize_key_columns(Some(key_columns))?;
     if key_columns.is_empty() {
-        return Err("Selecciona al menos una columna clave para unir datasets.".to_owned());
+        return Err("Selecciona al menos una columna clave para unir archivos.".to_owned());
     }
     cancellation.ensure()?;
     let (
@@ -9093,9 +9175,9 @@ pub async fn join_dataset(
     ) = {
         let state = app.state::<DatasetState>();
         let current = state.current.lock_recovering();
-        let dataset = current.as_ref().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_ref()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         let context =
             source_backed_join_context(dataset).or_else(|| snapshot_backed_join_context(dataset));
         let stamp = DatasetMutationStamp::capture(dataset);
@@ -9126,7 +9208,7 @@ pub async fn join_dataset(
                 .dialog()
                 .file()
                 .add_filter(
-                    "Datasets compatibles",
+                    "Archivos compatibles",
                     &[
                         "csv", "tsv", "txt", "json", "jsonl", "ndjson", "parquet", "xlsx", "xls",
                         "xlsb", "ods",
@@ -9183,7 +9265,10 @@ pub async fn join_dataset(
         })
         .await
         .map_err(|error| {
-            crate::crash_report::task_interrupted("La unión source-backed se interrumpió", &error)
+            crate::crash_report::task_interrupted(
+                "La unión de archivos grandes se interrumpió",
+                &error,
+            )
         })??;
         if source_result.is_some() {
             return Ok(source_result);
@@ -9198,10 +9283,12 @@ pub async fn join_dataset(
             let state = app.state::<DatasetState>();
             let current = state.current.lock_recovering();
             let dataset = current.as_ref().ok_or_else(|| {
-                "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
+                "No hay ningún archivo abierto. Abre primero un archivo.".to_owned()
             })?;
             if !expected_stamp.matches(dataset) {
-                return Err("El dataset activo cambió durante la operación de Review.".to_owned());
+                return Err(
+                    "Los datos cambiaron durante la operación; vuelve a intentarlo.".to_owned(),
+                );
             }
             materialized_dataset_frame_with_cancel(dataset, || {
                 cancellation_for_eager.is_cancelled()
@@ -9233,7 +9320,7 @@ pub async fn join_dataset(
             joined,
             &file_name,
             output_size,
-            &format!("Unir datasets ({})", join_type.label()),
+            &format!("Unir archivos ({})", join_type.label()),
             &cancellation_for_eager,
         )
         .map(Some)
@@ -9780,8 +9867,9 @@ where
         resolved_columns.push(resolved);
     }
     ensure_not_cancelled(is_cancelled())?;
-    DataFrame::new(active_rows.len(), resolved_columns)
-        .map_err(|error| format!("No se pudo construir el dataset resuelto: {error}"))
+    DataFrame::new(active_rows.len(), resolved_columns).map_err(|error| {
+        format!("No se pudo construir el resultado con los conflictos resueltos: {error}")
+    })
 }
 
 #[tauri::command]
@@ -9799,7 +9887,7 @@ pub async fn resolve_dataset_conflicts(
         let (source_context, initial_eager_frame, expected_stamp) = {
             let current = state.current.lock_recovering();
             let dataset = current.as_ref().ok_or_else(|| {
-                "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
+                "No hay ningún archivo abierto. Abre primero un archivo.".to_owned()
             })?;
             (
                 current_join_context(dataset),
@@ -9812,10 +9900,10 @@ pub async fn resolve_dataset_conflicts(
             cancellation_for_work.ensure()?;
             let compared_schema = read_parquet_schema_frame(&comparison.path)?;
             let compared_snapshot_size = fs::metadata(&comparison.path)
-                .map_err(|error| format!("No se pudo verificar el snapshot comparado: {error}"))?
+                .map_err(|error| format!("No se pudo verificar el archivo comparado: {error}"))?
                 .len();
             if compared_snapshot_size != comparison.file_size_bytes {
-                return Err("El snapshot comparado cambió antes de resolver conflictos.".to_owned());
+                return Err("El archivo comparado cambió antes de resolver conflictos.".to_owned());
             }
             if let Some(preview) = resolve_source_backed_conflicts(
                 &state,
@@ -9845,11 +9933,11 @@ pub async fn resolve_dataset_conflicts(
             None => {
                 let current = state.current.lock_recovering();
                 let dataset = current.as_ref().ok_or_else(|| {
-                    "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
+                    "No hay ningún archivo abierto. Abre primero un archivo.".to_owned()
                 })?;
                 if !expected_stamp.matches(dataset) {
                     return Err(
-                        "El dataset activo cambió durante la operación de Review.".to_owned()
+                        "Los datos cambiaron durante la operación; vuelve a intentarlo.".to_owned(),
                     );
                 }
                 materialized_dataset_frame_with_cancel(dataset, || {
@@ -9922,7 +10010,7 @@ pub async fn use_consolidated_dataset(app: AppHandle) -> Result<DatasetPreview, 
                 .current
                 .lock_recovering();
             let dataset = current.as_ref().ok_or_else(|| {
-                "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
+                "No hay ningún archivo abierto. Abre primero un archivo.".to_owned()
             })?;
             (
                 DatasetMutationStamp::capture(dataset),
@@ -9956,7 +10044,7 @@ pub async fn use_consolidated_dataset(app: AppHandle) -> Result<DatasetPreview, 
         cancellation.ensure()?;
         let compared_frame = read_parquet_frame_with_cancel(&comparison.path, || cancellation.is_cancelled())?;
         if compared_frame.height() != comparison.row_count {
-            return Err("El snapshot comparado cambió antes de consolidar.".to_owned());
+            return Err("El archivo comparado cambió antes de consolidar.".to_owned());
         }
         cancellation.ensure()?;
         let current_frame = {
@@ -9964,10 +10052,10 @@ pub async fn use_consolidated_dataset(app: AppHandle) -> Result<DatasetPreview, 
                 .current
                 .lock_recovering();
             let dataset = current.as_ref().ok_or_else(|| {
-                "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
+                "No hay ningún archivo abierto. Abre primero un archivo.".to_owned()
             })?;
             if !expected_stamp.matches(dataset) {
-                return Err("El dataset activo cambió durante la consolidación.".to_owned());
+                return Err("Los datos cambiaron durante la consolidación; vuelve a intentarlo.".to_owned());
             }
             materialized_dataset_frame_with_cancel(dataset, || cancellation.is_cancelled())?
         };
@@ -10017,7 +10105,7 @@ pub async fn use_consolidated_dataset(app: AppHandle) -> Result<DatasetPreview, 
         let mut consolidated = current_frame;
         consolidated
             .vstack_mut(&additions)
-            .map_err(|error| format!("No se pudieron unir los datasets: {error}"))?;
+            .map_err(|error| format!("No se pudieron unir los archivos: {error}"))?;
         cancellation.ensure()?;
         let file_name = format!(
             "Consolidado · {} + {}",
@@ -10034,7 +10122,7 @@ pub async fn use_consolidated_dataset(app: AppHandle) -> Result<DatasetPreview, 
             consolidated,
             &file_name,
             file_size_bytes,
-            "Consolidar datasets",
+            "Consolidar archivos",
             &cancellation,
         )
     })
@@ -10215,7 +10303,7 @@ pub async fn query_dataset(
             let mut current = state.current.lock_recovering();
             let dataset = current
                 .as_mut()
-                .ok_or_else(|| "No hay un dataset activo para consultar.".to_owned())?;
+                .ok_or_else(|| "No hay ningún archivo abierto para consultar.".to_owned())?;
             let comparison = state.comparison.lock_recovering();
             let current_snapshot =
                 current_history_parquet_snapshot(dataset).map(|(path, _, _)| path);
@@ -10371,7 +10459,7 @@ pub async fn query_dataset(
             let mut current = state.current.lock_recovering();
             let dataset = current
                 .as_mut()
-                .ok_or_else(|| "No hay un dataset activo para consultar.".to_owned())?;
+                .ok_or_else(|| "No hay ningún archivo abierto para consultar.".to_owned())?;
             let comparison = state.comparison.lock_recovering();
             let compared_snapshot = comparison
                 .as_ref()
@@ -10568,7 +10656,7 @@ pub async fn validate_quality_rules(
                 cancellation.ensure()?;
                 if source_size != expected_file_size || source_modified_since_load(&source_path) {
                     return Err(
-                        "El archivo source-backed cambió desde la carga; vuelve a seleccionarlo."
+                        "El archivo grande cambió desde la carga; vuelve a seleccionarlo."
                             .to_owned(),
                     );
                 }
@@ -10595,7 +10683,7 @@ pub async fn validate_quality_rules(
                 cancellation.ensure()?;
                 if current_context != Some((source_path.clone(), expected_file_size, row_count)) {
                     return Err(
-                        "El dataset activo cambió durante la validación de calidad.".to_owned()
+                        "Los datos cambiaron durante la validación de calidad; vuelve a intentarlo.".to_owned()
                     );
                 }
                 Ok(result)
@@ -10760,14 +10848,14 @@ async fn export_active_dataset(
                     || source_modified_since_load(&validation_original_source_path)
                 {
                     return Err(
-                        "El archivo source-backed original cambió desde la carga; vuelve a seleccionarlo."
+                        "El archivo grande original cambió desde la carga; vuelve a seleccionarlo."
                             .to_owned(),
                     );
                 }
                 let (source_path, source_size, _) = validate_dataset_file(&validation_source_path)?;
                 if source_size != expected_file_size {
                     return Err(
-                        "El archivo source-backed cambió desde la carga; vuelve a seleccionarlo."
+                        "El archivo grande cambió desde la carga; vuelve a seleccionarlo."
                             .to_owned(),
                     );
                 }
@@ -10787,7 +10875,12 @@ async fn export_active_dataset(
                 )
             })
             .await
-            .map_err(|error| crate::crash_report::task_interrupted("La validación previa a la exportación se interrumpió", &error))??;
+            .map_err(|error| {
+                crate::crash_report::task_interrupted(
+                    "La validación previa a la exportación se interrumpió",
+                    &error,
+                )
+            })??;
             ensure_not_cancelled(app.state::<DatasetState>().export_was_cancelled(generation))?;
 
             let stem = Path::new(&file_name)
@@ -10829,7 +10922,7 @@ async fn export_active_dataset(
                         "No se pudo resolver la carpeta de exportación.".to_owned()
                     })?)
                     .map_err(|error| {
-                        format!("No se pudo preparar el snapshot protegido: {error}")
+                        format!("No se pudo preparar el archivo protegido: {error}")
                     })?;
                     let privacy_snapshot = scratch.path().join("protected.parquet");
                     let cancellation_app = app.clone();
@@ -10848,7 +10941,7 @@ async fn export_active_dataset(
                     if !protected_columns.is_empty() {
                         effective_source_size = fs::metadata(&privacy_snapshot)
                             .map_err(|error| {
-                                format!("No se pudo verificar el snapshot protegido: {error}")
+                                format!("No se pudo verificar el archivo protegido: {error}")
                             })?
                             .len();
                         effective_source_path = privacy_snapshot;
@@ -11017,17 +11110,14 @@ async fn export_active_dataset(
                         },
                     );
                     if !snapshot_is_current {
-                        return Err(
-                            "El snapshot Parquet activo cambió durante la exportación.".to_owned()
-                        );
+                        return Err("La copia de trabajo cambió durante la exportación.".to_owned());
                     }
                 }
                 let (_, final_original_source_size, _) =
                     validate_dataset_file(&export_original_source_path)?;
                 if final_original_source_size != expected_original_file_size {
                     return Err(
-                        "El archivo source-backed original cambió durante la exportación."
-                            .to_owned(),
+                        "El archivo grande original cambió durante la exportación.".to_owned()
                     );
                 }
                 let mut result = result;
@@ -11055,7 +11145,7 @@ async fn export_active_dataset(
             let state = preparation_app.state::<DatasetState>();
             let mut current = state.current.lock_recovering();
             let dataset = current.as_mut().ok_or_else(|| {
-                "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
+                "No hay ningún archivo abierto. Abre primero un archivo.".to_owned()
             })?;
             materialize_loaded_dataset_with_cancel(dataset, || {
                 state.export_was_cancelled(generation)
@@ -11232,20 +11322,19 @@ pub async fn preflight_database_export(
     let (source_context, frame) = {
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         let source_context = if dataset.source_backed {
-            let (_, source_size, row_count) =
-                current_source_backed_context(dataset).ok_or_else(|| {
-                    "La fuente source-backed cambió o ya no está disponible.".to_owned()
-                })?;
+            let (_, source_size, row_count) = current_source_backed_context(dataset)
+                .ok_or_else(|| "El archivo grande cambió o ya no está disponible.".to_owned())?;
             let (source_path, source_format) =
                 current_duckdb_file_source(dataset).ok_or_else(|| {
-                    "La fuente source-backed ya no está disponible para el preflight.".to_owned()
+                    "El archivo grande ya no está disponible para la comprobación previa."
+                        .to_owned()
                 })?;
             let original_source_path = dataset.source_path.as_ref().cloned().ok_or_else(|| {
-                "La fuente source-backed ya no está disponible para el preflight.".to_owned()
+                "El archivo grande ya no está disponible para la comprobación previa.".to_owned()
             })?;
             Some((
                 source_path,
@@ -11320,8 +11409,9 @@ pub async fn preflight_database_export(
                     is_cancelled.clone(),
                 );
             }
-            let scratch = tempfile::tempdir()
-                .map_err(|error| format!("No se pudo preparar el preflight protegido: {error}"))?;
+            let scratch = tempfile::tempdir().map_err(|error| {
+                format!("No se pudo preparar la comprobación previa protegida: {error}")
+            })?;
             let protected_snapshot = scratch.path().join("preflight-protected.parquet");
             let protected_columns = source_backed_privacy_snapshot(
                 &source_path,
@@ -11352,8 +11442,9 @@ pub async fn preflight_database_export(
                 is_cancelled.clone(),
             )
         } else {
-            let frame = frame
-                .ok_or_else(|| "No se pudo preparar el dataset para el preflight.".to_owned())?;
+            let frame = frame.ok_or_else(|| {
+                "No se pudieron preparar los datos para la comprobación previa.".to_owned()
+            })?;
             let (protected_frame, _) =
                 privacy_safe_frame_with_cancel(&frame, privacy_mode, &is_cancelled)?;
             let input_columns = remote_databases::input_shape_from_frame_with_cancel(
@@ -11366,7 +11457,10 @@ pub async fn preflight_database_export(
     })
     .await
     .map_err(|error| {
-        crate::crash_report::task_interrupted("El preflight remoto se interrumpió", &error)
+        crate::crash_report::task_interrupted(
+            "La comprobación previa del destino se interrumpió",
+            &error,
+        )
     })?;
     cancellation.ensure()?;
     result
@@ -11476,26 +11570,21 @@ async fn export_active_dataset_to_database(
             let source_quality_rules = quality_rules.clone();
             let target = target.clone();
             let source_progress = on_progress.clone();
-            send_progress(
-                &source_progress,
-                "export",
-                "Validando fuente source-backed",
-                0,
-            );
+            send_progress(&source_progress, "export", "Revisando el archivo grande", 0);
             let result = tauri::async_runtime::spawn_blocking(move || {
                 let (_, original_source_size, _) = validate_dataset_file(&original_source_path)?;
                 if original_source_size != expected_original_file_size
                     || source_modified_since_load(&original_source_path)
                 {
                     return Err(
-                        "El archivo source-backed original cambió desde la carga; vuelve a seleccionarlo."
+                        "El archivo grande original cambió desde la carga; vuelve a seleccionarlo."
                             .to_owned(),
                     );
                 }
                 let (source_path, source_size, _) = validate_dataset_file(&source_path)?;
                 if source_size != expected_file_size {
                     return Err(
-                        "El archivo source-backed cambió desde la carga; vuelve a seleccionarlo."
+                        "El archivo grande cambió desde la carga; vuelve a seleccionarlo."
                             .to_owned(),
                     );
                 }
@@ -11541,7 +11630,7 @@ async fn export_active_dataset_to_database(
                     None
                 } else {
                     let scratch = tempfile::tempdir().map_err(|error| {
-                        format!("No se pudo preparar el snapshot protegido: {error}")
+                        format!("No se pudo preparar el archivo protegido: {error}")
                     })?;
                     let privacy_snapshot = scratch.path().join("protected.parquet");
                     let cancellation_app = validation_app.clone();
@@ -11558,10 +11647,9 @@ async fn export_active_dataset_to_database(
                         },
                     )?;
                     if !protected_columns.is_empty() {
-                        fs::metadata(&privacy_snapshot)
-                            .map_err(|error| {
-                                format!("No se pudo verificar el snapshot protegido: {error}")
-                            })?;
+                        fs::metadata(&privacy_snapshot).map_err(|error| {
+                            format!("No se pudo verificar el archivo protegido: {error}")
+                        })?;
                         effective_source_path = privacy_snapshot;
                         effective_source_format = crate::duckdb_query::DuckDbFileFormat::Parquet;
                         effective_schema = read_parquet_schema_frame(&effective_source_path)?;
@@ -11599,8 +11687,7 @@ async fn export_active_dataset_to_database(
                     );
                     if !snapshot_is_current {
                         return Err(
-                            "El snapshot Parquet activo cambió durante la entrega ODBC."
-                                .to_owned(),
+                            "La copia de trabajo cambió durante la entrega ODBC.".to_owned()
                         );
                     }
                 }
@@ -11608,8 +11695,7 @@ async fn export_active_dataset_to_database(
                     validate_dataset_file(&original_source_path)?;
                 if final_original_source_size != expected_original_file_size {
                     return Err(
-                        "El archivo source-backed original cambió durante la entrega ODBC."
-                            .to_owned(),
+                        "El archivo grande original cambió durante la entrega ODBC.".to_owned()
                     );
                 }
                 Ok(ExportResult {
@@ -11625,7 +11711,9 @@ async fn export_active_dataset_to_database(
                 })
             })
             .await
-            .map_err(|error| crate::crash_report::task_interrupted("La entrega remota se interrumpió", &error))??;
+            .map_err(|error| {
+                crate::crash_report::task_interrupted("La entrega remota se interrumpió", &error)
+            })??;
             return Ok(result);
         }
     }
@@ -11637,7 +11725,7 @@ async fn export_active_dataset_to_database(
             let state = preparation_app.state::<DatasetState>();
             let mut current = state.current.lock_recovering();
             let dataset = current.as_mut().ok_or_else(|| {
-                "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
+                "No hay ningún archivo abierto. Abre primero un archivo.".to_owned()
             })?;
             materialize_loaded_dataset_with_cancel(dataset, || {
                 preparation_app
@@ -11761,13 +11849,13 @@ fn prepared_plan(
     // The lock only covers reading the plan and the profile: the figures are
     // computed without it, so paging, undo or saving do not wait (ARQ-04).
     let current = state.current.lock_recovering();
-    let dataset = current.as_ref().ok_or_else(|| {
-        "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-    })?;
+    let dataset = current
+        .as_ref()
+        .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
     let profile = dataset
         .profile
         .clone()
-        .ok_or_else(|| "Analiza la calidad del dataset antes de explorarlo.".to_owned())?;
+        .ok_or_else(|| "Analiza la calidad de los datos antes de explorarlos.".to_owned())?;
     if !dataset.source_backed {
         return Ok((dataset.frame.clone().lazy(), profile, None));
     }
@@ -12122,9 +12210,9 @@ pub async fn remove_duplicates(app: AppHandle) -> Result<DatasetMutation, String
         cancellation.ensure()?;
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         if dataset.source_backed {
             if let Some(result) =
                 remove_duplicates_source_backed_with_cancellation(dataset, &cancellation)?
@@ -12166,9 +12254,9 @@ pub async fn remove_near_duplicates(app: AppHandle) -> Result<DatasetMutation, S
         cancellation.ensure()?;
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         if dataset.source_backed {
             if let Some(result) =
                 remove_near_duplicates_source_backed_with_cancellation(dataset, &cancellation)?
@@ -12213,9 +12301,9 @@ pub async fn remove_empty_rows(app: AppHandle) -> Result<DatasetMutation, String
         cancellation.ensure()?;
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         if dataset.source_backed {
             if let Some(result) =
                 remove_empty_rows_source_backed_with_cancellation(dataset, &cancellation)?
@@ -12258,9 +12346,9 @@ pub async fn enable_row_audit(app: AppHandle) -> Result<DatasetMutation, String>
         cancellation.ensure()?;
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         if dataset.source_backed {
             if let Some(result) =
                 enable_row_audit_source_backed_with_cancellation(dataset, &cancellation)?
@@ -12303,9 +12391,9 @@ pub async fn remove_constant_columns(app: AppHandle) -> Result<ColumnRemovalResu
         cancellation.ensure()?;
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         if dataset.source_backed {
             if let Some(result) = remove_columns_source_backed_with_cancellation(
                 dataset,
@@ -12353,9 +12441,9 @@ pub async fn remove_empty_columns(app: AppHandle) -> Result<ColumnRemovalResult,
         cancellation.ensure()?;
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         if dataset.source_backed {
             if let Some(result) = remove_columns_source_backed_with_cancellation(
                 dataset,
@@ -12403,9 +12491,9 @@ pub async fn remove_high_null_columns(app: AppHandle) -> Result<ColumnRemovalRes
         cancellation.ensure()?;
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         if dataset.source_backed {
             if let Some(result) = remove_columns_source_backed_with_cancellation(
                 dataset,
@@ -12456,9 +12544,9 @@ pub async fn remove_identifier_columns(app: AppHandle) -> Result<ColumnRemovalRe
         cancellation.ensure()?;
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         if dataset.source_backed {
             if let Some(result) = remove_columns_source_backed_with_cancellation(
                 dataset,
@@ -12506,9 +12594,9 @@ pub async fn remove_personal_columns(app: AppHandle) -> Result<ColumnRemovalResu
         cancellation.ensure()?;
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         if dataset.source_backed {
             if let Some(mut result) = remove_columns_source_backed_with_cancellation(
                 dataset,
@@ -12559,9 +12647,9 @@ pub async fn mask_personal_values(app: AppHandle) -> Result<PersonalDataMaskResu
         cancellation.ensure()?;
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         if dataset.source_backed {
             if let Some(result) =
                 mask_personal_values_source_backed_with_cancellation(dataset, &cancellation)?
@@ -12606,9 +12694,9 @@ pub async fn normalize_column_names(app: AppHandle) -> Result<ColumnNormalizatio
         cancellation.ensure()?;
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         if dataset.source_backed {
             if let Some(result) =
                 normalize_column_names_source_backed_with_cancellation(dataset, &cancellation)?
@@ -12657,9 +12745,9 @@ fn apply_text_cleaning(
     cancellation.ensure()?;
     let state = app.state::<DatasetState>();
     let mut current = state.current.lock_recovering();
-    let dataset = current.as_mut().ok_or_else(|| {
-        "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-    })?;
+    let dataset = current
+        .as_mut()
+        .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
     if dataset.source_backed {
         if let Some(result) = source_backed_text_cleaning_with_cancellation(
             dataset,
@@ -12705,9 +12793,9 @@ fn apply_date_parsing(
     cancellation.ensure()?;
     let state = app.state::<DatasetState>();
     let mut current = state.current.lock_recovering();
-    let dataset = current.as_mut().ok_or_else(|| {
-        "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-    })?;
+    let dataset = current
+        .as_mut()
+        .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
     if dataset.source_backed {
         if let Some(result) = source_backed_date_parsing_with_cancellation(dataset, &cancellation)?
         {
@@ -12745,9 +12833,9 @@ fn apply_numeric_cast(
     cancellation.ensure()?;
     let state = app.state::<DatasetState>();
     let mut current = state.current.lock_recovering();
-    let dataset = current.as_mut().ok_or_else(|| {
-        "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-    })?;
+    let dataset = current
+        .as_mut()
+        .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
     if dataset.source_backed {
         if let Some(result) = source_backed_numeric_cast_with_cancellation(dataset, &cancellation)?
         {
@@ -12906,9 +12994,9 @@ pub async fn impute_missing_values(app: AppHandle) -> Result<TextCleaningResult,
         cancellation.ensure()?;
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         if dataset.source_backed {
             if let Some(result) =
                 source_backed_imputation_with_cancellation(dataset, false, &cancellation)?
@@ -12954,9 +13042,9 @@ pub async fn impute_categorical_values(app: AppHandle) -> Result<TextCleaningRes
         cancellation.ensure()?;
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         if dataset.source_backed {
             if let Some(result) =
                 source_backed_imputation_with_cancellation(dataset, true, &cancellation)?
@@ -13002,9 +13090,9 @@ pub async fn impute_outlier_values(app: AppHandle) -> Result<TextCleaningResult,
         cancellation.ensure()?;
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         if dataset.source_backed {
             if let Some(result) = source_backed_direct_outlier_with_cancellation(
                 dataset,
@@ -13052,9 +13140,9 @@ fn apply_direct_outlier_mode(
     cancellation.ensure()?;
     let state = app.state::<DatasetState>();
     let mut current = state.current.lock_recovering();
-    let dataset = current.as_mut().ok_or_else(|| {
-        "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-    })?;
+    let dataset = current
+        .as_mut()
+        .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
     if dataset.source_backed {
         if let Some(result) = source_backed_direct_outlier_with_cancellation(
             dataset,
@@ -13151,13 +13239,48 @@ pub async fn preview_safe_corrections(
     date_columns: Option<Vec<DateColumnPlan>>,
     merge_values: Option<Vec<ValueMerge>>,
     nullify_columns: Option<Vec<String>>,
+    line_amount: Option<LineAmount>,
+    duplicate_examples: Option<bool>,
 ) -> Result<SafeCorrectionsPreview, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<DatasetState>();
         let current = state.current.lock_recovering();
-        let dataset = current.as_ref().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_ref()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
+        if duplicate_examples == Some(true) {
+            // Reading repeated rows changes nothing, so large files have it too.
+            let examples = match current_duckdb_file_source(dataset) {
+                Some((path, format)) if dataset.source_backed => {
+                    let schema = dataset.frame.clear();
+                    drop(current);
+                    // As the plan does: an unchanged CSV is read from its copy.
+                    match reusable_profile_copy(&path, format) {
+                        Some(copy) => file_duplicate_examples(
+                            &schema,
+                            &copy,
+                            crate::duckdb_query::DuckDbFileFormat::Parquet,
+                        )?,
+                        None => file_duplicate_examples(&schema, &path, format)?,
+                    }
+                }
+                _ => {
+                    let frame = materialized_dataset_frame_with_cancel(dataset, || false)?;
+                    drop(current);
+                    frame_duplicate_examples(&frame)?
+                }
+            };
+            return Ok(SafeCorrectionsPreview {
+                removed_row_count: 0,
+                imputed_cell_count: 0,
+                imputations: Vec::new(),
+                sample: CorrectionSample {
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                },
+                duplicate_examples: Some(examples),
+            });
+        }
         // REN-01: simulating the plan would load a large file into memory;
         // the proposal keeps the profile's estimate instead.
         if dataset.source_backed {
@@ -13169,7 +13292,7 @@ pub async fn preview_safe_corrections(
         let frame = materialized_dataset_frame_with_cancel(dataset, || false)?;
         // The plan reads its own handle: pages and other reads need not wait for it.
         drop(current);
-        let plan = safe_corrected_plan_frame(
+        let mut plan = safe_corrected_plan_frame(
             &frame,
             trim_text,
             normalize_column_names,
@@ -13182,12 +13305,16 @@ pub async fn preview_safe_corrections(
             merge_values.as_deref().unwrap_or_default(),
             nullify_columns.as_deref().unwrap_or_default(),
         )?;
+        if let Some(spec) = &line_amount {
+            append_line_amount(&mut plan.frame, &spec.renamed(&plan.renames))?;
+        }
         let sample = correction_sample(&frame, &plan, CORRECTION_SAMPLE_ROWS)?;
         Ok(SafeCorrectionsPreview {
             sample,
             removed_row_count: plan.removed_row_count,
             imputed_cell_count: plan.imputed_cell_count,
             imputations: plan.imputations,
+            duplicate_examples: None,
         })
     })
     .await
@@ -13201,6 +13328,7 @@ pub async fn preview_safe_corrections(
 
 /// The body of `apply_safe_corrections` for one dataset, so a probe can run
 /// the same plan as «Aplicar» on any file.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn apply_safe_corrections_to_dataset(
     dataset: &mut LoadedDataset,
@@ -13217,6 +13345,41 @@ fn apply_safe_corrections_to_dataset(
     merge_values: Vec<ValueMerge>,
     nullify_columns: Vec<String>,
 ) -> Result<SafeCorrectionsResult, String> {
+    apply_safe_plan(
+        dataset,
+        trim_text,
+        normalize_column_names,
+        normalize_sentinels,
+        remove_duplicates,
+        impute_missing,
+        impute_columns,
+        cast_columns,
+        date_columns,
+        cancellation,
+        report,
+        merge_values,
+        nullify_columns,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_safe_plan(
+    dataset: &mut LoadedDataset,
+    trim_text: bool,
+    normalize_column_names: bool,
+    normalize_sentinels: bool,
+    remove_duplicates: bool,
+    impute_missing: bool,
+    impute_columns: Option<Vec<String>>,
+    cast_columns: Option<Vec<String>>,
+    date_columns: Option<Vec<DateColumnPlan>>,
+    cancellation: &PrepareCancellation,
+    report: &mut dyn FnMut(&'static str, u8),
+    merge_values: Vec<ValueMerge>,
+    nullify_columns: Vec<String>,
+    line_amount: Option<LineAmount>,
+) -> Result<SafeCorrectionsResult, String> {
     // A large file runs the whole plan on disk (REN-14); the in-memory plan
     // below publishes one revision for the rest.
     if safe_corrections_stay_source_backed(
@@ -13224,7 +13387,7 @@ fn apply_safe_corrections_to_dataset(
         impute_missing,
         impute_columns.as_deref(),
     ) {
-        if let Some(result) = source_backed_safe_corrections_with_cancellation(
+        if let Some(result) = source_backed_plan(
             dataset,
             trim_text,
             normalize_column_names,
@@ -13241,6 +13404,7 @@ fn apply_safe_corrections_to_dataset(
             report,
             &merge_values,
             &nullify_columns,
+            line_amount.as_ref(),
         )? {
             return Ok(result);
         }
@@ -13249,7 +13413,7 @@ fn apply_safe_corrections_to_dataset(
     materialize_loaded_dataset_with_cancel(dataset, || cancellation.is_cancelled())?;
 
     let SafeCorrectionPlanFrame {
-        frame: candidate,
+        frame: mut candidate,
         affected_row_count,
         changed_cell_count,
         merged_cell_count,
@@ -13273,6 +13437,10 @@ fn apply_safe_corrections_to_dataset(
         &merge_values,
         &nullify_columns,
     )?;
+    let line_amount_column = match &line_amount {
+        Some(spec) => append_line_amount(&mut candidate, &spec.renamed(&renames))?,
+        None => None,
+    };
     cancellation.ensure()?;
     let renamed_column_count = renames.len();
 
@@ -13283,23 +13451,24 @@ fn apply_safe_corrections_to_dataset(
         || typed_column_count > 0
         || dated_column_count > 0
         || imputed_cell_count > 0
+        || line_amount_column.is_some()
     {
-        publish_candidate_with_cancellation(
-            dataset,
-            candidate,
-            &safe_corrections_label(
-                trim_text,
-                normalize_sentinels,
-                normalize_column_names,
-                remove_duplicates,
-                typed_column_count > 0,
-                dated_column_count > 0,
-                impute_missing,
-                impute_columns.as_deref(),
-                merged_cell_count > 0,
-            ),
-            Some(cancellation),
-        )?
+        let label = safe_corrections_label(
+            trim_text,
+            normalize_sentinels,
+            normalize_column_names,
+            remove_duplicates,
+            typed_column_count > 0,
+            dated_column_count > 0,
+            impute_missing,
+            impute_columns.as_deref(),
+            merged_cell_count > 0,
+        );
+        let label = match &line_amount_column {
+            Some(name) => line_amount_label(label, name),
+            None => label,
+        };
+        publish_candidate_with_cancellation(dataset, candidate, &label, Some(cancellation))?
     } else {
         loaded_dataset_preview(dataset, &dataset.frame)?
     };
@@ -13316,6 +13485,7 @@ fn apply_safe_corrections_to_dataset(
         nullified_cell_count,
         dated_column_count,
         imputed_cell_count,
+        line_amount_column,
     })
 }
 
@@ -13333,6 +13503,7 @@ pub async fn apply_safe_corrections(
     date_columns: Option<Vec<DateColumnPlan>>,
     merge_values: Option<Vec<ValueMerge>>,
     nullify_columns: Option<Vec<String>>,
+    line_amount: Option<LineAmount>,
     on_progress: Channel<OperationProgress>,
 ) -> Result<SafeCorrectionsResult, String> {
     let normalize_sentinels = normalize_sentinels.unwrap_or(false);
@@ -13343,10 +13514,10 @@ pub async fn apply_safe_corrections(
         cancellation.ensure()?;
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
-        apply_safe_corrections_to_dataset(
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
+        apply_safe_plan(
             dataset,
             trim_text,
             normalize_column_names,
@@ -13360,6 +13531,7 @@ pub async fn apply_safe_corrections(
             &mut |stage, percent| send_progress(&on_progress, "prepare", stage, percent),
             merge_values.unwrap_or_default(),
             nullify_columns.unwrap_or_default(),
+            line_amount,
         )
     })
     .await
@@ -13567,7 +13739,7 @@ impl DatasetState {
             || file_name.chars().count() > 255
             || visible.file_name().and_then(OsStr::to_str) != Some(file_name.as_str())
         {
-            return Err("La identidad visible del dataset no es válida.".to_owned());
+            return Err("El nombre visible del archivo no es válido.".to_owned());
         }
         let history = HistoryManager::new(&frame)
             .map_err(|_| "No se pudo iniciar el historial del proyecto.".to_owned())?;
@@ -13610,7 +13782,7 @@ impl DatasetState {
         let mut current = self.current.lock_recovering();
         let dataset = current
             .as_mut()
-            .ok_or_else(|| "La importación no contiene un dataset.".to_owned())?;
+            .ok_or_else(|| "La importación no contiene datos.".to_owned())?;
         apply_recipe_to_dataset(dataset, recipe).map(|result| result.changed)
     }
 
@@ -13621,11 +13793,9 @@ impl DatasetState {
         let current = self.current.lock_recovering();
         let dataset = current
             .as_ref()
-            .ok_or_else(|| "El proyecto no contiene un dataset activo.".to_owned())?;
-        let (source_path, source_format) =
-            current_duckdb_file_source(dataset).ok_or_else(|| {
-                "La fuente source-backed del proyecto ya no está disponible.".to_owned()
-            })?;
+            .ok_or_else(|| "El proyecto no contiene datos.".to_owned())?;
+        let (source_path, source_format) = current_duckdb_file_source(dataset)
+            .ok_or_else(|| "El archivo grande del proyecto ya no está disponible.".to_owned())?;
         let (source_path, expected_file_size, _) = validate_dataset_file(&source_path)?;
         evaluate_source_quality_rules_with_cancel(
             &source_path,
@@ -13641,7 +13811,7 @@ impl DatasetState {
         let current = self.current.lock_recovering();
         let dataset = current
             .as_ref()
-            .ok_or_else(|| "El proyecto no contiene un dataset activo.".to_owned())?;
+            .ok_or_else(|| "El proyecto no contiene datos.".to_owned())?;
         Ok((dataset.row_count, dataset.frame.width()))
     }
 
@@ -13655,7 +13825,7 @@ impl DatasetState {
         let current = self.current.lock_recovering();
         let dataset = current
             .as_ref()
-            .ok_or_else(|| "El proyecto no contiene un dataset activo.".to_owned())?;
+            .ok_or_else(|| "El proyecto no contiene datos.".to_owned())?;
         if let Some(source) = dataset.source_path.as_deref() {
             ensure_destination_is_not_source(output, &[source])?;
         }
@@ -13678,12 +13848,11 @@ impl DatasetState {
         let mut current = self.current.lock_recovering();
         let dataset = current
             .as_mut()
-            .ok_or_else(|| "La importación no contiene un dataset.".to_owned())?;
+            .ok_or_else(|| "La importación no contiene datos.".to_owned())?;
         let profile = if dataset.source_backed {
             let (source_path, source_format) =
                 current_duckdb_file_source(dataset).ok_or_else(|| {
-                    "La fuente source-backed ya no está disponible para perfilar el proyecto."
-                        .to_owned()
+                    "El archivo grande ya no está disponible para perfilar el proyecto.".to_owned()
                 })?;
             let (source_path, expected_file_size, _) = validate_dataset_file(&source_path)?;
             profile_source_backed_with_progress(
@@ -13725,25 +13894,24 @@ impl DatasetState {
         ensure_not_cancelled(is_cancelled())?;
         let dataset = current
             .as_mut()
-            .ok_or_else(|| "Carga un dataset antes de guardar un proyecto.".to_owned())?;
+            .ok_or_else(|| "Abre un archivo antes de guardar un proyecto.".to_owned())?;
         let mut snapshot_temporary_guard = None;
         let current_snapshot_path = if dataset.source_backed {
             let (source_path, source_format) =
                 current_duckdb_file_source(dataset).ok_or_else(|| {
-                    "La fuente source-backed ya no está disponible para guardar el proyecto."
-                        .to_owned()
+                    "El archivo grande ya no está disponible para guardar el proyecto.".to_owned()
                 })?;
             let snapshot_temporary = tempfile::Builder::new()
                 .prefix("project-current-")
                 .suffix(".parquet")
                 .tempfile_in(dataset.history.directory.path())
                 .map_err(|_| {
-                    "No se pudo preparar el snapshot source-backed del proyecto.".to_owned()
+                    "No se pudo preparar la copia del archivo grande del proyecto.".to_owned()
                 })?
                 .into_temp_path();
             let snapshot_path = snapshot_temporary.to_path_buf();
             fs::remove_file(&snapshot_path).map_err(|_| {
-                "No se pudo preparar el snapshot source-backed del proyecto.".to_owned()
+                "No se pudo preparar la copia del archivo grande del proyecto.".to_owned()
             })?;
             crate::duckdb_query::materialize_file_to_parquet_with_cancel(
                 &source_path,
@@ -13760,7 +13928,7 @@ impl DatasetState {
             )?;
             if snapshot_row_count != dataset.row_count {
                 return Err(
-                    "El conteo del dataset source-backed cambió durante el guardado.".to_owned(),
+                    "El número de filas del archivo grande cambió durante el guardado.".to_owned(),
                 );
             }
             ensure_not_cancelled(is_cancelled())?;
@@ -13826,7 +13994,7 @@ impl DatasetState {
     ) -> Result<ProjectDatasetCandidate, String> {
         ensure_not_cancelled(is_cancelled())?;
         let snapshot_size_bytes = fs::metadata(&snapshot_path)
-            .map_err(|_| "No se pudo verificar el snapshot del proyecto.".to_owned())?
+            .map_err(|_| "No se pudo verificar la copia guardada del proyecto.".to_owned())?
             .len();
         ensure_not_cancelled(is_cancelled())?;
         let can_defer_history = history
@@ -13894,13 +14062,13 @@ impl DatasetState {
                 if error == OPERATION_CANCELLED_MESSAGE {
                     error
                 } else {
-                    "No se pudo restaurar el dataset del proyecto.".to_owned()
+                    "No se pudieron restaurar los datos del proyecto.".to_owned()
                 }
             })?;
         ensure_not_cancelled(is_cancelled())?;
         let file_size_bytes = snapshot_size_bytes;
         let preview = dataset_preview_with_size(&file_name, file_size_bytes, &frame)
-            .map_err(|_| "No se pudo preparar el dataset del proyecto.".to_owned())?;
+            .map_err(|_| "No se pudieron preparar los datos del proyecto.".to_owned())?;
         if let Some(profile) = profile.as_ref() {
             ensure_not_cancelled(is_cancelled())?;
             validate_project_profile(&frame, profile)?;
@@ -14001,20 +14169,21 @@ fn source_backed_iso8601_values_are_supported(
     let original_source_path = dataset
         .source_path
         .as_deref()
-        .ok_or_else(|| "La fuente source-backed ya no está disponible.".to_owned())?;
+        .ok_or_else(|| "El archivo grande ya no está disponible.".to_owned())?;
     let (_, original_source_size, _) = validate_dataset_file(original_source_path)?;
     if original_source_size != dataset.file_size_bytes
         || source_modified_since_load(original_source_path)
     {
-        return Err("El archivo source-backed cambió después de la carga.".to_owned());
+        return Err("El archivo grande cambió después de la carga.".to_owned());
     }
     // Después de una mutación source-backed, `source_path` sigue apuntando al
     // archivo original, pero `source_backed_projection_recipe` ejecutará la
     // siguiente receta sobre el snapshot Parquet publicado. Validar el
     // original aquí podía aprobar una receta con datos que ya no existen o
     // rechazar innecesariamente una transformación que seguía siendo segura.
-    let (source_path, source_format) = current_duckdb_file_source(dataset)
-        .ok_or_else(|| "La receta source-backed requiere una fuente compatible.".to_owned())?;
+    let (source_path, source_format) = current_duckdb_file_source(dataset).ok_or_else(|| {
+        "Con archivos grandes, la receta necesita un formato compatible.".to_owned()
+    })?;
     let invalid_terms = iso_columns
         .iter()
         .map(|parse| {
@@ -14197,9 +14366,9 @@ pub async fn apply_transform_recipe(
         cancellation.ensure()?;
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         apply_recipe_to_dataset_with_policy_and_cancellation(
             dataset,
             &recipe,

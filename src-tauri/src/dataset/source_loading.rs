@@ -12,7 +12,7 @@ pub(super) fn source_scan_with_header(
     match extension {
         "csv" | "tsv" | "txt" => delimited_scan_with_header(path, extension, has_header),
         "parquet" => parquet_scan(path),
-        _ => Err("El formato no admite una carga source-backed diferida.".to_owned()),
+        _ => Err("Este formato no admite la carga de archivos grandes.".to_owned()),
     }
 }
 
@@ -29,7 +29,9 @@ pub(super) fn source_backed_join_source(
     };
     let schema = source_scan(path, extension)?
         .collect_schema()
-        .map_err(|error| format!("No se pudo leer el esquema comparado source-backed: {error}"))?;
+        .map_err(|error| {
+            format!("No se pudo leer el esquema comparado del archivo grande: {error}")
+        })?;
     Ok(Some((source_format, DataFrame::empty_with_schema(&schema))))
 }
 
@@ -64,7 +66,7 @@ where
     let mut schema_plan = source_scan_with_header(path, extension, has_header)?;
     let schema = schema_plan
         .collect_schema()
-        .map_err(|error| format!("No se pudo leer el esquema source-backed: {error}"))?;
+        .map_err(|error| format!("No se pudo leer las columnas del archivo grande: {error}"))?;
     ensure_not_cancelled(is_cancelled())?;
     let schema_frame = DataFrame::empty_with_schema(&schema);
     let source_format = match extension {
@@ -80,7 +82,9 @@ where
                 }
             }
         }
-        _ => return Err("El formato no admite un conteo source-backed.".to_owned()),
+        _ => {
+            return Err("Este formato no permite contar las filas de un archivo grande.".to_owned())
+        }
     };
     let row_count =
         crate::duckdb_query::count_file_rows(path, source_format, is_cancelled.clone())?;
@@ -88,7 +92,7 @@ where
     let page = collect_lazy_frame_streaming_with_cancel(
         source_scan_with_header(path, extension, has_header)?
             .slice(0, PREVIEW_ROW_LIMIT as IdxSize),
-        "No se pudo leer la vista previa source-backed",
+        "No se pudo leer la vista previa del archivo grande",
         &is_cancelled,
     )?;
     ensure_not_cancelled(is_cancelled())?;
@@ -138,7 +142,7 @@ where
         .len();
     if source_size_before != source_size_after {
         let _ = fs::remove_file(snapshot_path);
-        return Err("El archivo JSON cambió durante la creación del snapshot.".to_owned());
+        return Err("El archivo JSON cambió durante la preparación de la copia.".to_owned());
     }
     let schema = read_parquet_schema_frame(snapshot_path)?;
     let row_count = crate::duckdb_query::count_file_rows(
@@ -152,7 +156,7 @@ where
     } else {
         collect_lazy_frame_streaming_with_cancel(
             parquet_scan(snapshot_path)?.slice(0, PREVIEW_ROW_LIMIT as IdxSize),
-            "No se pudo leer la vista previa JSON source-backed",
+            "No se pudo leer la vista previa JSON del archivo grande",
             &is_cancelled,
         )?
     };
@@ -193,7 +197,7 @@ where
     } else {
         collect_lazy_frame_streaming_with_cancel(
             parquet_scan(snapshot_path)?.slice(0, PREVIEW_ROW_LIMIT as IdxSize),
-            "No se pudo leer la vista previa del libro source-backed",
+            "No se pudo leer la vista previa del libro del archivo grande",
             &is_cancelled,
         )?
     };
@@ -260,9 +264,7 @@ pub(super) fn load_source_backed_dataset_for_automation(
             return Err("La hoja seleccionada no es válida.".to_owned());
         }
         if !matches!(extension.as_str(), "xlsx" | "xlsb") {
-            return Err(
-                "El libro no admite la ruta source-backed diferida para este formato.".to_owned(),
-            );
+            return Err("Este formato de Excel no admite la carga de archivos grandes.".to_owned());
         }
         let available_sheets = inspect_workbook(&canonical)?;
         if available_sheets
@@ -366,11 +368,11 @@ where
     let path = dataset
         .source_path
         .as_deref()
-        .ok_or_else(|| "La fuente source-backed ya no está disponible.".to_owned())?;
+        .ok_or_else(|| "El archivo grande ya no está disponible.".to_owned())?;
     let (canonical, file_size, extension) = validate_dataset_file(path)?;
     ensure_not_cancelled(is_cancelled())?;
     if file_size != dataset.file_size_bytes || source_modified_since_load(&canonical) {
-        return Err("El archivo source-backed cambió después de la carga.".to_owned());
+        return Err("El archivo grande cambió después de la carga.".to_owned());
     }
     let materialized_path = dataset
         .history
@@ -391,11 +393,16 @@ where
             load_json_records_with_cancel(materialized_path, &is_cancelled)?
         }
         "parquet" => read_parquet_frame_with_cancel(materialized_path, &is_cancelled)?,
-        _ => return Err("El formato source-backed no se puede materializar.".to_owned()),
+        _ => {
+            return Err(
+                "Este archivo grande tiene un formato que no se puede cargar en memoria."
+                    .to_owned(),
+            )
+        }
     };
     ensure_not_cancelled(is_cancelled())?;
     if frame.height() != dataset.row_count {
-        return Err("El conteo del dataset source-backed cambió durante la lectura.".to_owned());
+        return Err("El número de filas del archivo grande cambió durante la lectura.".to_owned());
     }
     ensure_not_cancelled(is_cancelled())?;
     Ok(frame)
@@ -413,7 +420,7 @@ pub(super) fn materialization_budget_error(
         .saturating_add(MATERIALIZATION_RESERVE_BYTES);
     (available_memory_bytes < estimated_bytes).then(|| {
         format!(
-            "La operación requiere materializar una fuente o snapshot grande (aprox. {} MiB), pero solo hay {} MiB de RAM disponible. Usa una operación source-backed compatible o libera memoria antes de continuar.",
+            "Esta operación necesita cargar en memoria un archivo grande (aprox. {} MiB), pero solo hay {} MiB de RAM disponible. Libera memoria antes de continuar.",
             estimated_bytes / 1024 / 1024,
             available_memory_bytes / 1024 / 1024,
         )
@@ -432,7 +439,7 @@ pub(super) fn ensure_materialization_budget(file_size_bytes: u64) -> Result<(), 
 
 pub(super) fn ensure_materialization_budget_for_path(path: &Path) -> Result<(), String> {
     let file_size_bytes = fs::metadata(path)
-        .map_err(|_| "No se pudo verificar el archivo antes de materializarlo.".to_owned())?
+        .map_err(|_| "No se pudo verificar el archivo antes de cargarlo en memoria.".to_owned())?
         .len();
     ensure_materialization_budget(file_size_bytes)
 }
@@ -446,9 +453,9 @@ where
 {
     ensure_not_cancelled(is_cancelled())?;
     let mut current = state.current.lock_recovering();
-    let dataset = current.as_mut().ok_or_else(|| {
-        "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-    })?;
+    let dataset = current
+        .as_mut()
+        .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
     materialize_loaded_dataset_with_cancel(dataset, is_cancelled)?;
     ensure_not_cancelled(is_cancelled())?;
     Ok((dataset.frame.clone(), dataset.file_name.clone()))

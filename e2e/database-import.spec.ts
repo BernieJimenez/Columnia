@@ -80,7 +80,7 @@ const salesExplore = {
   categories: [],
   histogram: null,
   trend: null,
-  options: { categories: [], measures: [], dates: [], textDates: [] },
+  options: { categories: [], measures: [], metrics: [], dates: [], textDates: [] },
 } satisfies ExplorePanel;
 
 const scriptResult = {

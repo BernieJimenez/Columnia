@@ -372,7 +372,7 @@ function TemporalTrendChart({
             />
           ) : aggregationStatus === "loading" || aggregationStatus === "cancelling" ? (
             <div className="quality-temporal-empty" role="status" aria-live="polite">
-              <span>{aggregationStatus === "cancelling" ? "Cancelando el cálculo temporal…" : "Calculando una serie temporal con el dataset completo…"}</span>
+              <span>{aggregationStatus === "cancelling" ? "Cancelando el cálculo temporal…" : "Calculando una serie temporal con todos los datos…"}</span>
               {aggregationStatus === "loading" && (
                 <button type="button" className="secondary-action" onClick={() => void cancelAggregation()}>
                   Cancelar cálculo
@@ -564,7 +564,7 @@ function TemporalAggregationChart({
         >
           <title id={titleId}>Tendencia temporal: {title} por {series.granularity === "day" ? "día" : series.granularity === "month" ? "mes" : "año"}</title>
           <desc id={descriptionId}>
-            Línea calculada con el dataset completo y {series.periods.length.toLocaleString("es-ES")} periodos. Los periodos sin valores válidos dejan un hueco. La tabla muestra los valores exactos.
+            Línea calculada con todos los datos y {series.periods.length.toLocaleString("es-ES")} periodos. Los periodos sin valores válidos dejan un hueco. La tabla muestra los valores exactos.
           </desc>
           {[0, 0.5, 1].map((ratio) => {
             const y = padding.top + plotHeight * ratio;

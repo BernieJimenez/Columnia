@@ -879,9 +879,9 @@ where
     let mut null_count = 0usize;
     for_each_parquet_block(path, row_count, |start, block| {
         ensure_not_cancelled(is_cancelled())?;
-        let column = block
-            .column(column_name)
-            .map_err(|error| format!("No se pudo evaluar unique source-backed: {error}"))?;
+        let column = block.column(column_name).map_err(|error| {
+            format!("No se pudo evaluar los valores únicos del archivo grande: {error}")
+        })?;
         null_count = null_count
             .checked_add(column.null_count())
             .ok_or_else(|| "El conteo de nulos excede la capacidad local.".to_owned())?;
@@ -936,14 +936,14 @@ where
     for_each_parquet_block(path, row_count, |_, block| {
         let column = block
             .column(column_name)
-            .map_err(|error| format!("No se pudo evaluar monotonic source-backed: {error}"))?;
+            .map_err(|error| format!("No se pudo evaluar el orden del archivo grande: {error}"))?;
         for row_index in 0..column.len() {
             if row_index.is_multiple_of(LOCAL_QUERY_CANCEL_CHECK_ROWS) {
                 ensure_not_cancelled(is_cancelled())?;
             }
             let value = column
                 .get(row_index)
-                .map_err(|error| format!("No se pudo leer monotonic source-backed: {error}"))?;
+                .map_err(|error| format!("No se pudo leer el orden del archivo grande: {error}"))?;
             // FUN-76: same rule as the in-memory path: gaps are skipped.
             if matches!(value, AnyValue::Null) {
                 continue;
@@ -982,9 +982,9 @@ where
     ensure_not_cancelled(is_cancelled())?;
     let mut observation = AggregateObservation::default();
     for_each_parquet_block(path, row_count, |_, block| {
-        let column = block
-            .column(column_name)
-            .map_err(|error| format!("No se pudo evaluar la agregación source-backed: {error}"))?;
+        let column = block.column(column_name).map_err(|error| {
+            format!("No se pudo evaluar la agrupación del archivo grande: {error}")
+        })?;
         observation.merge(&quality_aggregate_observation(
             column,
             block.height(),
@@ -1114,15 +1114,15 @@ pub(super) fn validate_key_columns(
     key_columns: &[String],
 ) -> Result<(), String> {
     if key_columns.is_empty() {
-        return Err("Selecciona al menos una columna clave para unir datasets.".to_owned());
+        return Err("Selecciona al menos una columna clave para unir archivos.".to_owned());
     }
     for key in key_columns {
         let current_column = current
             .column(key)
-            .map_err(|_| format!("La columna clave '{key}' no existe en el dataset activo."))?;
+            .map_err(|_| format!("La columna clave '{key}' no existe en el archivo abierto."))?;
         let compared_column = compared
             .column(key)
-            .map_err(|_| format!("La columna clave '{key}' no existe en el dataset comparado."))?;
+            .map_err(|_| format!("La columna clave '{key}' no existe en el archivo comparado."))?;
         // FUN-42: keys are compared by their text, so integer widths (Polars
         // Int64, DuckDB Int32) or float widths do not make them different.
         let (current_type, compared_type) = (current_column.dtype(), compared_column.dtype());
@@ -1132,7 +1132,7 @@ pub(super) fn validate_key_columns(
         if !same_family {
             // UX-06: name the column, both types and the way out.
             return Err(format!(
-                "La columna clave '{key}' es {} en el dataset activo y {} en el comparado. Conviértela al mismo tipo en Limpiar (por ejemplo, a texto) y vuelve a comparar.",
+                "La columna clave '{key}' es {} en el archivo abierto y {} en el comparado. Conviértela al mismo tipo en Limpiar (por ejemplo, a texto) y vuelve a comparar.",
                 key_type_name(current_type),
                 key_type_name(compared_type)
             ));
@@ -1610,7 +1610,7 @@ where
         .collect::<Vec<_>>();
     let row_index_bytes = std::mem::size_of::<u64>() as u64;
     let current_row_bytes = u64::try_from(current.height())
-        .map_err(|_| "El dataset activo supera la capacidad del índice temporal.".to_owned())?;
+        .map_err(|_| "El archivo abierto supera la capacidad del índice temporal.".to_owned())?;
     let mut conflict_markers = tempfile::tempfile().map_err(|error| {
         format!("No se pudo preparar el índice temporal de conflictos: {error}")
     })?;
@@ -1789,7 +1789,7 @@ where
         .collect::<Vec<_>>();
     let row_index_bytes = std::mem::size_of::<u64>() as u64;
     let current_row_bytes = u64::try_from(current.height())
-        .map_err(|_| "El dataset activo supera la capacidad del índice temporal.".to_owned())?;
+        .map_err(|_| "El archivo abierto supera la capacidad del índice temporal.".to_owned())?;
     let mut conflict_markers = tempfile::tempfile().map_err(|error| {
         format!("No se pudo preparar el índice temporal de conflictos: {error}")
     })?;
@@ -1917,7 +1917,7 @@ where
             .map_err(|_| "El índice de fila temporal excede la capacidad local.".to_owned())?;
         if compared_row_index >= compared_row_count {
             return Err(format!(
-                "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} el índice de conflicto apunta fuera del snapshot registrado."
+                "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} el índice de conflicto apunta fuera de la copia registrada."
             ));
         }
         let compared_start = (compared_row_index / LOCAL_QUERY_BLOCK_ROWS)
@@ -1938,7 +1938,7 @@ where
             )?;
             if block.height() != length {
                 return Err(format!(
-                    "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} el snapshot comparado no corresponde con la comparación (se esperaban {length} filas en el bloque y se obtuvieron {}).",
+                    "{LOCAL_QUERY_SNAPSHOT_ERROR_PREFIX} la copia comparada no corresponde con la comparación (se esperaban {length} filas en el bloque y se obtuvieron {}).",
                     block.height()
                 ));
             }
@@ -2074,7 +2074,7 @@ where
                     })?;
                 if compared_row_index >= compared.row_count {
                     return Err(
-                        "El índice de conflicto apunta fuera del snapshot comparado.".to_owned(),
+                        "El índice de conflicto apunta fuera de la copia comparada.".to_owned()
                     );
                 }
                 let compared_start = (compared_row_index / LOCAL_QUERY_BLOCK_ROWS)
@@ -2091,7 +2091,7 @@ where
                     )?;
                     if block.height() != length {
                         return Err(format!(
-                            "El snapshot comparado no corresponde con la comparación (se esperaban {length} filas en el bloque y se obtuvieron {}).",
+                            "La copia comparada no corresponde con la comparación (se esperaban {length} filas en el bloque y se obtuvieron {}).",
                             block.height()
                         ));
                     }
@@ -2168,7 +2168,7 @@ where
     )?;
     let row_index_bytes = std::mem::size_of::<u64>() as u64;
     let current_row_bytes = u64::try_from(current.row_count)
-        .map_err(|_| "El dataset activo supera la capacidad del índice temporal.".to_owned())?;
+        .map_err(|_| "El archivo abierto supera la capacidad del índice temporal.".to_owned())?;
     let mut conflict_markers = tempfile::tempfile().map_err(|error| {
         format!("No se pudo preparar el índice temporal de conflictos: {error}")
     })?;
@@ -2474,7 +2474,7 @@ where
             )?;
             if block.height() != length {
                 return Err(format!(
-                    "El snapshot activo no corresponde con el dataset (se esperaban {length} filas en el bloque y se obtuvieron {}).",
+                    "La copia de trabajo no corresponde con el archivo (se esperaban {length} filas en el bloque y se obtuvieron {}).",
                     block.height()
                 ));
             }
@@ -2546,12 +2546,12 @@ where
         if frame.height() != length {
             return Err(if length == 1 {
                 format!(
-                    "El snapshot comparado no corresponde con la comparación (se esperaba 1 fila y se obtuvieron {}).",
+                    "La copia comparada no corresponde con la comparación (se esperaba 1 fila y se obtuvieron {}).",
                     frame.height()
                 )
             } else {
                 format!(
-                    "El snapshot comparado no corresponde con la comparación (se esperaban {length} filas en el bloque y se obtuvieron {}).",
+                    "La copia comparada no corresponde con la comparación (se esperaban {length} filas en el bloque y se obtuvieron {}).",
                     frame.height()
                 )
             });
@@ -2628,7 +2628,7 @@ where
         )));
     }
     let directory = locked_directory(CONFLICTS_DIRECTORY_PREFIX).map_err(|error| {
-        format!("No se pudo preparar el snapshot temporal source-backed: {error}")
+        format!("No se pudo preparar la copia temporal del archivo grande: {error}")
     })?;
     let path = directory.directory.path().join("current.parquet");
     if crate::duckdb_query::materialize_file_to_parquet_with_projection(
@@ -2700,7 +2700,7 @@ where
     let (_, source_size_before, _) = validate_dataset_file(&context.source_path)?;
     ensure_not_cancelled(is_cancelled())?;
     if source_size_before != context.source_size_bytes {
-        return Err("La fuente source-backed cambió antes de leer los conflictos.".to_owned());
+        return Err("El archivo grande cambió antes de leer los conflictos.".to_owned());
     }
     validate_dataset_file(compared_path)?;
     ensure_not_cancelled(is_cancelled())?;
@@ -2780,7 +2780,7 @@ where
     let (_, source_size_after, _) = validate_dataset_file(&context.source_path)?;
     ensure_not_cancelled(is_cancelled())?;
     if source_size_after != context.source_size_bytes {
-        return Err("La fuente source-backed cambió durante la lectura de conflictos.".to_owned());
+        return Err("El archivo grande cambió durante la lectura de conflictos.".to_owned());
     }
     let current_context = state
         .current
@@ -2794,7 +2794,9 @@ where
             != Some(context.source_size_bytes)
         || current_context.as_ref().map(|value| value.row_count) != Some(context.row_count)
     {
-        return Err("El dataset activo cambió durante la lectura de conflictos.".to_owned());
+        return Err(
+            "Los datos cambiaron durante la lectura de conflictos; vuelve a intentarlo.".to_owned(),
+        );
     }
     Ok(Some(DatasetConflictPage {
         offset,
@@ -2996,7 +2998,7 @@ where
 {
     if current_keys.is_empty() || current_keys.len() != compared_keys.len() {
         return Err(
-            "El JOIN necesita el mismo número de columnas clave en ambos datasets.".to_owned(),
+            "El JOIN necesita el mismo número de columnas clave en ambos archivos.".to_owned(),
         );
     }
     if current.height().saturating_add(compared.height()) > LOCAL_QUERY_JOIN_MAX_INPUT_ROWS {
@@ -3006,10 +3008,10 @@ where
     }
     for (current_key, compared_key) in current_keys.iter().zip(compared_keys) {
         let current_column = current.column(current_key).map_err(|_| {
-            format!("La columna clave '{current_key}' no existe en el dataset activo.")
+            format!("La columna clave '{current_key}' no existe en el archivo abierto.")
         })?;
         let compared_column = compared.column(compared_key).map_err(|_| {
-            format!("La columna clave '{compared_key}' no existe en el dataset comparado.")
+            format!("La columna clave '{compared_key}' no existe en el archivo comparado.")
         })?;
         if current_column.dtype() != compared_column.dtype() {
             return Err(format!(
@@ -3119,7 +3121,7 @@ where
             SortMultipleOptions::default().with_nulls_last(nulls_last),
         );
     let mut joined =
-        collect_lazy_frame_streaming(plan, "No se pudieron unir los datasets por clave")?;
+        collect_lazy_frame_streaming(plan, "No se pudieron unir los archivos por clave")?;
     joined
         .drop_in_place(current_order_column.as_str())
         .map_err(|error| format!("No se pudo retirar el orden interno del JOIN local: {error}"))?;

@@ -310,12 +310,17 @@ export interface TemporalAggregationSeries {
   truncated: boolean;
 }
 
+interface WrittenNumberText {
+  value: string;
+  cellCount: number;
+}
+
 /** Numbers behind currencies, thousands, percent signs or a few texts; every row was read. */
 interface WrittenNumber {
   /** Cells that are no number and would become null. */
   invalidCount: number;
   /** The first of those texts, up to five. */
-  invalidExamples: Array<{ value: string; cellCount: number }>;
+  invalidExamples: WrittenNumberText[];
   /** A real value and the number it becomes, with a decimal point. */
   sample: { before: string; after: string } | null;
   /** «26,9 %» becomes 0.269. */
@@ -345,6 +350,8 @@ export interface ColumnProfile {
   typeMatchPercentage: number | null;
   invalidTypeCount: number | null;
   sentinelCount: number | null;
+  /** The «sin dato» texts and their cells; they add up to `sentinelCount`. */
+  sentinelTexts?: WrittenNumberText[];
   encodingIssueCount: number | null;
   privacySignal: "email" | "phone" | "address" | "identifier" | "name" | null;
   standardDeviation: number | null;
@@ -562,6 +569,8 @@ export interface SafeCorrectionsResult {
   datedColumnCount: number;
   /** Cells filled by the optional imputation of the same plan. */
   imputedCellCount: number;
+  /** The column the plan computed as quantity × price, if it added one. */
+  lineAmountColumn?: string;
 }
 
 /** A text column typed as a date, read in the given order (RV18). */
@@ -583,6 +592,14 @@ export interface SafeCorrectionsPreview {
   imputedCellCount: number;
   imputations: ImputationPreview[];
   sample: CorrectionSample;
+  /** Only when they are asked for («Ver» of the duplicates). */
+  duplicateExamples?: DuplicateExamples;
+}
+
+/** Real repeated rows with how many times each one appears. */
+export interface DuplicateExamples {
+  columns: string[];
+  rows: Array<{ values: Array<string | null>; count: number }>;
 }
 
 /** Real rows before and after the plan: the ones it changes first. */
@@ -621,6 +638,14 @@ export interface SafeCorrectionOptions {
   mergeValues?: ValueMerge[];
   /** Columns to type as numbers although their few texts become null. */
   nullifyColumns?: string[];
+  /** A new last column, quantity × price, computed after every other step. */
+  lineAmount?: LineAmount;
+}
+
+export interface LineAmount {
+  quantity: string;
+  price: string;
+  name: string;
 }
 
 export interface ValueMerge {
@@ -653,6 +678,8 @@ export interface ExploreLayout {
 interface ExploreOptions {
   categories: string[];
   measures: string[];
+  /** By importance; the natural figure of a column goes before its other one. */
+  metrics: ReportMetric[];
   dates: string[];
   /** UX-09: text columns that look like dates. */
   textDates: string[];
@@ -683,6 +710,8 @@ export interface ExploreKpi {
   kind: "count" | "sum" | "median" | "mean";
   column: string | null;
   value: number | null;
+  /** The figure is a year: written without thousands separator. */
+  year?: boolean;
   /** FUN-78: rows without a usable number, left out of a median or mean. */
   ignoredCount?: number;
   /** «nov 2025: -7 % vs oct», between the last two whole periods. */
@@ -724,6 +753,8 @@ interface ExploreTrend {
   column: string;
   granularity: "day" | "month" | "year";
   points: ExplorePoint[];
+  /** «dic 2011 solo llega al día 9», «Sin fecha: 98 % de las filas». */
+  notes?: string[];
 }
 
 export interface ExplorePoint {
@@ -830,7 +861,7 @@ export interface ReportVisual {
 
 /** What in the data can make a figure mislead; every row was read. */
 export interface DataCheck {
-  kind: "extremes" | "codes" | "zeros" | "negatives" | "repeated" | "few" | "duplicates";
+  kind: "extremes" | "codes" | "zeros" | "negatives" | "rareNegatives" | "repeated" | "few" | "misplaced" | "duplicates";
   column: string | null;
   /** The rows it speaks of. */
   count: number;
@@ -843,8 +874,12 @@ export interface DataCheck {
   /** The figure as shown and without those rows. */
   figure: number | null;
   without: number | null;
-  /** "repeated": the column whose rows carry the same amount. "few": the value of `column` whose average comes from few rows. */
+  /** "repeated": the column whose rows carry the same amount. "few": the value of `column` whose average comes from few rows. "misplaced": the column the values seem to belong to. */
   key: string | null;
+  /** "few" over several groups: all of them. "misplaced": some of the values. */
+  names?: string[];
+  /** "few" over several groups: the fewest rows of one; `count` is the most. */
+  fewest?: number;
 }
 
 export interface ReportPreview {
@@ -857,13 +892,15 @@ export interface ReportPreview {
   unavailable: string | null;
   /** Columns the summary has no place for. */
   leftOut: string[];
-  /** The region of Windows, whose separators Power BI writes figures with. */
+  /** The region of Windows, whose separators Power BI writes figures with; the preview always writes Spanish. */
   locale: string;
   options: ReportOptions;
 }
 
 interface ReportOptions {
   measures: string[];
+  /** As in Gráficos. */
+  metrics: ReportMetric[];
   dates: string[];
   categories: string[];
   /** Text columns that look like dates: Limpiar can turn them into dates. */

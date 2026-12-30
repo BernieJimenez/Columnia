@@ -120,7 +120,7 @@ impl DatasetState {
     pub(super) fn begin_review_mutation(&self) -> Result<u64, String> {
         self.review_mutation_in_flight
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .map_err(|_| "Ya hay una operación de Review en curso.".to_owned())?;
+            .map_err(|_| "Ya hay una comparación en curso.".to_owned())?;
         Ok(self
             .review_mutation_generation
             .fetch_add(1, Ordering::SeqCst)

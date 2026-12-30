@@ -20,7 +20,8 @@ export function DataChecks({ checks, open = false, onFix }: {
       <ul>
         {checks.map((check) => (
           <li key={`${check.kind}:${check.column}:${check.average}`}>
-            {check.column !== null && <strong>{check.column}: </strong>}{dataCheckText(check)}
+            {/* Its sentence already names both columns. */}
+            {check.column !== null && check.kind !== "misplaced" && <strong>{check.column}: </strong>}{dataCheckText(check)}
           </li>
         ))}
       </ul>

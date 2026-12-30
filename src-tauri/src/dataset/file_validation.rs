@@ -172,7 +172,7 @@ pub(super) fn source_modified_since_load(path: &Path) -> bool {
 }
 
 pub(super) fn validate_dataset_file(path: &Path) -> Result<(PathBuf, u64, String), String> {
-    let canonical = canonicalize_existing_file(path, "el dataset seleccionado")?;
+    let canonical = canonicalize_existing_file(path, "el archivo seleccionado")?;
     let extension = dataset_extension(&canonical)?;
 
     let size = fs::metadata(&canonical)

@@ -28,6 +28,7 @@ import {
   metricLabel,
   percentOf,
   periodLabel,
+  shortMetrics,
   toggleChart,
   toggleExpanded,
   togglePeriod,
@@ -367,13 +368,13 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
   const [lastQuantity, setLastQuantity] = useState<ReportMetric | null>(null);
   if (metric.kind !== "rows" && metricKey(metric) !== (lastQuantity ? metricKey(lastQuantity) : null)) setLastQuantity(metric);
   const measures = panel?.options.measures ?? [];
+  const offered = panel?.options.metrics ?? [];
   const quantity: ReportMetric | null = lastQuantity?.kind !== "rows" && lastQuantity && measures.includes(lastQuantity.column)
     ? lastQuantity
-    : measures[0] === undefined ? null : { kind: "sum", column: measures[0] };
-  const metrics: ReportMetric[] = [{ kind: "rows" }, ...measures.flatMap((column): ReportMetric[] => [
-    { kind: "sum", column },
-    { kind: "average", column },
-  ])];
+    : offered[0] ?? null;
+  const [allMetrics, setAllMetrics] = useState(false);
+  const short = shortMetrics(offered, metric);
+  const metrics: ReportMetric[] = [{ kind: "rows" }, ...(allMetrics ? offered : short)];
   function chooseMetric(next: ReportMetric) {
     const shown = panel?.histogram?.column;
     const column = next.kind === "rows" ? shown : next.column;
@@ -491,6 +492,11 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
                       {metrics.map((option) => <option key={metricKey(option)} value={metricKey(option)}>{metricLabel(option)}</option>)}
                     </select>
                   </span>
+                  {(allMetrics || offered.length > short.length) && (
+                    <button type="button" className="explore__all" aria-expanded={allMetrics} onClick={() => setAllMetrics((all) => !all)}>
+                      {allMetrics ? "Ver menos" : `Ver todas (${offered.length})`}
+                    </button>
+                  )}
                 </div>
               )}
               {!noCharts && (
@@ -669,6 +675,7 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
                       </ScrollPlot>
                     </div>
                   </div>
+                  {trend.notes?.map((note) => <p key={note} className="explore__note">{note}</p>)}
                   <p className="explore__note">
                     {byRows ? "El periodo con más filas" : "El periodo más alto"} es {periodLabel(peak.period)}, con {byRows ? plural(peak.count, "fila", "filas") : formatAmount(figureOf(peak, metric) ?? 0)}.
                   </p>

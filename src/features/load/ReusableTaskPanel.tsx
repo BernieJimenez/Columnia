@@ -265,7 +265,7 @@ export function ReusableTaskPanel({
                   aria-labelledby="reusable-task-delete-question"
                   onKeyDown={onConfirmationKeyDown}
                 >
-                  <p id="reusable-task-delete-question">¿Eliminar «{deletingName}»? Se borra de este equipo y no se puede deshacer; tus datasets y proyectos no cambian.</p>
+                  <p id="reusable-task-delete-question">¿Eliminar «{deletingName}»? Se borra de este equipo y no se puede deshacer; tus archivos y proyectos no cambian.</p>
                   <button
                     type="button"
                     className="danger-action"
@@ -429,7 +429,7 @@ export function ReusableTaskPanel({
                     aria-disabled={!canApply || undefined}
                     aria-describedby={busyDescribedBy(blocked)}
                   >
-                    Aplicar al dataset actual
+                    Aplicar al archivo actual
                   </button>
                 )}
               </div>
@@ -475,7 +475,7 @@ export function ReusableTaskPanel({
               <small id="reusable-task-name-help">
                 {draft
                   ? "Se guardan las opciones de importación, preparación, calidad y salida."
-                  : "Para guardar una tarea, carga antes un dataset."}
+                  : "Para guardar una tarea, carga antes un archivo."}
               </small>
             </form>
             )}

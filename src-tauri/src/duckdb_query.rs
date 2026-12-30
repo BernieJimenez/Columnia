@@ -185,7 +185,7 @@ pub(crate) fn materialize_file_to_parquet(
     column_order: Option<&[String]>,
 ) -> Result<(), String> {
     let connection = Connection::open_in_memory()
-        .map_err(|error| format!("No se pudo iniciar DuckDB para el snapshot: {error}"))?;
+        .map_err(|error| format!("No se pudo preparar la copia de trabajo: {error}"))?;
     copy_file_to_parquet(
         &connection,
         source_path,
@@ -226,7 +226,7 @@ fn copy_file_to_parquet(
     column_order: Option<&[String]>,
 ) -> Result<(), String> {
     let resource_directory = tempfile::tempdir().map_err(|error| {
-        format!("No se pudo preparar el espacio temporal para el snapshot protegido: {error}")
+        format!("No se pudo preparar el espacio temporal para la copia protegida: {error}")
     })?;
     configure_duckdb_resources(connection, resource_directory.path())?;
     let copy = copy_to_parquet_statement(
@@ -238,7 +238,7 @@ fn copy_file_to_parquet(
     )?;
     connection
         .execute_batch(&format!("SET preserve_insertion_order = true; {copy}"))
-        .map_err(|error| format!("DuckDB no pudo crear el snapshot protegido: {error}"))?;
+        .map_err(|error| format!("DuckDB no pudo crear la copia protegida: {error}"))?;
     Ok(())
 }
 
@@ -291,7 +291,7 @@ where
     }
     let native = NativeDuckDb::open()?;
     let resource_directory = tempfile::tempdir().map_err(|error| {
-        format!("No se pudo preparar el espacio temporal para el snapshot protegido: {error}")
+        format!("No se pudo preparar el espacio temporal para la copia protegida: {error}")
     })?;
     let copy = {
         // SAFETY: `native` owns the database and outlives this connection,
@@ -312,10 +312,10 @@ where
     ] {
         native
             .execute(setting)
-            .map_err(|error| format!("DuckDB no pudo preparar el snapshot protegido: {error}"))?;
+            .map_err(|error| format!("DuckDB no pudo preparar la copia protegida: {error}"))?;
     }
     run_native_with_progress(&native, &copy, is_cancelled, &mut progress)?
-        .map_err(|error| format!("DuckDB no pudo crear el snapshot protegido: {error}"))
+        .map_err(|error| format!("DuckDB no pudo crear la copia protegida: {error}"))
 }
 
 /// Runs `statement` on `native` in another thread while this one passes
@@ -377,7 +377,9 @@ where
     }
     let native = NativeDuckDb::open()?;
     let resource_directory = tempfile::tempdir().map_err(|error| {
-        format!("No se pudo preparar el espacio temporal para la receta source-backed: {error}")
+        format!(
+            "No se pudo preparar el espacio temporal para la receta del archivo grande: {error}"
+        )
     })?;
     {
         // SAFETY: `native` owns the database and outlives this connection,
@@ -397,9 +399,9 @@ where
         "SET enable_progress_bar = true",
         "SET enable_progress_bar_print = false",
     ] {
-        native
-            .execute(setting)
-            .map_err(|error| format!("DuckDB no pudo preparar la receta source-backed: {error}"))?;
+        native.execute(setting).map_err(|error| {
+            format!("DuckDB no pudo preparar la receta del archivo grande: {error}")
+        })?;
     }
     let destination = destination
         .to_string_lossy()
@@ -408,7 +410,7 @@ where
     let statement = format!("COPY ({query}) TO '{destination}' ({PARQUET_COPY_OPTIONS})");
     run_native_with_progress(&native, &statement, is_cancelled, &mut progress)?.map_err(|error| {
         crate::dataset::explain_invalid_recipe_date(format!(
-            "DuckDB no pudo publicar la receta source-backed: {error}"
+            "DuckDB no pudo publicar la receta del archivo grande: {error}"
         ))
     })
 }
@@ -518,7 +520,9 @@ fn spawn_parquet_distinct_count_with_limit(
         let cancelled_or =
             |error: String| distinct_count_preparation_error(&worker_cancelled, error);
         let resource_directory = tempfile::tempdir().map_err(|error| {
-            format!("No se pudo preparar el conteo de valores distintos source-backed: {error}")
+            format!(
+                "No se pudo preparar el conteo de valores distintos del archivo grande: {error}"
+            )
         })?;
         // SAFETY: `worker_native` owns the database and outlives this
         // connection, which does not close it.
@@ -716,11 +720,11 @@ where
     C: Fn() -> bool + Send + 'static,
 {
     if projection.trim().is_empty() {
-        return Err("La proyección source-backed no puede estar vacía.".to_owned());
+        return Err("La selección de columnas del archivo grande no puede estar vacía.".to_owned());
     }
     execute_duckdb_operation(is_cancelled, |connection| {
         let resource_directory = tempfile::tempdir().map_err(|error| {
-            format!("No se pudo preparar el espacio temporal para el snapshot protegido: {error}")
+            format!("No se pudo preparar el espacio temporal para la copia protegida: {error}")
         })?;
         configure_duckdb_resources(connection, resource_directory.path())?;
         let source = file_scan_expression(source_path, source_format)?;
@@ -733,7 +737,7 @@ where
         );
         connection
             .execute_batch(&query)
-            .map_err(|error| format!("DuckDB no pudo crear el snapshot protegido: {error}"))?;
+            .map_err(|error| format!("DuckDB no pudo crear la copia protegida: {error}"))?;
         Ok(())
     })
 }
@@ -1165,10 +1169,12 @@ pub(crate) fn materialize_file_query_to_parquet(
     destination: &Path,
 ) -> Result<(), String> {
     let connection = Connection::open_in_memory().map_err(|error| {
-        format!("No se pudo iniciar DuckDB para la receta source-backed: {error}")
+        format!("No se pudo iniciar DuckDB para la receta del archivo grande: {error}")
     })?;
     let resource_directory = tempfile::tempdir().map_err(|error| {
-        format!("No se pudo preparar el espacio temporal para la receta source-backed: {error}")
+        format!(
+            "No se pudo preparar el espacio temporal para la receta del archivo grande: {error}"
+        )
     })?;
     configure_duckdb_resources(&connection, resource_directory.path())?;
     register_file_view(&connection, "dataset", source_path, source_format, None)?;
@@ -1181,7 +1187,7 @@ pub(crate) fn materialize_file_query_to_parquet(
     );
     connection.execute_batch(&statement).map_err(|error| {
         crate::dataset::explain_invalid_recipe_date(format!(
-            "DuckDB no pudo publicar la receta source-backed: {error}"
+            "DuckDB no pudo publicar la receta del archivo grande: {error}"
         ))
     })
 }
@@ -1198,7 +1204,7 @@ where
 {
     execute_duckdb_operation(is_cancelled, |connection| {
         let resource_directory = tempfile::tempdir().map_err(|error| {
-            format!("No se pudo preparar el espacio temporal para la receta source-backed: {error}")
+            format!("No se pudo preparar el espacio temporal para la receta del archivo grande: {error}")
         })?;
         // REN-14: a recipe rewrites a large file; it may need more memory and
         // temporary disk than a query (dropping duplicates sorts every row).
@@ -1218,7 +1224,7 @@ where
         );
         connection.execute_batch(&statement).map_err(|error| {
             crate::dataset::explain_invalid_recipe_date(format!(
-                "DuckDB no pudo publicar la receta source-backed: {error}"
+                "DuckDB no pudo publicar la receta del archivo grande: {error}"
             ))
         })
     })
@@ -1254,7 +1260,7 @@ where
     execute_duckdb_operation(is_cancelled, |connection| {
         let resource_directory = tempfile::tempdir().map_err(|error| {
             format!(
-                "No se pudo preparar el espacio temporal para el resultado source-backed: {error}"
+                "No se pudo preparar el espacio temporal para el resultado del archivo grande: {error}"
             )
         })?;
         configure_duckdb_resources(connection, resource_directory.path())?;
@@ -1275,7 +1281,7 @@ where
         connection
             .execute_batch(request.dataset_view_query)
             .map_err(|error| {
-                format!("DuckDB no pudo preparar el resultado source-backed: {error}")
+                format!("DuckDB no pudo preparar el resultado del archivo grande: {error}")
             })?;
 
         let count_query = format!(
@@ -1285,15 +1291,15 @@ where
         let total_i64 = connection
             .query_row(&count_query, [], |row| row.get::<_, i64>(0))
             .map_err(|error| {
-                format!("DuckDB no pudo contar el resultado source-backed: {error}")
+                format!("DuckDB no pudo contar el resultado del archivo grande: {error}")
             })?;
         let row_count = usize::try_from(total_i64).map_err(|_| {
-            "DuckDB devolvió un conteo de resultado source-backed inválido.".to_owned()
+            "DuckDB devolvió un conteo de resultado del archivo grande inválido.".to_owned()
         })?;
         if let Some(limit) = request.max_rows {
             if row_count > limit {
                 return Err(format!(
-                    "El resultado source-backed produciría {row_count} filas y supera el límite local de {limit}."
+                    "El resultado del archivo grande produciría {row_count} filas y supera el límite local de {limit}."
                 ));
             }
         }
@@ -1308,7 +1314,7 @@ where
             request.query
         );
         connection.execute_batch(&statement).map_err(|error| {
-            format!("DuckDB no pudo publicar el resultado source-backed: {error}")
+            format!("DuckDB no pudo publicar el resultado del archivo grande: {error}")
         })?;
         Ok(row_count)
     })
@@ -1332,7 +1338,7 @@ where
     execute_duckdb_operation(is_cancelled, |connection| {
         let resource_directory = tempfile::tempdir().map_err(|error| {
             format!(
-                "No se pudo preparar el espacio temporal para validar la consolidación source-backed: {error}"
+                "No se pudo preparar el espacio temporal para validar la consolidación de archivos grandes: {error}"
             )
         })?;
         configure_duckdb_resources(connection, resource_directory.path())?;
@@ -1353,7 +1359,7 @@ where
         connection
             .query_row(request.query, [], |row| row.get::<_, i64>(0))
             .map_err(|error| {
-                format!("DuckDB no pudo validar la consolidación source-backed: {error}")
+                format!("DuckDB no pudo validar la consolidación de archivos grandes: {error}")
             })
     })
 }
@@ -1369,21 +1375,20 @@ pub(crate) fn query_file_strings(
         |connection| {
             let resource_directory = tempfile::tempdir().map_err(|error| {
                 format!(
-                    "No se pudo preparar el espacio temporal de la consulta source-backed: {error}"
+                    "No se pudo preparar el espacio temporal de la consulta del archivo grande: {error}"
                 )
             })?;
             configure_duckdb_resources(connection, resource_directory.path())?;
             register_file_view(connection, "dataset", source_path, source_format, None)?;
             let mut statement = connection.prepare(query).map_err(|error| {
-                format!("DuckDB no pudo preparar la consulta source-backed: {error}")
+                format!("DuckDB no pudo preparar la consulta del archivo grande: {error}")
             })?;
             let rows = statement
                 .query_map([], |row| row.get::<_, String>(0))
-                .map_err(|error| {
-                    format!("DuckDB no pudo consultar la fuente source-backed: {error}")
-                })?;
-            rows.collect::<Result<Vec<_>, _>>()
-                .map_err(|error| format!("DuckDB no pudo leer la consulta source-backed: {error}"))
+                .map_err(|error| format!("DuckDB no pudo consultar el archivo grande: {error}"))?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|error| {
+                format!("DuckDB no pudo leer la consulta del archivo grande: {error}")
+            })
         },
     )
 }
@@ -1399,24 +1404,24 @@ pub(crate) fn query_file_first_row(
         || false,
         |connection| {
             let resource_directory = tempfile::tempdir().map_err(|error| {
-            format!("No se pudo preparar el espacio temporal de la validación source-backed: {error}")
+            format!("No se pudo preparar el espacio temporal de la validación del archivo grande: {error}")
         })?;
             configure_duckdb_resources(connection, resource_directory.path())?;
             register_file_view(connection, "dataset", source_path, source_format, None)?;
             let mut statement = connection.prepare(query).map_err(|error| {
-                format!("DuckDB no pudo preparar la validación source-backed: {error}")
+                format!("DuckDB no pudo preparar la validación del archivo grande: {error}")
             })?;
-            let mut rows = statement.query([]).map_err(|error| {
-                format!("DuckDB no pudo validar la fuente source-backed: {error}")
-            })?;
+            let mut rows = statement
+                .query([])
+                .map_err(|error| format!("DuckDB no pudo validar el archivo grande: {error}"))?;
             rows.next()
                 .map_err(|error| {
-                    format!("DuckDB no pudo leer la validación source-backed: {error}")
+                    format!("DuckDB no pudo leer la validación del archivo grande: {error}")
                 })?
                 .map(|row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
                 .transpose()
                 .map_err(|error: duckdb::Error| {
-                    format!("DuckDB no pudo leer la validación source-backed: {error}")
+                    format!("DuckDB no pudo leer la validación del archivo grande: {error}")
                 })
         },
     )
@@ -1441,13 +1446,15 @@ where
 {
     execute_duckdb_operation(is_cancelled, |connection| {
         let resource_directory = tempfile::tempdir().map_err(|error| {
-            format!("No se pudo preparar el espacio temporal para el conteo source-backed: {error}")
+            format!("No se pudo preparar el espacio temporal para el conteo del archivo grande: {error}")
         })?;
         configure_duckdb_resources(connection, resource_directory.path())?;
         register_file_view(connection, "dataset", source_path, source_format, None)?;
         connection
             .query_row(query, [], |row| row.get::<_, i64>(0))
-            .map_err(|error| format!("DuckDB no pudo contar los cambios source-backed: {error}"))
+            .map_err(|error| {
+                format!("DuckDB no pudo contar los cambios del archivo grande: {error}")
+            })
     })
 }
 
@@ -1466,7 +1473,7 @@ where
         is_cancelled,
     )?;
     usize::try_from(count)
-        .map_err(|_| "El conteo de filas source-backed excede la capacidad local.".to_owned())
+        .map_err(|_| "El número de filas del archivo grande excede la capacidad local.".to_owned())
 }
 
 pub(crate) fn count_file_nulls<C>(
@@ -1481,7 +1488,7 @@ where
     execute_duckdb_operation(is_cancelled, |connection| {
         let resource_directory = tempfile::tempdir().map_err(|error| {
             format!(
-                "No se pudo preparar el espacio temporal para el diccionario source-backed: {error}"
+                "No se pudo preparar el espacio temporal para el diccionario del archivo grande: {error}"
             )
         })?;
         configure_duckdb_resources(connection, resource_directory.path())?;
@@ -1581,7 +1588,9 @@ where
     }
     execute_duckdb_operation_with_cancel_state(is_cancelled, |connection, cancelled| {
         let resource_directory = tempfile::tempdir().map_err(|error| {
-            format!("No se pudo preparar el conteo de valores distintos source-backed: {error}")
+            format!(
+                "No se pudo preparar el conteo de valores distintos del archivo grande: {error}"
+            )
         })?;
         configure_duckdb_resources(connection, resource_directory.path())?;
         register_file_view(connection, "dataset", source_path, source_format, None)?;
@@ -1728,7 +1737,7 @@ where
 {
     execute_duckdb_operation(is_cancelled, |connection| {
         let resource_directory = tempfile::tempdir().map_err(|error| {
-            format!("No se pudo preparar el diccionario de valores source-backed: {error}")
+            format!("No se pudo preparar el diccionario de valores del archivo grande: {error}")
         })?;
         configure_duckdb_resources(connection, resource_directory.path())?;
         register_file_view(connection, "dataset", source_path, source_format, None)?;
@@ -1958,7 +1967,7 @@ where
     }
     execute_duckdb_operation(is_cancelled, |connection| {
         let resource_directory = tempfile::tempdir().map_err(|error| {
-            format!("No se pudo preparar el diccionario de cambios source-backed: {error}")
+            format!("No se pudo preparar el diccionario de cambios del archivo grande: {error}")
         })?;
         configure_duckdb_resources(connection, resource_directory.path())?;
         register_file_view(connection, "dataset", source_path, source_format, None)?;
@@ -2021,7 +2030,7 @@ where
     }
     execute_duckdb_operation(is_cancelled, |connection| {
         let resource_directory = tempfile::tempdir().map_err(|error| {
-            format!("No se pudo preparar el diccionario de predicados source-backed: {error}")
+            format!("No se pudo preparar el diccionario de predicados del archivo grande: {error}")
         })?;
         configure_duckdb_resources(connection, resource_directory.path())?;
         register_file_view(connection, "dataset", source_path, source_format, None)?;
@@ -2106,7 +2115,7 @@ where
     }
     execute_duckdb_operation(is_cancelled, |connection| {
         let resource_directory = tempfile::tempdir().map_err(|error| {
-            format!("No se pudo preparar el diccionario numérico source-backed: {error}")
+            format!("No se pudo preparar el diccionario numérico del archivo grande: {error}")
         })?;
         configure_duckdb_resources(connection, resource_directory.path())?;
         register_file_view(connection, "dataset", source_path, source_format, None)?;
@@ -2204,8 +2213,9 @@ where
         return Ok(Vec::new());
     }
     execute_duckdb_operation(is_cancelled, |connection| {
-        let resource_directory = tempfile::tempdir()
-            .map_err(|error| format!("No se pudo preparar el muestreo source-backed: {error}"))?;
+        let resource_directory = tempfile::tempdir().map_err(|error| {
+            format!("No se pudo preparar el muestreo del archivo grande: {error}")
+        })?;
         configure_duckdb_resources(connection, resource_directory.path())?;
         register_file_view(connection, "dataset", source_path, source_format, None)?;
         let identifier = quote_identifier(column);
@@ -2213,16 +2223,15 @@ where
             "SELECT CAST({identifier} AS VARCHAR) FROM dataset WHERE {identifier} IS NOT NULL LIMIT {limit}"
         );
         let mut statement = connection.prepare(&query).map_err(|error| {
-            format!("DuckDB no pudo preparar el muestreo source-backed: {error}")
+            format!("DuckDB no pudo preparar el muestreo del archivo grande: {error}")
         })?;
         let mut rows = statement.query([]).map_err(|error| {
-            format!("DuckDB no pudo muestrear la columna source-backed: {error}")
+            format!("DuckDB no pudo muestrear la columna del archivo grande: {error}")
         })?;
         let mut values = Vec::new();
-        while let Some(row) = rows
-            .next()
-            .map_err(|error| format!("DuckDB no pudo leer la muestra source-backed: {error}"))?
-        {
+        while let Some(row) = rows.next().map_err(|error| {
+            format!("DuckDB no pudo leer la muestra del archivo grande: {error}")
+        })? {
             values.push(
                 row.get::<_, String>(0).map_err(|error| {
                     format!("DuckDB no pudo leer un valor de la muestra: {error}")
@@ -2253,7 +2262,7 @@ where
     }
     execute_duckdb_operation(is_cancelled, |connection| {
         let resource_directory = tempfile::tempdir().map_err(|error| {
-            format!("No se pudo preparar el diccionario de fechas source-backed: {error}")
+            format!("No se pudo preparar el diccionario de fechas del archivo grande: {error}")
         })?;
         configure_duckdb_resources(connection, resource_directory.path())?;
         register_file_view(connection, "dataset", source_path, source_format, None)?;
@@ -2334,7 +2343,7 @@ where
     }
     execute_duckdb_operation(is_cancelled, |connection| {
         let resource_directory = tempfile::tempdir().map_err(|error| {
-            format!("No se pudo preparar el diccionario de imputación source-backed: {error}")
+            format!("No se pudo preparar el diccionario de imputación del archivo grande: {error}")
         })?;
         configure_duckdb_resources(connection, resource_directory.path())?;
         register_file_view(connection, "dataset", source_path, source_format, None)?;
@@ -2362,7 +2371,7 @@ where
             .join(", ");
         let query = format!("SELECT {select} FROM dataset");
         let mut statement = connection.prepare(&query).map_err(|error| {
-            format!("DuckDB no pudo preparar la imputación source-backed: {error}")
+            format!("DuckDB no pudo preparar la imputación del archivo grande: {error}")
         })?;
         let values = statement
             .query_row([], |row| {
@@ -2376,7 +2385,7 @@ where
                     .collect::<Result<Vec<_>, _>>()
             })
             .map_err(|error| {
-                format!("DuckDB no pudo calcular la imputación source-backed: {error}")
+                format!("DuckDB no pudo calcular la imputación del archivo grande: {error}")
             })?;
         values
             .into_iter()
@@ -2414,7 +2423,7 @@ where
     }
     execute_duckdb_operation(is_cancelled, |connection| {
         let resource_directory = tempfile::tempdir().map_err(|error| {
-            format!("No se pudo preparar el diccionario IQR source-backed: {error}")
+            format!("No se pudo preparar el diccionario IQR del archivo grande: {error}")
         })?;
         configure_duckdb_resources(connection, resource_directory.path())?;
         register_file_view(connection, "dataset", source_path, source_format, None)?;
@@ -2453,7 +2462,7 @@ where
             .join(", ");
         let query = format!("SELECT {select} FROM dataset");
         let mut statement = connection.prepare(&query).map_err(|error| {
-            format!("DuckDB no pudo preparar las estadísticas IQR source-backed: {error}")
+            format!("DuckDB no pudo preparar las estadísticas IQR del archivo grande: {error}")
         })?;
         let values = statement
             .query_row([], |row| {
@@ -2471,7 +2480,7 @@ where
                     .collect::<Result<Vec<_>, _>>()
             })
             .map_err(|error| {
-                format!("DuckDB no pudo calcular las estadísticas IQR source-backed: {error}")
+                format!("DuckDB no pudo calcular las estadísticas IQR del archivo grande: {error}")
             })?;
         values
             .into_iter()
@@ -2513,7 +2522,7 @@ where
     }
     execute_duckdb_operation(is_cancelled, |connection| {
         let resource_directory = tempfile::tempdir().map_err(|error| {
-            format!("No se pudo preparar el diccionario de booleanos source-backed: {error}")
+            format!("No se pudo preparar el diccionario de booleanos del archivo grande: {error}")
         })?;
         configure_duckdb_resources(connection, resource_directory.path())?;
         register_file_view(connection, "dataset", source_path, source_format, None)?;
@@ -2595,7 +2604,9 @@ where
     }
     execute_duckdb_operation(is_cancelled, |connection| {
         let resource_directory = tempfile::tempdir().map_err(|error| {
-            format!("No se pudo preparar el diccionario de tipos de texto source-backed: {error}")
+            format!(
+                "No se pudo preparar el diccionario de tipos de texto del archivo grande: {error}"
+            )
         })?;
         configure_duckdb_resources(connection, resource_directory.path())?;
         register_file_view(connection, "dataset", source_path, source_format, None)?;
@@ -2678,7 +2689,7 @@ where
     execute_duckdb_operation_with_cancel_state(is_cancelled, |connection, cancelled| {
         let resource_directory = tempfile::tempdir().map_err(|error| {
             format!(
-                "No se pudo preparar el espacio temporal para transmitir el dataset source-backed: {error}"
+                "No se pudo preparar el espacio temporal para enviar el archivo grande: {error}"
             )
         })?;
         configure_duckdb_resources(connection, resource_directory.path())?;
@@ -2686,14 +2697,14 @@ where
         let mut statement = connection
             .prepare("SELECT * FROM dataset")
             .map_err(|error| {
-                format!("DuckDB no pudo preparar la transmisión source-backed: {error}")
+                format!("DuckDB no pudo preparar la transmisión del archivo grande: {error}")
             })?;
         let mut rows = statement.query([]).map_err(|error| {
-            format!("DuckDB no pudo iniciar la transmisión source-backed: {error}")
+            format!("DuckDB no pudo iniciar la transmisión del archivo grande: {error}")
         })?;
         let result_statement = rows
             .as_ref()
-            .ok_or_else(|| "DuckDB no devolvió metadatos del dataset source-backed.".to_owned())?;
+            .ok_or_else(|| "No se pudo leer la información del archivo grande.".to_owned())?;
         let columns = result_statement
             .column_names()
             .into_iter()
@@ -2703,10 +2714,9 @@ where
                 data_type: format!("{:?}", result_statement.column_type(index)),
             })
             .collect::<Vec<_>>();
-        while let Some(row) = rows
-            .next()
-            .map_err(|error| format!("DuckDB no pudo transmitir una fila source-backed: {error}"))?
-        {
+        while let Some(row) = rows.next().map_err(|error| {
+            format!("DuckDB no pudo transmitir una fila del archivo grande: {error}")
+        })? {
             if cancelled.load(Ordering::Acquire) {
                 return Err(OPERATION_CANCELLED_MESSAGE.to_owned());
             }
@@ -2714,7 +2724,7 @@ where
                 .map(|index| {
                     row.get_ref(index)
                         .map_err(|error| {
-                            format!("DuckDB no pudo leer una celda source-backed: {error}")
+                            format!("DuckDB no pudo leer una celda del archivo grande: {error}")
                         })
                         .and_then(value_to_preview)
                 })
@@ -2803,7 +2813,7 @@ fn execute_query_with_connection(
     let current_path = directory.path().join("dataset.parquet");
     if let Some(dataset_view_query) = &spec.dataset_view_query {
         let compared = compared.ok_or_else(|| {
-            "La consulta DuckDB requiere un dataset comparado para construir el JOIN.".to_owned()
+            "La consulta DuckDB requiere un archivo comparado para construir el JOIN.".to_owned()
         })?;
         let compared_path = directory.path().join("compared.parquet");
         register_dataset_view(
@@ -2995,22 +3005,20 @@ fn write_frame_snapshot(
     order_column: Option<&str>,
 ) -> Result<(), String> {
     let mut file = File::create(path)
-        .map_err(|error| format!("No se pudo preparar el snapshot {label} para DuckDB: {error}"))?;
+        .map_err(|error| format!("No se pudo preparar el archivo {label} para DuckDB: {error}"))?;
     let mut snapshot = if let Some(order_column) = order_column {
         frame
             .with_row_index(order_column.into(), Some(0))
-            .map_err(|error| {
-                format!("No se pudo preparar el orden del snapshot {label}: {error}")
-            })?
+            .map_err(|error| format!("No se pudo preparar el orden del archivo {label}: {error}"))?
     } else {
         frame.clone()
     };
     ParquetWriter::new(&mut file)
         .with_row_group_size(Some(crate::dataset::parquet_row_group_rows(&snapshot)))
         .finish(&mut snapshot)
-        .map_err(|error| format!("No se pudo escribir el snapshot {label} para DuckDB: {error}"))?;
+        .map_err(|error| format!("No se pudo escribir el archivo {label} para DuckDB: {error}"))?;
     file.sync_all()
-        .map_err(|error| format!("No se pudo sincronizar el snapshot {label} para DuckDB: {error}"))
+        .map_err(|error| format!("No se pudo sincronizar el archivo {label} para DuckDB: {error}"))
 }
 
 fn register_parquet_view(

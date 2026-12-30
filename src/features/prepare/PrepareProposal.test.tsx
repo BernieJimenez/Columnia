@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { DatasetProfile, SafeCorrectionOptions, SafeCorrectionsPreview } from "../../bridge";
+import { CleanedPreview } from "./CleanedPreview";
 import { PrepareProposal } from "./PrepareProposal";
 import type { ProposalItem } from "./proposalModel";
 
@@ -612,5 +613,50 @@ describe("unir valores escritos de otra forma", () => {
     fireEvent.click(screen.getByRole("button", { name: "Personalizar paso a paso" }));
     expect(screen.getByRole("radio", { name: "No, pueden ser valores distintos" })).toBeChecked();
     expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(13);
+  });
+});
+
+describe("«Ver» completo", () => {
+  const props = {
+    columnCount: 12, busy: false, canUndo: false, result: null,
+    onApply: vi.fn(), onUndo: vi.fn(), onDismissResult: vi.fn(),
+  };
+
+  it("names every column a cut list leaves out", () => {
+    const names = Array.from({ length: 11 }, (_, index) => `col${index + 1}`);
+    render(<PrepareProposal {...props} items={[{
+      id: "types", title: "Convertir 11 columnas a número", hint: "Todos son números.",
+      columns: names.map((name) => ({ name, missing: 0, sentinels: 0 })),
+      examples: names.map((column) => ({ column, before: "Texto", after: "Entero" })),
+    }]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Ver antes y después: Convertir 11 columnas a número" }));
+    expect(screen.getByText(/columnas más/)).toHaveTextContent("y 3 columnas más: col9, col10, col11.");
+  });
+
+  it("reads the repeated rows once, when «Ver» opens", async () => {
+    const onDuplicateExamples = vi.fn(async () => ({ columns: ["producto"], rows: [{ values: ["Lámpara"], count: 3 }] }));
+    render(<PrepareProposal {...props} onDuplicateExamples={onDuplicateExamples} items={[
+      { id: "duplicates", title: "Quitar 2 filas duplicadas", hint: "Se conserva la primera.", optIn: "pueden ser reales", examples: [] },
+    ]} />);
+    expect(onDuplicateExamples).not.toHaveBeenCalled();
+    const open = screen.getByRole("button", { name: "Ver antes y después: Quitar 2 filas duplicadas" });
+    fireEvent.click(open);
+    expect(await screen.findByText("Lámpara")).toBeInTheDocument();
+    expect(screen.getByRole("rowheader", { name: "3" })).toBeInTheDocument();
+    fireEvent.click(open);
+    fireEvent.click(open);
+    expect(onDuplicateExamples).toHaveBeenCalledOnce();
+  });
+});
+
+describe("«Así quedarán tus datos» with a computed column", () => {
+  it("marks it as new instead of comparing it with a null", () => {
+    render(<CleanedPreview updating={false} sample={{
+      columns: [{ name: "Importe", beforeType: "", afterType: "f64" }],
+      rows: [{ rowNumber: 1, before: [null], after: ["15.3"] }],
+    }} />);
+    expect(screen.getByText("Nueva")).toBeInTheDocument();
+    expect(screen.getByRole("cell")).toHaveTextContent("(cambia; columna nueva)");
+    expect(screen.getByRole("cell")).toHaveAttribute("title", "Columna nueva");
   });
 });

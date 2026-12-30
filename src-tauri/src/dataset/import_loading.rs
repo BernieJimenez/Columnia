@@ -89,7 +89,7 @@ pub(super) async fn load_dataset_selection_impl(
                 send_progress(
                     &on_progress,
                     "load",
-                    "Construyendo snapshot por bloques",
+                    "Preparando el archivo por partes",
                     35,
                 );
                 let (frame, preview, row_count) = source_backed_spreadsheet_load(
@@ -203,7 +203,7 @@ pub(super) async fn load_dataset_selection_impl(
                     send_progress(
                         &on_progress,
                         "load",
-                        "Construyendo snapshot JSON por bloques",
+                        "Preparando el archivo JSON por partes",
                         35,
                     );
                     let result =
@@ -241,7 +241,7 @@ pub(super) async fn load_dataset_selection_impl(
         if is_delimited && conventions_selected {
             if source_backed {
                 return Err(
-                    "Las convenciones de fecha y número requieren una carga en memoria; este archivo supera el límite de materialización segura. Importa sin convenciones o usa un archivo más pequeño."
+                    "Las opciones de fecha y número necesitan cargar el archivo entero en memoria, y este es demasiado grande. Importa sin esas opciones o usa un archivo más pequeño."
                         .to_owned(),
                 );
             }
@@ -325,11 +325,11 @@ pub(super) async fn load_dataset_selection_impl(
             Ok((previous, previous_comparison, previous_selection))
         })?;
         drop(replaced);
-        send_progress(&on_progress, "load", "Dataset listo", 100);
+        send_progress(&on_progress, "load", "Datos listos", 100);
         Ok(preview)
     })
     .await
-    .map_err(|error| crate::crash_report::task_interrupted("La carga del dataset se interrumpió", &error))?
+    .map_err(|error| crate::crash_report::task_interrupted("La carga del archivo se interrumpió", &error))?
 }
 
 pub(super) fn discard_dataset_selection_impl(

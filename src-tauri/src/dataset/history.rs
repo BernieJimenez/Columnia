@@ -303,7 +303,7 @@ impl Drop for BaselinePublisher {
         let mut result = self.0.result.lock_recovering();
         if result.is_none() {
             *result = Some(Err(
-                "La copia del dataset original se interrumpió.".to_owned()
+                "La copia de los datos originales se interrumpió.".to_owned()
             ));
             self.0.ready.notify_all();
         }
@@ -393,13 +393,13 @@ where
         return Err(OPERATION_CANCELLED_MESSAGE.to_owned());
     }
     let mut temporary = tempfile::NamedTempFile::new_in(directory)
-        .map_err(|error| format!("No se pudo preparar el snapshot del historial: {error}"))?;
+        .map_err(|error| format!("No se pudo preparar la copia del historial: {error}"))?;
     let schema_frame = frame.slice(0, 0);
     let schema = schema_frame.schema();
     let mut writer = ParquetWriter::new(temporary.as_file_mut())
         .set_parallel(true)
         .batched(schema)
-        .map_err(|error| format!("No se pudo preparar el snapshot del historial: {error}"))?;
+        .map_err(|error| format!("No se pudo preparar la copia del historial: {error}"))?;
     let batch_rows = parquet_row_group_rows(frame);
     let mut offset = 0;
     while offset < frame.height() {
@@ -414,7 +414,7 @@ where
         batch.rechunk_mut_par();
         writer
             .write_batch(&batch)
-            .map_err(|error| format!("No se pudo escribir el snapshot del historial: {error}"))?;
+            .map_err(|error| format!("No se pudo escribir la copia del historial: {error}"))?;
         offset += row_count;
     }
     if is_cancelled() {
@@ -422,21 +422,21 @@ where
     }
     writer
         .finish()
-        .map_err(|error| format!("No se pudo cerrar el snapshot del historial: {error}"))?;
+        .map_err(|error| format!("No se pudo cerrar la copia del historial: {error}"))?;
     if is_cancelled() {
         return Err(OPERATION_CANCELLED_MESSAGE.to_owned());
     }
     temporary
         .as_file()
         .sync_all()
-        .map_err(|error| format!("No se pudo sincronizar el snapshot del historial: {error}"))?;
+        .map_err(|error| format!("No se pudo sincronizar la copia del historial: {error}"))?;
     if is_cancelled() {
         return Err(OPERATION_CANCELLED_MESSAGE.to_owned());
     }
     let bytes = temporary
         .as_file()
         .metadata()
-        .map_err(|error| format!("No se pudo verificar el snapshot del historial: {error}"))?
+        .map_err(|error| format!("No se pudo verificar la copia del historial: {error}"))?
         .len();
     Ok(PreparedHistorySnapshot {
         temporary,
@@ -446,6 +446,16 @@ where
 }
 
 impl HistoryManager {
+    /// Corrects the label of the version just published, before anyone reads it.
+    pub(super) fn relabel_current(&mut self, label: &str) {
+        self.current_label = label.to_owned();
+        if self.unsaved_current.is_some() {
+            self.unsaved_current = Some(label.to_owned());
+        } else if let Some(entry) = self.entries.get_mut(self.cursor) {
+            entry.label = label.to_owned();
+        }
+    }
+
     pub(super) fn deferred() -> Result<Self, String> {
         #[cfg(test)]
         DEFERRED_HISTORIES_CREATED.with(|count| count.set(count.get() + 1));
@@ -459,7 +469,8 @@ impl HistoryManager {
             cursor: 0,
             snapshots_enabled: false,
             degraded_reason: Some(
-                "La carga source-backed conserva el historial desactivado hasta materializar una operación.".to_owned(),
+                "Con archivos tan grandes, el historial empieza al aplicar el primer cambio."
+                    .to_owned(),
             ),
             current_label: "Dataset original".to_owned(),
             next_id: 0,
@@ -629,7 +640,7 @@ impl HistoryManager {
             .result
             .lock_recovering()
             .take()
-            .unwrap_or_else(|| Err("La copia del dataset original se interrumpió.".to_owned()));
+            .unwrap_or_else(|| Err("La copia de los datos originales se interrumpió.".to_owned()));
         drop(pending);
         let registered = result.and_then(|prepared| {
             if prepared.bytes > self.disk_budget_bytes {
@@ -641,7 +652,7 @@ impl HistoryManager {
             let row_count = prepared.row_count;
             prepared.temporary.persist(&destination).map_err(|error| {
                 format!(
-                    "No se pudo publicar el snapshot del historial: {}",
+                    "No se pudo publicar la copia del historial: {}",
                     error.error
                 )
             })?;
@@ -871,7 +882,7 @@ impl HistoryManager {
         self.snapshots_enabled = false;
         self.current_label = label.to_owned();
         self.degraded_reason = Some(format!(
-            "El snapshot requiere {bytes} bytes y supera el límite local de {} bytes. El cambio se aplicó sin historial reversible.",
+            "La copia del historial necesita {bytes} bytes y supera el límite local de {} bytes. El cambio se aplicó sin historial reversible.",
             self.disk_budget_bytes
         ));
         retired_paths
@@ -917,7 +928,7 @@ impl HistoryManager {
             .join(format!("snapshot-{:020}.parquet", self.next_id));
         temporary.persist(&destination).map_err(|error| {
             format!(
-                "No se pudo publicar el snapshot del historial: {}",
+                "No se pudo publicar la copia del historial: {}",
                 error.error
             )
         })?;
@@ -953,19 +964,19 @@ impl HistoryManager {
         }
 
         let mut temporary = tempfile::NamedTempFile::new_in(self.directory.path())
-            .map_err(|error| format!("No se pudo preparar el snapshot Parquet: {error}"))?;
+            .map_err(|error| format!("No se pudo preparar la copia de trabajo: {error}"))?;
         let mut input = File::open(source)
-            .map_err(|error| format!("No se pudo leer el snapshot Parquet: {error}"))?;
-        std::io::copy(&mut input, temporary.as_file_mut()).map_err(|error| {
-            format!("No se pudo copiar el snapshot Parquet al historial: {error}")
-        })?;
-        temporary.as_file().sync_all().map_err(|error| {
-            format!("No se pudo sincronizar el snapshot Parquet del historial: {error}")
-        })?;
+            .map_err(|error| format!("No se pudo leer la copia de trabajo: {error}"))?;
+        std::io::copy(&mut input, temporary.as_file_mut())
+            .map_err(|error| format!("No se pudo guardar la copia en el historial: {error}"))?;
+        temporary
+            .as_file()
+            .sync_all()
+            .map_err(|error| format!("No se pudo sincronizar la copia del historial: {error}"))?;
         let bytes = temporary
             .as_file()
             .metadata()
-            .map_err(|error| format!("No se pudo verificar el snapshot Parquet: {error}"))?
+            .map_err(|error| format!("No se pudo verificar la copia de trabajo: {error}"))?
             .len();
         if bytes > self.disk_budget_bytes {
             drop(temporary);
@@ -979,7 +990,7 @@ impl HistoryManager {
             .join(format!("snapshot-{:020}.parquet", self.next_id));
         temporary.persist(&destination).map_err(|error| {
             format!(
-                "No se pudo publicar el snapshot Parquet del historial: {}",
+                "No se pudo publicar la copia del historial: {}",
                 error.error
             )
         })?;
@@ -1015,9 +1026,9 @@ impl HistoryManager {
         C: FnMut() -> bool,
     {
         let mut temporary = tempfile::NamedTempFile::new_in(self.directory.path())
-            .map_err(|error| format!("No se pudo preparar el snapshot Parquet: {error}"))?;
+            .map_err(|error| format!("No se pudo preparar la copia de trabajo: {error}"))?;
         let mut input = File::open(source)
-            .map_err(|error| format!("No se pudo leer el snapshot Parquet: {error}"))?;
+            .map_err(|error| format!("No se pudo leer la copia de trabajo: {error}"))?;
         let mut buffer = [0; 64 * 1024];
         loop {
             if is_cancelled() {
@@ -1025,30 +1036,29 @@ impl HistoryManager {
             }
             let bytes_read = input
                 .read(&mut buffer)
-                .map_err(|error| format!("No se pudo leer el snapshot Parquet: {error}"))?;
+                .map_err(|error| format!("No se pudo leer la copia de trabajo: {error}"))?;
             if bytes_read == 0 {
                 break;
             }
             temporary
                 .as_file_mut()
                 .write_all(&buffer[..bytes_read])
-                .map_err(|error| {
-                    format!("No se pudo copiar el snapshot Parquet al historial: {error}")
-                })?;
+                .map_err(|error| format!("No se pudo guardar la copia en el historial: {error}"))?;
         }
         if is_cancelled() {
             return Err(OPERATION_CANCELLED_MESSAGE.to_owned());
         }
-        temporary.as_file().sync_all().map_err(|error| {
-            format!("No se pudo sincronizar el snapshot Parquet del historial: {error}")
-        })?;
+        temporary
+            .as_file()
+            .sync_all()
+            .map_err(|error| format!("No se pudo sincronizar la copia del historial: {error}"))?;
         if is_cancelled() {
             return Err(OPERATION_CANCELLED_MESSAGE.to_owned());
         }
         let bytes = temporary
             .as_file()
             .metadata()
-            .map_err(|error| format!("No se pudo verificar el snapshot Parquet: {error}"))?
+            .map_err(|error| format!("No se pudo verificar la copia de trabajo: {error}"))?
             .len();
         let row_count = parquet_footer_row_count(temporary.path());
         Ok(PreparedHistorySnapshot {
@@ -1105,7 +1115,7 @@ impl HistoryManager {
         let bytes = prepared.bytes;
         let row_count = prepared.row_count;
         persist(prepared, &destination)
-            .map_err(|error| format!("No se pudo publicar el snapshot del historial: {error}"))?;
+            .map_err(|error| format!("No se pudo publicar la copia del historial: {error}"))?;
 
         self.current_label = label.to_owned();
         let mut retired_paths = self
@@ -1176,7 +1186,7 @@ impl HistoryManager {
             if error == OPERATION_CANCELLED_MESSAGE {
                 error
             } else {
-                format!("No se pudo restaurar el snapshot del historial: {error}")
+                format!("No se pudo restaurar la copia del historial: {error}")
             }
         })
     }
@@ -1226,9 +1236,9 @@ pub(super) async fn undo_last_change_impl(app: AppHandle) -> Result<HistoryResul
         cancellation.ensure()?;
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         undo_dataset_with_cancellation(dataset, Some(&cancellation))
     })
     .await
@@ -1255,7 +1265,7 @@ fn restore_source_backed_history_cursor(
     let (snapshot_path, snapshot_size, extension) = validate_dataset_file(&entry_path)?;
     check_cancellation()?;
     if extension != "parquet" {
-        return Err("El snapshot del historial no es un Parquet válido.".to_owned());
+        return Err("La copia del historial está dañada.".to_owned());
     }
 
     // Validate and prepare every value before changing the active dataset or cursor. The
@@ -1275,9 +1285,7 @@ fn restore_source_backed_history_cursor(
         check_cancellation()?;
         let expected_rows = row_count.min(PREVIEW_ROW_LIMIT);
         if page.height() != expected_rows {
-            return Err(
-                "El snapshot del historial no coincide con su conteo registrado.".to_owned(),
-            );
+            return Err("La copia del historial no coincide con su conteo registrado.".to_owned());
         }
         page
     };
@@ -1331,9 +1339,9 @@ pub(super) async fn redo_last_change_impl(app: AppHandle) -> Result<HistoryResul
         cancellation.ensure()?;
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         redo_dataset_with_cancellation(dataset, Some(&cancellation))
     })
     .await
@@ -1345,9 +1353,9 @@ pub(super) fn get_history_state_impl(
     state: State<'_, DatasetState>,
 ) -> Result<HistoryState, String> {
     let current = state.current.lock_recovering();
-    let dataset = current.as_ref().ok_or_else(|| {
-        "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-    })?;
+    let dataset = current
+        .as_ref()
+        .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
     Ok(dataset.history.state())
 }
 

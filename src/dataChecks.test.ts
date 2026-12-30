@@ -26,6 +26,19 @@ describe("dataCheckText", () => {
     expect(dataCheckText(check({ kind: "few", column: "owner", key: "Test Drive Car", count: 5, figure: 4403800 }))).toBe(
       "la media de «Test Drive Car» (4.403.800) sale de solo 5 filas. No la compares con las demás.",
     );
+    expect(dataCheckText(check({ kind: "few", column: "State", count: 3, fewest: 1, names: ["WI", "IN", "UT", "MN", "BC"] }))).toBe(
+      "5 de las medias más altas (WI, IN, UT…) salen de 1 a 3 filas. No las compares con las demás.",
+    );
+    expect(dataCheckText(check({ kind: "few", count: 2, fewest: 2, names: ["a", "b"] }))).toBe(
+      "2 de las medias más altas (a, b) salen de 2 filas. No las compares con las demás.",
+    );
+    expect(dataCheckText(check({ kind: "rareNegatives", column: "Demand Forecast", count: 144, value: -9.79 }))).toBe(
+      "144 valores negativos (hasta -9,79) en una columna casi siempre positiva. Compruébalos.",
+    );
+    expect(dataCheckText(check({ kind: "rareNegatives", count: 1, value: -2 }))).toBe("1 valor negativo (-2) en una columna casi siempre positiva. Compruébalo.");
+    expect(dataCheckText(check({ kind: "misplaced", column: "rating", key: "duration", count: 3, names: ["74 min", "84 min", "66 min"] }))).toBe(
+      "3 valores de «rating» parecen de «duration» («74 min», «84 min», «66 min»). Corrígelos en Limpiar.",
+    );
     expect(dataCheckText(check({ kind: "duplicates", column: null, count: 1 }))).toBe("1 fila repetida cuenta más de una vez. Se quitan en Limpiar.");
   });
 });

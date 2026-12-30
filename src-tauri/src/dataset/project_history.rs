@@ -184,7 +184,7 @@ where
             .map_err(|_| "No se pudo leer el historial activo.".to_owned())?;
         if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() != entry.bytes
         {
-            return Err("El historial activo contiene un snapshot no válido.".to_owned());
+            return Err("El historial contiene una copia no válida.".to_owned());
         }
         total_bytes = total_bytes
             .checked_add(entry.bytes)
@@ -210,7 +210,7 @@ where
             &destination,
             current_frame,
             index == history.cursor,
-            "El historial activo contiene un snapshot corrupto.",
+            "El historial contiene una copia dañada.",
             &is_cancelled,
         )?;
         if index == history.cursor {
@@ -224,7 +224,7 @@ where
         });
     }
     if !cursor_matches {
-        return Err("El cursor del historial activo no coincide con el dataset.".to_owned());
+        return Err("El cursor del historial activo no coincide con el archivo.".to_owned());
     }
     ensure_not_cancelled(is_cancelled())?;
     Ok(ProjectHistoryCapture {
@@ -293,10 +293,10 @@ where
             return Err("El historial guardado contiene IDs de revisión repetidos.".to_owned());
         }
         let metadata = fs::symlink_metadata(&entry.path)
-            .map_err(|_| "Un snapshot del historial no está disponible.".to_owned())?;
+            .map_err(|_| "Una copia del historial no está disponible.".to_owned())?;
         if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() != entry.bytes
         {
-            return Err("Un snapshot del historial no es válido.".to_owned());
+            return Err("Una copia del historial no es válida.".to_owned());
         }
         total_bytes = total_bytes
             .checked_add(entry.bytes)
@@ -323,13 +323,13 @@ where
             .sync_all()
             .map_err(|_| "No se pudo sincronizar el historial restaurado.".to_owned())?;
         if copied != entry.bytes {
-            return Err("Un snapshot del historial cambió durante la apertura.".to_owned());
+            return Err("Una copia del historial cambió durante la apertura.".to_owned());
         }
         let matches = validate_staged_history_snapshot_with_cancel(
             &destination,
             current_frame,
             index == history.cursor,
-            "Un snapshot del historial no contiene un Parquet válido.",
+            "Una copia del historial está dañada.",
             &is_cancelled,
         )?;
         if index == history.cursor {
@@ -347,7 +347,7 @@ where
         });
     }
     if !cursor_matches {
-        return Err("El cursor del historial no coincide con el dataset actual.".to_owned());
+        return Err("El cursor del historial no coincide con el archivo actual.".to_owned());
     }
     ensure_not_cancelled(is_cancelled())?;
     let next_id = entries.len() as u64;

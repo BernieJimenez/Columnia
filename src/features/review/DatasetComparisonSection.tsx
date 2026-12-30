@@ -59,7 +59,7 @@ export function DatasetComparisonSection({
           <ComparisonResult comparison={status.comparison} onConflictPageChange={comparison.onConflictPageChange} busy={busy} />
           <div className="comparison-next">
             <p>
-              Tu dataset no ha cambiado. Para unir los dos archivos, añadir sus filas nuevas o resolver los
+              Tu archivo no ha cambiado. Para unir los dos archivos, añadir sus filas nuevas o resolver los
               valores distintos, sigue en Limpiar: allí cada cambio queda en el historial.
             </p>
             <div className="comparison-actions">
@@ -83,8 +83,8 @@ export function DatasetComparisonSection({
       ) : (
         <>
           <p className="profile-note">
-            Compara tu dataset con otro archivo para ver las filas nuevas, las que faltan y los valores que no
-            coinciden. Tu dataset no cambia.
+            Compara tu archivo con otro archivo para ver las filas nuevas, las que faltan y los valores que no
+            coinciden. Tu archivo no cambia.
           </p>
           <ComparisonSetup comparison={comparison} datasetColumns={datasetColumns} primary={false} busy={busy} />
         </>
@@ -239,7 +239,7 @@ function ComparisonResult({
       {keyed ? (
         <dl className="comparison-counts" aria-label="Resultado por clave">
           <div><dt>Filas nuevas (solo en el otro archivo)</dt><dd>{comparison.comparedOnlyKeyCount.toLocaleString("es-ES")}</dd></div>
-          <div><dt>Filas que faltan (solo en tu dataset)</dt><dd>{comparison.currentOnlyKeyCount.toLocaleString("es-ES")}</dd></div>
+          <div><dt>Filas que faltan (solo en tu archivo)</dt><dd>{comparison.currentOnlyKeyCount.toLocaleString("es-ES")}</dd></div>
           <div><dt>Conflictos (misma clave, valores distintos)</dt><dd>{comparison.conflictingKeyCount.toLocaleString("es-ES")}</dd></div>
           <div><dt>Coinciden</dt><dd>{comparison.matchedKeyCount.toLocaleString("es-ES")}</dd></div>
           <div><dt>Claves repetidas</dt><dd>{comparison.duplicateKeyCount.toLocaleString("es-ES")}</dd></div>
@@ -247,7 +247,7 @@ function ComparisonResult({
       ) : (
         <dl className="comparison-counts" aria-label="Resultado por filas completas">
           <div><dt>Filas en los dos</dt><dd>{comparison.commonRowCount.toLocaleString("es-ES")}</dd></div>
-          <div><dt>Solo en tu dataset</dt><dd>{comparison.currentOnlyRowCount.toLocaleString("es-ES")}</dd></div>
+          <div><dt>Solo en tu archivo</dt><dd>{comparison.currentOnlyRowCount.toLocaleString("es-ES")}</dd></div>
           <div><dt>Solo en el otro archivo</dt><dd>{comparison.comparedOnlyRowCount.toLocaleString("es-ES")}</dd></div>
         </dl>
       )}
@@ -262,7 +262,7 @@ function ComparisonResult({
           <p>{comparison.sharedColumns.join(", ") || "Ninguna"}</p>
         </div>
         <div>
-          <h4>Solo en tu dataset ({comparison.currentOnlyColumns.length})</h4>
+          <h4>Solo en tu archivo ({comparison.currentOnlyColumns.length})</h4>
           <p>{comparison.currentOnlyColumns.join(", ") || "Ninguna"}</p>
         </div>
         <div>
@@ -279,7 +279,7 @@ function ComparisonResult({
                 <strong>Clave {conflict.key.map(cellText).join(" · ")}</strong>
                 {conflict.cells.map((cell) => (
                   <span key={cell.column} className="comparison-conflicts__cell">
-                    {cell.column}: <ConflictValue value={cell.current} /> en tu dataset,{" "}
+                    {cell.column}: <ConflictValue value={cell.current} /> en tu archivo,{" "}
                     <ConflictValue value={cell.compared} /> en el otro archivo
                   </span>
                 ))}

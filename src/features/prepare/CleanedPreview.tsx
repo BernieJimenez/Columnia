@@ -44,7 +44,8 @@ export function CleanedPreview({ sample, updating }: {
                   return (
                     <th key={column.name} scope="col" className={isNumericType(column.afterType) ? "cell--number" : undefined}>
                       <span className="cleaned-preview__column"><Icon name={typeIcon(column.afterType)} size={16} />{column.name}</span>
-                      <small>{before === after ? after : <>{before} → <strong>{after}</strong></>}</small>
+                      {/* A computed column has no type before. */}
+                      <small>{column.beforeType === "" ? <><strong>Nueva</strong> · {after}</> : before === after ? after : <>{before} → <strong>{after}</strong></>}</small>
                     </th>
                   );
                 })}
@@ -58,14 +59,15 @@ export function CleanedPreview({ sample, updating }: {
                     const before = row.before[index] ?? null;
                     const changed = before !== value;
                     const column = sample.columns[index];
+                    const earlier = column?.beforeType === "" ? "columna nueva" : `antes: ${before === null ? "nulo" : `«${before}»`}`;
                     return (
                       <td
                         key={column?.name ?? index}
                         className={[changed && "cleaned-preview__changed", column && isNumericType(column.afterType) && "cell--number"].filter(Boolean).join(" ") || undefined}
-                        title={changed ? `Antes: ${before === null ? "nulo" : `«${before}»`}` : undefined}
+                        title={changed ? earlier.charAt(0).toUpperCase() + earlier.slice(1) : undefined}
                       >
                         {renderCellValue(value)}
-                        {changed && <span className="visually-hidden"> (cambia; antes: {before === null ? "nulo" : `«${before}»`})</span>}
+                        {changed && <span className="visually-hidden"> (cambia; {earlier})</span>}
                       </td>
                     );
                   })}

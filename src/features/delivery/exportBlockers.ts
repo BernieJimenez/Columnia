@@ -29,6 +29,6 @@ export function exportBlockers(flags: ExportBlockerFlags): string[] {
     flags.needsUnvalidatedConfirmation && "confirma que exportas sin validar",
     flags.databaseNotReady && "analiza la compatibilidad con el destino",
     flags.needsReplaceConfirmation && "confirma que se borrará el contenido actual de la tabla",
-    flags.exceedsExcel && "elige otro formato: el dataset no cabe en Excel",
+    flags.exceedsExcel && "elige otro formato: el archivo no cabe en Excel",
   ].filter((blocker): blocker is string => typeof blocker === "string");
 }

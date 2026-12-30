@@ -619,11 +619,11 @@ where
 {
     let schema_frame = spreadsheet_block_frame_with_cancel(plan, &[], is_cancelled)?;
     let mut file = File::create(destination)
-        .map_err(|error| format!("No se pudo crear el snapshot Excel: {error}"))?;
+        .map_err(|error| format!("No se pudo crear la copia del libro de Excel: {error}"))?;
     let mut writer = ParquetWriter::new(&mut file)
         .set_parallel(false)
         .batched(schema_frame.schema())
-        .map_err(|error| format!("No se pudo preparar el snapshot Excel: {error}"))?;
+        .map_err(|error| format!("No se pudo preparar la copia del libro de Excel: {error}"))?;
     let block_count = plan.data_rows.div_ceil(SPREADSHEET_SNAPSHOT_BLOCK_ROWS);
     for block_index in 0..block_count {
         ensure_not_cancelled(is_cancelled())?;
@@ -635,14 +635,14 @@ where
         let frame = spreadsheet_block_frame_with_cancel(plan, &rows, is_cancelled)?;
         writer
             .write_batch(&frame)
-            .map_err(|error| format!("No se pudo escribir el snapshot Excel: {error}"))?;
+            .map_err(|error| format!("No se pudo escribir la copia del libro de Excel: {error}"))?;
     }
     ensure_not_cancelled(is_cancelled())?;
     writer
         .finish()
-        .map_err(|error| format!("No se pudo cerrar el snapshot Excel: {error}"))?;
+        .map_err(|error| format!("No se pudo cerrar la copia del libro de Excel: {error}"))?;
     file.sync_all()
-        .map_err(|error| format!("No se pudo sincronizar el snapshot Excel: {error}"))
+        .map_err(|error| format!("No se pudo sincronizar la copia del libro de Excel: {error}"))
 }
 
 pub(super) fn write_spreadsheet_range_snapshot_with_cancel<C>(
@@ -787,11 +787,11 @@ where
     ensure_not_cancelled(is_cancelled())?;
     let schema_frame = spreadsheet_block_frame_with_cancel(plan, &[], &is_cancelled)?;
     let mut file = File::create(destination)
-        .map_err(|error| format!("No se pudo crear el snapshot Excel: {error}"))?;
+        .map_err(|error| format!("No se pudo crear la copia del libro de Excel: {error}"))?;
     let mut writer = ParquetWriter::new(&mut file)
         .set_parallel(false)
         .batched(schema_frame.schema())
-        .map_err(|error| format!("No se pudo preparar el snapshot Excel: {error}"))?;
+        .map_err(|error| format!("No se pudo preparar la copia del libro de Excel: {error}"))?;
     let block_count = plan.data_rows.div_ceil(SPREADSHEET_SNAPSHOT_BLOCK_ROWS);
     let mut current_block = 0_usize;
     let mut rows = empty_spreadsheet_block(plan, current_block);
@@ -827,9 +827,9 @@ where
         while current_block < block_index {
             ensure_not_cancelled(is_cancelled())?;
             let frame = spreadsheet_block_frame_with_cancel(plan, &rows, &is_cancelled)?;
-            writer
-                .write_batch(&frame)
-                .map_err(|error| format!("No se pudo escribir el snapshot Excel: {error}"))?;
+            writer.write_batch(&frame).map_err(|error| {
+                format!("No se pudo escribir la copia del libro de Excel: {error}")
+            })?;
             current_block += 1;
             rows = empty_spreadsheet_block(plan, current_block);
         }
@@ -843,17 +843,17 @@ where
         let frame = spreadsheet_block_frame_with_cancel(plan, &rows, &is_cancelled)?;
         writer
             .write_batch(&frame)
-            .map_err(|error| format!("No se pudo escribir el snapshot Excel: {error}"))?;
+            .map_err(|error| format!("No se pudo escribir la copia del libro de Excel: {error}"))?;
         current_block += 1;
         rows = empty_spreadsheet_block(plan, current_block);
     }
     ensure_not_cancelled(is_cancelled())?;
     writer
         .finish()
-        .map_err(|error| format!("No se pudo cerrar el snapshot Excel: {error}"))?;
+        .map_err(|error| format!("No se pudo cerrar la copia del libro de Excel: {error}"))?;
     ensure_not_cancelled(is_cancelled())?;
     file.sync_all()
-        .map_err(|error| format!("No se pudo sincronizar el snapshot Excel: {error}"))
+        .map_err(|error| format!("No se pudo sincronizar la copia del libro de Excel: {error}"))
 }
 
 pub(super) fn read_streamed_spreadsheet_frame<C>(
@@ -1113,7 +1113,7 @@ where
     }
     ensure_not_cancelled(is_cancelled())?;
     DataFrame::new(height.saturating_sub(data_start), columns)
-        .map_err(|error| format!("No se pudo construir el dataset desde la hoja: {error}"))
+        .map_err(|error| format!("No se pudo leer los datos de la hoja: {error}"))
 }
 
 #[cfg(test)]

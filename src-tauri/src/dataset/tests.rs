@@ -2755,7 +2755,7 @@ fn source_backed_history_initialization_preserves_prior_state_when_snapshot_copy
     )
     .expect_err("la copia del snapshot inexistente debe fallar");
 
-    assert!(error.contains("snapshot Parquet"));
+    assert!(error.contains("copia de trabajo"));
     assert_eq!(dataset.source_path.as_deref(), Some(path.as_path()));
     assert_eq!(dataset.row_count, row_count);
     assert!(dataset.frame.equals_missing(&schema));
@@ -4972,7 +4972,7 @@ fn large_source_backed_materialization_requires_available_memory_budget() {
     )
     .expect("la materialización grande debe rechazar RAM insuficiente");
 
-    assert!(error.contains("materializar una fuente o snapshot grande"));
+    assert!(error.contains("cargar en memoria un archivo grande"));
     assert!(error.contains("RAM disponible"));
 }
 
@@ -8789,7 +8789,7 @@ fn local_query_join_requires_comparison_and_matching_key_types() {
         "SELECT * FROM dataset JOIN compared ON id = id LIMIT 1",
     )
     .expect_err("un JOIN sin comparación no debe leer una fuente arbitraria");
-    assert!(missing.contains("No hay un dataset comparado cargado"));
+    assert!(missing.contains("No hay ningún archivo comparado cargado"));
 
     let incompatible = execute_local_query_with_comparison(
         &current,
@@ -20672,14 +20672,14 @@ fn explore_names_text_columns_that_could_draw_the_trend() {
 
 #[test]
 fn explore_counts_the_rows_a_measure_leaves_out() {
-    // FUN-78: text that is 95 % numbers is a measure; the 5 % is announced.
-    // 1..14 and 1..5 again (repeated, so not a key) plus one "x": 20 rows.
+    // FUN-78: rows without a number are announced.
+    // 1..14 and 1..5 again (repeated, so not a key) plus one gap: 20 rows.
     let mut amounts = (1..=14)
         .chain(1..=5)
         .map(|value| Some(value.to_string()))
         .collect::<Vec<_>>();
-    amounts.push(Some("x".to_owned()));
-    let frame = df!["monto" => amounts].unwrap();
+    amounts.push(None);
+    let frame = df!["monto" => amounts.clone()].unwrap();
     let profile = profile_dataset(&frame).expect("perfil");
     let panel =
         explore::explore_panel(frame.lazy(), &profile, &[], &explore_rows()).expect("panel");
@@ -20695,6 +20695,15 @@ fn explore_counts_the_rows_a_measure_leaves_out() {
         .sum();
     assert_eq!(binned, 19);
     assert!(value["kpis"][0].get("ignoredCount").is_none());
+
+    // Text with one value that is no number is still text: nothing to add up.
+    *amounts.last_mut().unwrap() = Some("x".to_owned());
+    let frame = df!["monto" => amounts].unwrap();
+    let profile = profile_dataset(&frame).expect("perfil");
+    let panel =
+        explore::explore_panel(frame.lazy(), &profile, &[], &explore_rows()).expect("panel");
+    let value = serde_json::to_value(&panel).unwrap();
+    assert_eq!(value["options"]["measures"], serde_json::json!([]));
 }
 
 #[test]
@@ -20843,6 +20852,12 @@ fn explore_layout_chooses_columns_and_expands_a_chart() {
         serde_json::json!({
             "categories": ["estado", "tipo", "habitaciones", "precio"],
             "measures": ["habitaciones", "precio"],
+            "metrics": [
+                { "kind": "average", "column": "habitaciones" },
+                { "kind": "sum", "column": "habitaciones" },
+                { "kind": "average", "column": "precio" },
+                { "kind": "sum", "column": "precio" },
+            ],
             "dates": ["fecha"],
             "textDates": [],
         })
@@ -23857,7 +23872,7 @@ fn comparing_a_file_with_its_prepared_copy_has_no_conflicts() {
     )
     .unwrap_err();
     assert!(
-        error.contains("'id' es un número entero en el dataset activo y texto en el comparado"),
+        error.contains("'id' es un número entero en el archivo abierto y texto en el comparado"),
         "{error}"
     );
     assert!(error.contains("Limpiar"), "{error}");
@@ -27660,4 +27675,183 @@ fn the_report_does_not_add_up_what_is_averaged() {
     assert!(!value["design"]
         .to_string()
         .contains("\"Legislative District\",\"kind"));
+}
+
+#[test]
+fn only_measures_that_mean_something_are_offered() {
+    let rows = 400_usize;
+    let number = |step: usize, span: usize, from: i64| {
+        (0..rows)
+            .map(|row| from + (row * step % span) as i64)
+            .collect::<Vec<_>>()
+    };
+    let text = |values: Vec<i64>| values.iter().map(i64::to_string).collect::<Vec<_>>();
+    let mut invoices = text(number(1, 397, 536_000));
+    invoices[0] = "C536379".to_owned();
+    let frame = df!(
+        "InvoiceNo" => invoices,
+        "EmployeeNumber" => text(number(3, 397, 1)),
+        "NumCompaniesWorked" => text(number(7, 10, 0)),
+        "release_year" => number(7, 60, 1_960),
+        "DiaSemana" => number(1, 7, 0),
+        "Category" => number(1, 5, 0),
+        "Holiday/Promotion" => number(1, 2, 0),
+        "Quantity" => number(1, 9, 1),
+        "rating" => number(1, 5, 1),
+        "Seating Capacity" => number(1, 6, 2),
+        "Age" => number(1, 43, 18),
+        "Price" => number(13, 300, 100),
+        "UnitPrice" => number(11, 97, 1),
+        "DailyRate" => number(7, 301, 100),
+        "MonthlyIncome" => number(17, 333, 1_000),
+    )
+    .unwrap();
+    let profile = profile_dataset(&frame).expect("perfil");
+    let panel = explore::explore_panel(
+        frame.clone().lazy(),
+        &profile,
+        &[],
+        &ExploreLayout::default(),
+    )
+    .expect("panel");
+    let value = serde_json::to_value(&panel).unwrap();
+    let asked = value["options"]["metrics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|metric| {
+            format!(
+                "{} {}",
+                metric["kind"].as_str().unwrap(),
+                metric["column"].as_str().unwrap()
+            )
+        })
+        .collect::<Vec<_>>();
+    // A salary first, and averaged; then units; levels only averaged, but a
+    // plain price can be added up; labels and codes, nowhere.
+    assert_eq!(
+        asked,
+        [
+            "average MonthlyIncome",
+            "sum MonthlyIncome",
+            "sum Quantity",
+            "average Quantity",
+            "average NumCompaniesWorked",
+            "sum NumCompaniesWorked",
+            "average rating",
+            "average Seating Capacity",
+            "sum Seating Capacity",
+            "average Age",
+            "average Price",
+            "sum Price",
+            "average UnitPrice",
+            "average DailyRate",
+        ]
+    );
+    assert_eq!(
+        value["metric"],
+        serde_json::json!({ "kind": "average", "column": "MonthlyIncome" })
+    );
+    let compared = value["options"]["categories"].as_array().unwrap();
+    for column in ["release_year", "Category", "Holiday/Promotion", "rating"] {
+        assert!(compared.contains(&serde_json::json!(column)), "{column}");
+    }
+    for column in ["Age", "Price", "DailyRate", "MonthlyIncome"] {
+        assert!(!compared.contains(&serde_json::json!(column)), "{column}");
+    }
+}
+
+#[test]
+fn months_keep_their_order_and_years_are_marked() {
+    let rows = 120_usize;
+    let frame = df!(
+        "Mes" => (0..rows).map(|row| (row * row % 12) as i64 + 1).collect::<Vec<_>>(),
+        "release_year" => (0..rows).map(|row| 1_990 + (row % 30) as i64).collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let profile = profile_dataset(&frame).expect("perfil");
+    let panel = explore::explore_panel(
+        frame.clone().lazy(),
+        &profile,
+        &[],
+        &ExploreLayout::default(),
+    )
+    .expect("panel");
+    let value = serde_json::to_value(&panel).unwrap();
+    let months = value["categories"][0]["bars"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|bar| bar["value"].as_str().unwrap().parse::<u32>().unwrap())
+        .collect::<Vec<_>>();
+    assert!(months.is_sorted(), "{months:?}");
+    // A year is not measured, but alone it keeps its distribution and card.
+    assert_eq!(value["histogram"]["column"], "release_year");
+    assert_eq!(value["kpis"][1]["year"], true);
+    assert_eq!(value["options"]["measures"], serde_json::json!([]));
+    // Choosing to count rows sends back the column the distribution shows.
+    let layout: ExploreLayout = serde_json::from_value(serde_json::json!({
+        "metric": { "kind": "rows" },
+        "measure": "release_year",
+    }))
+    .unwrap();
+    explore::explore_panel(frame.clone().lazy(), &profile, &[], &layout).expect("panel");
+
+    let report = report_preview_value(
+        &frame,
+        serde_json::json!({ "template": "summary", "categories": ["Mes"] }),
+    );
+    let bars = report["visuals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|visual| visual["content"]["kind"] == "bars")
+        .expect("barras");
+    assert_eq!(bars["content"]["items"][0]["label"], "1");
+}
+
+#[test]
+fn a_trend_of_few_dated_rows_warns_and_does_not_compare() {
+    let rows = 300_usize;
+    // One row in ten has a date; the last month stops on the 9th.
+    let start = NaiveDate::from_ymd_opt(2011, 1, 1).unwrap();
+    let days = (0..rows)
+        .map(|row| {
+            (row % 10 == 0).then(|| {
+                (start + chrono::Duration::days((row / 10 * 11) as i64 + 23))
+                    .format("%Y-%m-%d")
+                    .to_string()
+            })
+        })
+        .collect::<Vec<_>>();
+    let frame = df!(
+        "fecha" => days,
+        "importe" => (0..rows).map(|row| (row % 50) as f64 + 0.5).collect::<Vec<_>>(),
+    )
+    .unwrap()
+    .lazy()
+    .with_column(col("fecha").cast(DataType::Date))
+    .collect()
+    .unwrap();
+    let profile = profile_dataset(&frame).expect("perfil");
+    let panel = explore::explore_panel(
+        frame.clone().lazy(),
+        &profile,
+        &[],
+        &ExploreLayout::default(),
+    )
+    .expect("panel");
+    let value = serde_json::to_value(&panel).unwrap();
+    let notes = value["trend"]["notes"].as_array().expect("notas");
+    assert_eq!(
+        notes.last().unwrap(),
+        "Sin fecha: 90 % de las filas",
+        "{notes:?}"
+    );
+    assert!(
+        notes[0].as_str().unwrap().contains("solo llega al día"),
+        "{notes:?}"
+    );
+    assert!(value["kpis"][0].get("change").is_none());
+    assert!(value["kpis"][1].get("change").is_none());
 }

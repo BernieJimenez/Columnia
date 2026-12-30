@@ -1289,7 +1289,7 @@ describe("ReviewPhase", () => {
 
     fireEvent.click(within(owner).getByRole("button", { name: "Calcular tendencia" }));
     expect(within(owner).getByRole("status")).toHaveTextContent(
-      "Calculando una serie temporal con el dataset completo",
+      "Calculando una serie temporal con todos los datos",
     );
     await waitFor(() => expect(getAggregation).toHaveBeenCalledTimes(1));
 
@@ -1365,7 +1365,7 @@ describe("ReviewPhase", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Calcular tendencia" }));
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Calculando una serie temporal con el dataset completo",
+      "Calculando una serie temporal con todos los datos",
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Cancelar cálculo" }));
@@ -1455,7 +1455,7 @@ describe("ReviewPhase", () => {
     // The conflicts are shown to read; they are resolved in Preparar.
     const conflicts = screen.getByRole("region", { name: "Conflictos" });
     expect(conflicts).toHaveTextContent("Clave 52");
-    expect(conflicts).toHaveTextContent("nota: anterior en tu dataset, nuevo en el otro archivo");
+    expect(conflicts).toHaveTextContent("nota: anterior en tu archivo, nuevo en el otro archivo");
     expect(screen.queryByRole("button", { name: "Resolver conflictos" })).not.toBeInTheDocument();
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
     expect(onResolveConflicts).not.toHaveBeenCalled();
@@ -1463,7 +1463,7 @@ describe("ReviewPhase", () => {
 
   it("una página sin filas no muestra un rango invertido (FUN-50)", () => {
     render(<DatasetPreviewPanel dataset={{ ...dataset, rows: [] }} pageOffset={100} pageLoading={false} onPageChange={vi.fn()} />);
-    expect(screen.getByText("Esta página no tiene filas; el dataset tiene 120.")).toBeInTheDocument();
+    expect(screen.getByText("Esta página no tiene filas; el archivo tiene 120.")).toBeInTheDocument();
     expect(screen.queryByText(/Filas 101/)).not.toBeInTheDocument();
   });
 
@@ -1478,7 +1478,7 @@ describe("ReviewPhase", () => {
       />,
     );
 
-    expect(screen.getByLabelText("Vista previa del dataset")).toHaveAttribute("tabindex", "0");
+    expect(screen.getByLabelText("Vista previa del archivo")).toHaveAttribute("tabindex", "0");
     expect(screen.getByText("Filas 51–52 de 120")).toHaveAttribute("aria-live", "polite");
     expect(screen.getByText("nulo")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Anterior" }));

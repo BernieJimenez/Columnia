@@ -159,6 +159,7 @@ export function kpiLabel(kpi: ExploreKpi): string {
 
 export function kpiValue(kpi: ExploreKpi): string {
   if (kpi.value === null) return "sin valores numéricos";
+  if (kpi.year) return formatNumber(kpi.value, 0, false);
   return formatAmount(kpi.value);
 }
 
@@ -188,6 +189,17 @@ export function compactAmount(value: number): string {
 export function metricLabel(metric: ReportMetric): string {
   if (metric.kind === "rows") return "Número de filas";
   return metric.kind === "sum" ? `Suma de ${metric.column}` : `Media de ${metric.column}`;
+}
+
+/** Measures a short list shows. */
+const SHORT_LIST = 6;
+
+/** The natural figure of the most important columns, and the one in use. */
+export function shortMetrics(metrics: ReportMetric[], current: ReportMetric): ReportMetric[] {
+  const column = (metric: ReportMetric | undefined) => (metric && metric.kind !== "rows" ? metric.column : undefined);
+  const natural = metrics.filter((metric, index) => column(metric) !== column(metrics[index - 1])).slice(0, SHORT_LIST);
+  const used = current.kind === "rows" || natural.some((metric) => metricKey(metric) === metricKey(current));
+  return used ? natural : [...natural, current];
 }
 
 /** A metric as the value of an option, and back. */
@@ -233,11 +245,13 @@ export function percentOf(value: number, whole: number): string {
 
 /** The value of a chart with the largest figure, for its card. */
 export function leadingBar(chart: ExploreCategoryChart | undefined, metric: ReportMetric): { value: string; share: string | null } | null {
-  const first = chart?.bars[0];
+  // Months or hours come in their own order, so the largest may not be first.
+  const size = (bar: ExploreCategoryChart["bars"][number]) => figureOf(bar, metric) ?? -Infinity;
+  const [first, second] = [...(chart?.bars ?? [])].sort((left, right) => size(right) - size(left));
   const figure = first && figureOf(first, metric);
-  if (!chart || !first || first.value === null || figure == null || chart.bars.length < 2) return null;
+  if (!chart || !first || !second || first.value === null || figure == null) return null;
   // A tie has no leader.
-  if (figureOf(chart.bars[1]!, metric) === figure) return null;
+  if (figureOf(second, metric) === figure) return null;
   const whole = wholeOf(chart, metric);
   return { value: first.value, share: whole === null ? null : percentOf(figure, whole) };
 }

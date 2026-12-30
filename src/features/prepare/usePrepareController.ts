@@ -534,7 +534,7 @@ export function usePrepareController({
     if (activeDataset === null) return;
     const castsColumns = (options.castColumns?.length ?? 0) > 0 || (options.nullifyColumns?.length ?? 0) > 0 || (options.dateColumns?.length ?? 0) > 0;
     const mergesValues = (options.mergeValues?.length ?? 0) > 0;
-    if (!options.trimText && !options.normalizeSentinels && !options.normalizeColumnNames && !options.removeDuplicates && !options.imputeMissing && !castsColumns && !mergesValues) return;
+    if (!options.trimText && !options.normalizeSentinels && !options.normalizeColumnNames && !options.removeDuplicates && !options.imputeMissing && !castsColumns && !mergesValues && !options.lineAmount) return;
     setChangeStatus({ kind: "working", action: "safe" });
     try {
       const result = await applySafeCorrections(options, (progress) =>
@@ -547,7 +547,8 @@ export function usePrepareController({
         || result.renamedColumnCount > 0
         || result.typedColumnCount > 0
         || result.datedColumnCount > 0
-        || imputedCellCount > 0;
+        || imputedCellCount > 0
+        || Boolean(result.lineAmountColumn);
       if (changed) {
         onDatasetChanged(result.dataset);
         onProfileInvalidated();
@@ -579,11 +580,12 @@ export function usePrepareController({
         options.imputeMissing && imputedCellCount > 0
           ? `se rellenaron ${imputedCellCount.toLocaleString("es-ES")} ${imputedCellCount === 1 ? "nulo" : "nulos"}`
           : null,
+        result.lineAmountColumn ? `columna «${result.lineAmountColumn}» añadida` : null,
       ].filter((change): change is string => change !== null);
       // «Rellenar» of one column in «Corregir columna por columna» uses the same
       // engine with only imputation: it is not the proposal.
       const onlyFill = options.imputeMissing === true && !options.trimText && !options.normalizeSentinels
-        && !options.normalizeColumnNames && !options.removeDuplicates && !castsColumns && !mergesValues;
+        && !options.normalizeColumnNames && !options.removeDuplicates && !castsColumns && !mergesValues && !options.lineAmount;
       const filledColumns = options.imputeColumns ?? [];
       setChangeStatus({
         kind: "applied",

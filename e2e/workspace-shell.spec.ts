@@ -17,7 +17,7 @@ test.describe("shell de trabajo", () => {
 
     await expect(page.getByRole("navigation")).toHaveCount(1);
     // The top bar always says which dataset the work applies to.
-    await expect(page.locator(".dataset-bar__name")).toHaveText("Sin dataset");
+    await expect(page.locator(".dataset-bar__name")).toHaveText("Sin archivo");
   });
 
   // UX-02: in the compact view the brand and the flow form a band above the

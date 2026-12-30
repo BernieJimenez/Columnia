@@ -234,7 +234,7 @@ export function ProjectsPanel({
                     <div>
                       <strong>{project.name}{active ? " · activo" : ""}</strong>
                       <span>{project.datasetFileName} · {project.rowCount.toLocaleString("es-ES")} filas · {project.columnCount} columnas</span>
-                      <small>Espacio persistente (snapshot + historial): {formatProjectStorage(project.storageBytes)}</small>
+                      <small>Espacio que ocupa (copia + historial): {formatProjectStorage(project.storageBytes)}</small>
                       <small>Actualizado {projectDate(project.updatedAt)}</small>
                       {active && (
                         <div className="project-continuity">
@@ -406,7 +406,7 @@ export function ProjectsPanel({
           onDismiss={onDeleteCancel}
         >
           <h3 id="delete-project-title">Eliminar “{deletion.project.name}”</h3>
-          <p id="delete-project-description">Se borrarán el dataset, el perfil y el historial persistentes. El dataset abierto en memoria no se descartará.</p>
+          <p id="delete-project-description">Se borrarán los datos, el análisis y el historial guardados. El archivo que tengas abierto no se cierra.</p>
           <div className="sheet-dialog__actions">
             <button type="button" className="secondary-action" onClick={onDeleteCancel} disabled={disabled} aria-describedby={busyDescribedBy(disabled)}>Cancelar</button>
             <button type="button" className="danger-action" onClick={onDeleteConfirm} disabled={disabled} aria-describedby={busyDescribedBy(disabled)}>Eliminar proyecto</button>

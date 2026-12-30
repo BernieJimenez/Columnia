@@ -49,7 +49,7 @@ pub(super) async fn get_dataset_profile_impl(
         let (work, stamp) = {
             let mut current = state.current.lock_now();
             let dataset = current.as_mut().ok_or_else(|| {
-                "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
+                "No hay ningún archivo abierto. Abre primero un archivo.".to_owned()
             })?;
 
             let cached_source_is_valid = if dataset.source_backed {
@@ -100,12 +100,12 @@ pub(super) async fn get_dataset_profile_impl(
             let work = if dataset.source_backed {
                 let (_, source_size, row_count) = current_source_backed_context(dataset)
                     .ok_or_else(|| {
-                        "La fuente source-backed cambió o ya no está disponible.".to_owned()
+                        "El archivo grande cambió o ya no está disponible.".to_owned()
                     })?;
                 // The reading the dataset was loaded with, header decision included.
                 let (source_path, format) =
                     current_duckdb_file_source(dataset).ok_or_else(|| {
-                        "La fuente source-backed cambió o ya no está disponible.".to_owned()
+                        "El archivo grande cambió o ya no está disponible.".to_owned()
                     })?;
                 ProfileWork::Source {
                     path: source_path,
@@ -178,11 +178,11 @@ pub(super) async fn get_temporal_aggregation_impl(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<DatasetState>();
         let mut current = state.current.lock_recovering();
-        let dataset = current.as_mut().ok_or_else(|| {
-            "No hay un dataset activo. Selecciona primero un archivo compatible.".to_owned()
-        })?;
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
         let profile = dataset.profile.as_ref().ok_or_else(|| {
-            "Analiza la calidad del dataset antes de calcular una tendencia numérica.".to_owned()
+            "Analiza la calidad de los datos antes de calcular una tendencia numérica.".to_owned()
         })?;
         let date_profile = profile
             .columns
@@ -232,7 +232,7 @@ pub(super) async fn get_temporal_aggregation_impl(
         if dataset.source_backed {
             let (source_path, expected_file_size, row_count) =
                 current_source_backed_context(dataset).ok_or_else(|| {
-                    "La fuente source-backed cambió o ya no está disponible.".to_owned()
+                    "El archivo grande cambió o ya no está disponible.".to_owned()
                 })?;
             let extension = dataset_extension(&source_path)?;
             let source_format = current_duckdb_file_source(dataset).map(|(_, format)| format);
@@ -255,7 +255,8 @@ pub(super) async fn get_temporal_aggregation_impl(
             } else {
                 let snapshot_cancellation_app = app.clone();
                 let source_format = source_format.ok_or_else(|| {
-                    "El formato source-backed no admite tendencias temporales.".to_owned()
+                    "Este formato no permite ver tendencias en el tiempo con archivos grandes."
+                        .to_owned()
                 })?;
                 let (directory, snapshot) = source_temporal_projection_snapshot(
                     &source_path,
@@ -282,7 +283,7 @@ pub(super) async fn get_temporal_aggregation_impl(
             let (_, final_file_size, _) = validate_dataset_file(&source_path)?;
             if final_file_size != expected_file_size {
                 return Err(
-                    "La fuente source-backed cambió durante el cálculo de la tendencia.".to_owned(),
+                    "El archivo grande cambió durante el cálculo de la tendencia.".to_owned(),
                 );
             }
             if !state
@@ -292,7 +293,8 @@ pub(super) async fn get_temporal_aggregation_impl(
                 .is_some_and(|dataset| stamp.matches(dataset))
             {
                 return Err(
-                    "El dataset activo cambió durante el cálculo de la tendencia.".to_owned(),
+                    "Los datos cambiaron durante el cálculo de la tendencia; vuelve a intentarlo."
+                        .to_owned(),
                 );
             }
             Ok(series)

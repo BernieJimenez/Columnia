@@ -288,7 +288,7 @@ export function LoadPhase({
         <div className="notice notice--error" role="alert">
           <p>No se pudo importar el archivo: {importError}</p>
           <p>
-            {current ? "Tu dataset actual no cambió. " : ""}
+            {current ? "Tu archivo actual no cambió. " : ""}
             Comprueba que el archivo sigue en su sitio y no está abierto en otra aplicación, y vuelve a elegirlo.
           </p>
         </div>
@@ -362,7 +362,7 @@ export function LoadPhase({
     <>
       <header className="phase-header">
         <div>
-          <h2>{current ? "Dataset listo para continuar" : "Abre tus datos"}</h2>
+          <h2>{current ? "Datos listos para continuar" : "Abre tus datos"}</h2>
           {current && <h3 className="phase-file">{current.fileName}</h3>}
         </div>
         {current && onContinue && (
@@ -598,7 +598,7 @@ export function LoadPhase({
       {inspection.kind === "selection_cancellation_failed" && (
         <div className="notice notice--error" role="alert">
           <p>
-            No se pudo cancelar la selección de {inspection.source.fileName}. Tu dataset actual no cambió.
+            No se pudo cancelar la selección de {inspection.source.fileName}. Tu archivo actual no cambió.
             Reintenta para detener la lectura.
           </p>
           <p>{inspection.message}</p>
@@ -621,7 +621,7 @@ export function LoadPhase({
           <h3 id="import-profile-title">¿Usar el perfil de importación guardado?</h3>
           <p id="import-profile-description">
             El perfil guarda cómo se leyó un archivo {profileReview.profile.format.toUpperCase()} de {plural(profileReview.profile.schema.length, "columna", "columnas")}.
-            Columnia lo compara con este archivo antes de reemplazar el dataset activo.
+            Columnia lo compara con este archivo antes de reemplazar el archivo abierto.
           </p>
           {pendingTaskName && (
             <p className="notice" role="note">
@@ -666,7 +666,7 @@ export function LoadPhase({
         >
           <h3 id="import-schema-mismatch-title">El esquema difiere del perfil guardado</h3>
           <p id="import-schema-mismatch-description">
-            Tu dataset actual no cambió: no se convirtió ningún tipo ni se reasignó ninguna columna. Revisa las diferencias antes de decidir.
+            Tu archivo actual no cambió: no se convirtió ningún tipo ni se reasignó ninguna columna. Revisa las diferencias antes de decidir.
             {pendingTaskName ? ` La tarea “${pendingTaskName}” no se aplicará sin una confirmación posterior.` : ""}
           </p>
           <SchemaDifferenceList mismatch={schemaMismatch.mismatch} />
@@ -674,7 +674,7 @@ export function LoadPhase({
             Si continúas, el archivo se importa con el esquema nuevo. Las convenciones de fecha y número solo convierten una columna si todos sus valores las cumplen; las demás quedan como texto.
           </p>
           <div className="sheet-dialog__actions">
-            <button type="button" className="secondary-action" onClick={() => onSchemaMismatchAction({ kind: "cancelled" })}>Cancelar y conservar dataset</button>
+            <button type="button" className="secondary-action" onClick={() => onSchemaMismatchAction({ kind: "cancelled" })}>Cancelar y conservar el archivo actual</button>
             <button type="button" className="primary-action" onClick={() => onSchemaMismatchAction({ kind: "import_new_schema" })}>Importar con esquema nuevo</button>
           </div>
         </ModalDialog>
@@ -697,7 +697,7 @@ export function LoadPhase({
           </h3>
           <p id="sheet-description">
             {reviewedTable && "Las filas ya están guardadas en este equipo; el servidor no cambió. "}
-            {current ? "Tu dataset actual no cambia hasta que confirmes." : "Nada se carga hasta que confirmes."}
+            {current ? "Tu archivo actual no cambia hasta que confirmes." : "Nada se carga hasta que confirmes."}
           </p>
           {sheetSelection.source.format === "excel" && (
             <>

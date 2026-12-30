@@ -1769,7 +1769,7 @@ impl ProjectStore {
         )
         .map_err(|_| "La configuración guardada del proyecto no es válida.".to_owned())?;
         if candidate.dimensions() != (stored.summary.row_count, stored.summary.column_count) {
-            return Err("El snapshot del proyecto no coincide con su catálogo.".to_owned());
+            return Err("La copia guardada del proyecto no coincide con su ficha.".to_owned());
         }
         ensure_project_open_not_cancelled(is_cancelled())?;
         Ok(ValidatedProject {
@@ -1959,7 +1959,7 @@ impl ProjectStore {
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                     Err(_) => {
                         return Err(
-                            "El proyecto se eliminó, pero no se pudo limpiar un snapshot."
+                            "El proyecto se eliminó, pero no se pudo borrar una de sus copias."
                                 .to_owned(),
                         )
                     }
@@ -2139,7 +2139,7 @@ impl ProjectStore {
         let candidate = self.managed_snapshot_path(id, snapshot_name)?;
         reject_link_or_reparse(&candidate)?;
         let canonical = fs::canonicalize(&candidate)
-            .map_err(|_| "El snapshot del proyecto no está disponible.".to_owned())?;
+            .map_err(|_| "La copia guardada del proyecto no está disponible.".to_owned())?;
         if canonical.parent() != Some(self.snapshots.as_path())
             || !canonical.starts_with(&self.root)
             || !canonical.is_file()
@@ -2654,7 +2654,7 @@ fn validate_comparison_key_columns_for_frame(
             .any(|name| name.as_str() == column)
         {
             return Err(format!(
-                "La columna clave '{column}' no existe en el dataset activo."
+                "La columna clave '{column}' no existe en el archivo abierto."
             ));
         }
     }
@@ -3097,9 +3097,9 @@ fn sync_directory(_path: &Path) -> Result<(), String> {
 
 fn reject_link_or_reparse(path: &Path) -> Result<(), String> {
     let metadata = fs::symlink_metadata(path)
-        .map_err(|_| "El snapshot del proyecto no está disponible.".to_owned())?;
+        .map_err(|_| "La copia guardada del proyecto no está disponible.".to_owned())?;
     if metadata.file_type().is_symlink() || is_reparse_point(&metadata) {
-        return Err("El snapshot del proyecto no es un archivo administrado válido.".to_owned());
+        return Err("La copia guardada del proyecto no es un archivo válido.".to_owned());
     }
     Ok(())
 }

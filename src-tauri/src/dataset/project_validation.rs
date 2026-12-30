@@ -132,7 +132,7 @@ pub(crate) fn validate_project_profile_with_row_count(
                     || stored.unique_count > profile.row_count
             })
     {
-        return Err("El perfil guardado no coincide con el dataset.".to_owned());
+        return Err("El perfil guardado no coincide con el archivo.".to_owned());
     }
     Ok(())
 }

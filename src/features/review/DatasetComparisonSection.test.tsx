@@ -31,7 +31,7 @@ function renderSection(overrides: Partial<ReviewComparison> = {}, onCombineInPre
   return { ...props, onCombineInPrepare };
 }
 
-const keyTypeMessage = "La columna clave 'id' es un número entero en el dataset activo y texto en el comparado. Conviértela al mismo tipo en Limpiar (por ejemplo, a texto) y vuelve a comparar.";
+const keyTypeMessage = "La columna clave 'id' es un número entero en el archivo abierto y texto en el comparado. Conviértela al mismo tipo en Limpiar (por ejemplo, a texto) y vuelve a comparar.";
 
 describe("DatasetComparisonSection (Datos y análisis)", () => {
   it("primer paso: clave, qué cuenta como igual y una sola acción primaria", () => {
@@ -75,7 +75,7 @@ describe("DatasetComparisonSection (Datos y análisis)", () => {
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(document.querySelectorAll(".primary-action")).toHaveLength(0);
-    expect(screen.getByText(/Tu dataset no ha cambiado/)).toBeInTheDocument();
+    expect(screen.getByText(/Tu archivo no ha cambiado/)).toBeInTheDocument();
   });
 
   it("segundo paso: el resultado con filas nuevas, que faltan y conflictos, y «Combinar en Preparar»", () => {
@@ -88,9 +88,9 @@ describe("DatasetComparisonSection (Datos y análisis)", () => {
     expect(screen.getByRole("heading", { name: "Resultado de la comparación" })).toBeInTheDocument();
     const counts = screen.getByLabelText("Resultado por clave");
     expect(within(counts).getByText("Filas nuevas (solo en el otro archivo)").nextElementSibling).toHaveTextContent("4");
-    expect(within(counts).getByText("Filas que faltan (solo en tu dataset)").nextElementSibling).toHaveTextContent("2");
+    expect(within(counts).getByText("Filas que faltan (solo en tu archivo)").nextElementSibling).toHaveTextContent("2");
     expect(within(counts).getByText(/^Conflictos/).nextElementSibling).toHaveTextContent("60");
-    expect(screen.getByText(/importe:/)).toHaveTextContent("importe: 10 en tu dataset, 12 en el otro archivo");
+    expect(screen.getByText(/importe:/)).toHaveTextContent("importe: 10 en tu archivo, 12 en el otro archivo");
     fireEvent.click(screen.getByRole("button", { name: "Combinar en Limpiar" }));
     expect(props.onCombineInPrepare).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "Descartar comparación" }));
