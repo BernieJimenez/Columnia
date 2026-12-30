@@ -68,6 +68,7 @@ const MI_OPTION_GENERIC_COLLECT: libmimalloc_sys::mi_option_t = 34;
 const MI_OPTION_PAGE_RECLAIM_ON_FREE: libmimalloc_sys::mi_option_t = 35;
 #[cfg(test)]
 const MI_OPTION_PAGE_FULL_RETAIN: libmimalloc_sys::mi_option_t = 36;
+const MI_OPTION_PAGE_COMMIT_ON_DEMAND: libmimalloc_sys::mi_option_t = 40;
 const MI_OPTION_PAGE_CROSS_THREAD_MAX_RECLAIM: libmimalloc_sys::mi_option_t = 42;
 
 /// REN-02: how mimalloc gives memory back. By default it purges freed memory
@@ -75,12 +76,17 @@ const MI_OPTION_PAGE_CROSS_THREAD_MAX_RECLAIM: libmimalloc_sys::mi_option_t = 42
 /// threads: 20 reloads of a 144 MB CSV grew 380→920 MB with the system
 /// allocator and still +12 % with default mimalloc. Purging at once and letting
 /// any thread reclaim abandoned pages keeps it within +5 %, at the same speed.
+///
+/// Windows charges a page when it is committed, not when it is used, and every
+/// thread commits whole pages for each block size. Committing them as they fill
+/// halves the peak of saving a 60 MB CSV (1,000 -> 530 MB) at the same speed.
 pub fn configure_allocator() {
     // SAFETY: setting a mimalloc option is thread-safe and takes effect on
     // the next allocation or purge.
     unsafe {
         libmimalloc_sys::mi_option_set(MI_OPTION_PURGE_DELAY, 0);
         libmimalloc_sys::mi_option_set(MI_OPTION_PAGE_RECLAIM_ON_FREE, 1);
+        libmimalloc_sys::mi_option_set(MI_OPTION_PAGE_COMMIT_ON_DEMAND, 1);
         libmimalloc_sys::mi_option_set(MI_OPTION_PAGE_CROSS_THREAD_MAX_RECLAIM, -1);
     }
 }
@@ -109,6 +115,10 @@ mod allocator_tests {
             assert_eq!(
                 libmimalloc_sys::mi_option_get(super::MI_OPTION_PAGE_FULL_RETAIN),
                 2
+            );
+            assert_eq!(
+                libmimalloc_sys::mi_option_get(super::MI_OPTION_PAGE_COMMIT_ON_DEMAND),
+                0
             );
             assert_eq!(
                 libmimalloc_sys::mi_option_get(super::MI_OPTION_PAGE_CROSS_THREAD_MAX_RECLAIM),

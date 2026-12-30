@@ -2000,6 +2000,13 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
   abandonan: al recargar 20 veces un CSV de 144 MB, la memoria del proceso pasa
   de crecer de 380 MB a 920 MB a quedarse entre 485 y 510 MB (+5 %), con la
   misma velocidad. La CLI usa la misma configuración (REN-02).
+- Columnia reserva menos memoria: la pide a Windows a medida que la llena, no
+  por páginas enteras. Al guardar un proyecto desde un CSV de 60 MB, el pico
+  reservado baja de unos 1.000 a 530 MB, y con uno de 150 MB, de 1.450 a
+  1.065 MB, con la misma velocidad.
+- Volver a cargar archivos ya no acumula memoria: desde noviembre, cada CSV
+  leído dejaba memoria sin devolver (unos 215 MB por recarga con uno de 150 MB,
+  hasta 2.700 MB en 12 recargas). Ahora se queda estable en unos 600 MB.
 - Documentación nueva: «Usar Columnia de principio a fin» con problemas
   frecuentes, «Respaldar y restaurar proyectos» (qué hay en
   %APPDATA%\app.columnia.desktop y cómo restaurarlo), un glosario de términos

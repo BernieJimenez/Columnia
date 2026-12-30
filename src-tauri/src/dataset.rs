@@ -8760,7 +8760,10 @@ where
     // The batches arrive as chunks of `CANCELLABLE_READ_BATCH_ROWS` rows (923
     // per column for 2 M rows). One chunk per column costs ~40 ms there and
     // takes 0,4 s off the profile, and pages and mutations read it faster.
-    frame.rechunk_mut_par();
+    // On this thread, not in parallel: with the columns allocated by the Rayon
+    // workers, mimalloc kept the memory of every load (+215 MB per reload of a
+    // 144 MB CSV); in one thread it stays flat, for under 0,1 s more.
+    frame.rechunk_mut();
     Ok(frame)
 }
 

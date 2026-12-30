@@ -290,6 +290,44 @@ fn perf_probe_reload_memory() {
     }
 }
 
+/// REN-02: reloading a file must not grow the process. The memory probe above
+/// runs alone in a child process, because the tests of this one share its
+/// memory. It caught the columns joined by the Rayon workers, whose memory
+/// mimalloc never reused.
+#[test]
+fn reloading_a_file_does_not_grow_the_process() {
+    let directory = tempfile::tempdir().expect("carpeta");
+    let path = directory.path().join("recargas.csv");
+    let mut writer = BufWriter::new(File::create(&path).expect("csv"));
+    writeln!(writer, "a,b,c,d,e,f,g,h").unwrap();
+    for row in 0..200_000_u32 {
+        let value = f64::from(row) / 7.0;
+        writeln!(
+            writer,
+            "{value},{value},{value},{value},{value},{value},{value},{value}"
+        )
+        .unwrap();
+    }
+    writer.flush().unwrap();
+    drop(writer);
+
+    let output = std::process::Command::new(std::env::current_exe().expect("ejecutable"))
+        .args(["perf_probe_reload_memory", "--ignored", "--nocapture"])
+        .env("COLUMNIA_PROBE_RELOAD_FILE", &path)
+        .env("COLUMNIA_PROBE_RELOAD_STEPS", "load")
+        .env("COLUMNIA_PROBE_RELOADS", "10")
+        .output()
+        .expect("sonda");
+    let text = String::from_utf8_lossy(&output.stdout);
+    let growth = text
+        .lines()
+        .find(|line| line.contains("last / cycle 2"))
+        .and_then(|line| line.split_whitespace().last())
+        .and_then(|value| value.parse::<f64>().ok())
+        .unwrap_or_else(|| panic!("la sonda no midió nada: {text}"));
+    assert!(growth < 1.25, "la memoria creció ×{growth}: {text}");
+}
+
 /// REN-01: profiles a file the way `get_dataset_profile` does (in memory below
 /// the source-backed threshold, from disk above it) and prints the total time
 /// and every progress label with the second it appeared.
