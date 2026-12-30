@@ -26,6 +26,7 @@ import {
   metricFromKey,
   metricKey,
   metricLabel,
+  offeredLayout,
   percentOf,
   periodLabel,
   shortMetrics,
@@ -52,6 +53,9 @@ interface ExplorePhaseProps {
   /** UX-09: the filters a reopened project had. */
   initialFilters?: ExploreFilter[];
   onFiltersChange?: (filters: ExploreFilter[]) => void;
+  /** What the person had chosen to measure and compare, here or in the project. */
+  initialLayout?: ExploreLayout;
+  onLayoutChange?: (layout: ExploreLayout) => void;
   /** Opens Limpiar, where text dates are interpreted; without it the notice only explains. */
   onGoToPrepare?: () => void;
   /** Opens the Power BI report with what this panel shows. */
@@ -228,11 +232,14 @@ const ANNOUNCEMENT_MS = 6000;
 type FocusTarget = { chip: string } | { chart: string; index?: number } | "customize";
 
 
-export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFilters, onFiltersChange, onGoToPrepare, onCreateReport }: ExplorePhaseProps) {
+export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFilters, onFiltersChange, initialLayout, onLayoutChange, onGoToPrepare, onCreateReport }: ExplorePhaseProps) {
   const [filters, setFilters] = useState<ExploreFilter[]>(initialFilters ?? []);
   useEffect(() => { onFiltersChange?.(filters); }, [filters, onFiltersChange]);
   // «Personalizar»: empty means Columnia chooses the charts.
-  const [layout, setLayout] = useState<ExploreLayout>({});
+  const [layout, setLayout] = useState<ExploreLayout>(initialLayout ?? {});
+  useEffect(() => { onLayoutChange?.(layout); }, [layout, onLayoutChange]);
+  // Chosen before this panel: its columns may be gone, and then they are left out.
+  const inheritedLayout = useRef(true);
   const [customizing, setCustomizing] = useState(false);
   const [state, setState] = useState<PanelState>({ kind: "loading", previous: null });
   const [attempt, setAttempt] = useState(0);
@@ -245,13 +252,13 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
   const touched = custom || layout.metric !== undefined;
   const [shownRevision, setShownRevision] = useState(datasetRevision);
   if (shownRevision !== datasetRevision) {
-    // New data: filters and chosen columns may no longer exist.
+    // New data: the filtered values may no longer exist. The choice of charts stays.
     setShownRevision(datasetRevision);
     setFilters([]);
-    setLayout({});
     setAnnouncement(null);
   }
 
+  useEffect(() => { inheritedLayout.current = true; }, [datasetRevision]);
   useEffect(() => {
     if (!profileReady) return;
     let current = true;
@@ -259,8 +266,21 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
       kind: "loading",
       previous: previous.kind === "ready" ? previous.panel : previous.previous,
     }));
-    getExplorePanel(filters, layout).then(
-      (panel) => { if (current) setState({ kind: "ready", panel }); },
+    getExplorePanel(filters, layout).catch(async (error: unknown) => {
+      if (!inheritedLayout.current || Object.keys(layout).length === 0) throw error;
+      const automatic = await getExplorePanel(filters, {});
+      if (current) {
+        const kept = offeredLayout(layout, automatic.options);
+        setLayout(kept);
+        say("Se quitó de Gráficos lo que ya no está en los datos.", filters);
+      }
+      return automatic;
+    }).then(
+      (panel) => {
+        if (!current) return;
+        inheritedLayout.current = false;
+        setState({ kind: "ready", panel });
+      },
       (error: unknown) => {
         if (!current) return;
         // The last panel stays, so its chips can still remove the filter that failed (UX-01).

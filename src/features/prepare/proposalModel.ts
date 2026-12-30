@@ -3,6 +3,7 @@
 // published (and undone) as one revision. Nothing here applies changes: the
 // user always confirms with a click.
 import type {
+  CleaningChange,
   ColumnProfile,
   DatasetPreview,
   DatasetProfile,
@@ -10,13 +11,14 @@ import type {
   LineAmount,
   SafeCorrectionOptions,
   SafeCorrectionsPreview,
+  TaskCleaning,
   ValueMerge,
 } from "../../bridge";
 import { formatDecimal } from "../../format";
 import { isNumericType, isTextType } from "../../dataTypes";
 import { ROW_AUDIT_COLUMN } from "../../rowAudit";
 
-export type ProposalItemId = "sentinels" | "trim" | "variants" | "types" | "textNumbers" | "dates" | "duplicates" | "impute" | "amount";
+export type ProposalItemId = CleaningChange;
 
 export type DateOrder = DateColumnPlan["order"];
 
@@ -651,6 +653,51 @@ export function defaultProposalSelection(items: ProposalItem[]): ProposalSelecti
     impute: false,
     amount: items.some((item) => item.id === "amount" && !item.optIn),
   };
+}
+
+/** The columns a change that loses or invents values touches. */
+function riskyColumns(item: ProposalItem): string[] {
+  if (item.lineAmount) return [item.lineAmount.quantity, item.lineAmount.price];
+  if (item.merges) return item.merges.map((merge) => merge.column);
+  return (item.columns ?? []).map((column) => column.name);
+}
+
+/**
+ * The proposal as a reusable task left it. What was declined stays unchecked.
+ * A change that waits for the person comes checked only if every column it
+ * touches is one where it was accepted: a new column is a new decision.
+ */
+export function savedProposalSelection(items: ProposalItem[], cleaning: TaskCleaning): ProposalSelection {
+  const selection = defaultProposalSelection(items);
+  const dateOrder = savedDateOrder(items, cleaning);
+  for (const item of items) {
+    const accepted = cleaning.accepted.find((candidate) => candidate.change === item.id);
+    if (cleaning.declined.includes(item.id)) selection[item.id] = false;
+    else if (item.id === "dates") selection.dates = resolvedDateColumns(item, dateOrder).length > 0;
+    else if (accepted && riskyColumns(item).every((column) => accepted.columns.includes(column))) selection[item.id] = true;
+  }
+  return selection;
+}
+
+/**
+ * How the task read the dates that are ambiguous in this file. There is one
+ * answer for all of them, so it is only used if the task has one for each and
+ * they agree.
+ */
+export function savedDateOrder(items: ProposalItem[], cleaning: TaskCleaning): DateOrder | null {
+  const ambiguous = items.flatMap((item) => item.dateColumns ?? []).filter((column) => column.order === null);
+  const orders = new Set(ambiguous.map((column) => cleaning.dateOrders.find((saved) => saved.column === column.name)?.order));
+  const [order] = orders;
+  return orders.size === 1 && (order === "dmy" || order === "mdy") ? order : null;
+}
+
+/** Changes the task accepted that this data still needs. */
+export function savedChangesLeft(items: ProposalItem[], cleaning: TaskCleaning): boolean {
+  const selection = savedProposalSelection(items, cleaning);
+  return selectedProposalCount(
+    items.filter((item) => cleaning.accepted.some((accepted) => accepted.change === item.id)),
+    selection,
+  ) > 0;
 }
 
 /**

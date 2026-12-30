@@ -1,10 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { DatasetProfile, SafeCorrectionOptions, SafeCorrectionsPreview } from "../../bridge";
+import type { DatasetProfile, SafeCorrectionOptions, SafeCorrectionsPreview, SavedRecipe, TaskCleaning } from "../../bridge";
 import { CleanedPreview } from "./CleanedPreview";
 import { PrepareProposal } from "./PrepareProposal";
 import type { ProposalItem } from "./proposalModel";
+import type { TaskPlan } from "./taskPlan";
 
 const items: ProposalItem[] = [
   { id: "duplicates", title: "Quitar 1 fila duplicada", hint: "Se conserva la primera.", examples: [] },
@@ -71,7 +72,7 @@ describe("PrepareProposal fill preview (RV17)", () => {
     expect(screen.getByText("A · 2 celdas")).toBeInTheDocument();
 
     fireEvent.click(apply);
-    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ imputeColumns: ["categoria"] }));
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ imputeColumns: ["categoria"] }), expect.anything());
   });
 
   it("while it applies, the primary says so in its own text and keeps its look (aria-busy, not a blocked outline)", () => {
@@ -154,7 +155,7 @@ describe("PrepareProposal ambiguous dates (RV18)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Aplicar 1 cambio" }));
     expect(onApply).toHaveBeenCalledWith(expect.objectContaining({
       dateColumns: [{ column: "alta", order: "dmy" }],
-    }));
+    }), expect.anything());
   });
 });
 
@@ -191,7 +192,7 @@ describe("PrepareProposal ambiguous dates in steps (FUN-F2-14)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Aplicar" }));
     expect(onApply).toHaveBeenCalledWith(expect.objectContaining({
       dateColumns: [{ column: "alta", order: "mdy" }],
-    }));
+    }), expect.anything());
   });
 
   it("leaves the dates as text without asking when the step is declined", () => {
@@ -304,7 +305,7 @@ describe("PrepareProposal date count (FUN-24)", () => {
     expect(question).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
     fireEvent.click(screen.getByRole("button", { name: "Aplicar" }));
-    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ dateColumns: [{ column: "pago", order: "dmy" }] }));
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ dateColumns: [{ column: "pago", order: "dmy" }] }), expect.anything());
   });
 });
 
@@ -571,7 +572,7 @@ describe("números con algún texto", () => {
 
     fireEvent.click(box);
     fireEvent.click(screen.getByRole("button", { name: "Aplicar 1 cambio" }));
-    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ nullifyColumns: ["cantidad"] }));
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ nullifyColumns: ["cantidad"] }), expect.anything());
   });
 });
 
@@ -602,7 +603,7 @@ describe("unir valores escritos de otra forma", () => {
 
     fireEvent.click(box);
     fireEvent.click(screen.getByRole("button", { name: "Aplicar 1 cambio" }));
-    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ mergeValues: variants.merges, trimText: false }));
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ mergeValues: variants.merges, trimText: false }), expect.anything());
   });
 
   it("paso a paso enseña la misma lista", () => {
@@ -658,5 +659,114 @@ describe("«Así quedarán tus datos» with a computed column", () => {
     expect(screen.getByText("Nueva")).toBeInTheDocument();
     expect(screen.getByRole("cell")).toHaveTextContent("(cambia; columna nueva)");
     expect(screen.getByRole("cell")).toHaveAttribute("title", "Columna nueva");
+  });
+});
+
+describe("repetir una tarea", () => {
+  const recipe: SavedRecipe = {
+    version: 2,
+    name: "Cierre",
+    savedAt: "2026-12-30T10:00:00Z",
+    recipe: {
+      renames: [{ from: "id", to: "codigo" }], casts: [], dateParses: [],
+      filters: [{ column: "estado", operator: "eq", value: "Pagada" }],
+      calculatedColumn: null, findReplace: null, keepColumns: null, splitColumn: null, mergeColumns: null,
+      outlierTreatments: [], groupSummary: null, contactNormalizations: [], textExtractions: [],
+    },
+  };
+  const cleaning: TaskCleaning = {
+    accepted: [{ change: "impute", columns: ["categoria"] }],
+    declined: ["duplicates"],
+    dateOrders: [],
+    normalizeColumnNames: false,
+    recipeFirst: false,
+  };
+
+  function renderTask(task: TaskPlan, extra: Partial<Parameters<typeof PrepareProposal>[0]> = {}) {
+    const onApply = vi.fn();
+    render(
+      <PrepareProposal items={items} columnCount={2} busy={false} canUndo={false} result={null}
+        onApply={onApply} onUndo={vi.fn()} onDismissResult={vi.fn()} task={task} {...extra} />,
+    );
+    return onApply;
+  }
+
+  it("trae marcado lo que aceptaste y sin marcar lo que rechazaste, y no aplica nada sin un clic", () => {
+    const onApply = renderTask({ name: "Ventas", cleaning, recipe: null });
+    expect(screen.getByText("Marcado como en la tarea «Ventas».")).toBeInTheDocument();
+    expect(screen.getByLabelText("Rellenar 3 nulos en 1 columna")).toBeChecked();
+    expect(screen.getByLabelText("Quitar 1 fila duplicada")).not.toBeChecked();
+    expect(onApply).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar 1 cambio" }));
+    expect(onApply).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ imputeMissing: true, removeDuplicates: false }),
+      { declined: ["duplicates"] },
+    );
+  });
+
+  it("no marca un cambio que inventa valores si toca una columna donde no lo aceptaste", () => {
+    renderTask({ name: "Ventas", cleaning: { ...cleaning, accepted: [{ change: "impute", columns: ["otra"] }] }, recipe: null });
+    expect(screen.getByLabelText("Rellenar 3 nulos en 1 columna")).not.toBeChecked();
+  });
+
+  it("la receta es un cambio más: dice qué hace, se puede quitar y se aplica con el mismo botón", () => {
+    const onOpenRecipe = vi.fn();
+    const onApply = renderTask({ name: "Ventas", cleaning, recipe }, { onOpenRecipe });
+    const row = screen.getByLabelText("Aplicar la receta «Cierre»");
+    expect(row).toBeChecked();
+    expect(screen.getByText("Renombra 1 columna y quita las filas que no cumplen un filtro.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Abrir la receta «Cierre»" }));
+    expect(onOpenRecipe).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar 2 cambios" }));
+    expect(onApply).toHaveBeenLastCalledWith(expect.anything(), { declined: ["duplicates"], recipe });
+    fireEvent.click(row);
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar 1 cambio" }));
+    expect(onApply).toHaveBeenLastCalledWith(expect.anything(), { declined: ["duplicates"] });
+  });
+
+  it("si la receta iba primero, la limpieza espera a su resultado", () => {
+    const onApply = renderTask({ name: "Ventas", cleaning: { ...cleaning, recipeFirst: true }, recipe });
+    expect(screen.queryByLabelText("Rellenar 3 nulos en 1 columna")).not.toBeInTheDocument();
+    expect(screen.getByText(/Después verás el resto de la limpieza/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar 1 cambio" }));
+    expect(onApply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ imputeMissing: false }), { declined: [], recipe });
+    // Without the recipe the cleaning does not wait for it.
+    fireEvent.click(screen.getByLabelText("Aplicar la receta «Cierre»"));
+    expect(screen.getByLabelText("Rellenar 3 nulos en 1 columna")).toBeChecked();
+  });
+
+  it("enseña los nombres por normalizar solo si la tarea los normalizó y queda alguno", () => {
+    const named = { ...cleaning, normalizeColumnNames: true };
+    const onApply = renderTask({ name: "Ventas", cleaning: named, recipe: null }, { renameCount: 3 });
+    expect(screen.getByLabelText("Normalizar 3 nombres de columna")).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar 2 cambios" }));
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ normalizeColumnNames: true }), expect.anything());
+    cleanup();
+    renderTask({ name: "Ventas", cleaning: named, recipe: null }, { renameCount: 0 });
+    expect(screen.queryByLabelText(/Normalizar/)).not.toBeInTheDocument();
+  });
+
+  it("tras aplicar avisa si a la tarea le queda algo, antes de ir a Entregar", () => {
+    const profile = { rowCount: 1, duplicateRowCount: 0, duplicatePercentage: 0, columns: [] } as unknown as DatasetProfile;
+    const onDismissResult = vi.fn();
+    renderTask({ name: "Ventas", cleaning, recipe: null }, {
+      result: { before: profile, after: profile, changes: [] }, onDismissResult, onContinue: vi.fn(),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Seguir con la tarea" }));
+    expect(onDismissResult).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Continuar a Entregar" })).toHaveClass("secondary-action");
+  });
+
+  it("paso a paso también pregunta por la receta", () => {
+    const onApply = renderTask({ name: "Ventas", cleaning, recipe });
+    fireEvent.click(screen.getByRole("button", { name: "Personalizar paso a paso" }));
+    expect(screen.getByText("Paso 1 de 4")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
+    fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
+    expect(screen.getByRole("group", { name: "¿Aplicamos la receta «Cierre»?" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "No, por ahora" }));
+    fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar" }));
+    expect(onApply).toHaveBeenCalledWith(expect.anything(), { declined: ["duplicates"] });
   });
 });

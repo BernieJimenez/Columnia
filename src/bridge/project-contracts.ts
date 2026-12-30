@@ -7,7 +7,8 @@ import type {
   DatasetQueryEngine,
   DatasetProfile,
 } from "./dataset-contracts";
-import type { ExploreFilter, ImportOrigin, ImportProfile } from "./dataset-contracts";
+import type { ExploreFilter, ExploreLayout, ImportOrigin, ImportProfile, ReportDesign } from "./dataset-contracts";
+import type { AppliedStep } from "./reusable-task-contracts";
 import type {
   SavedRecipe,
 } from "./recipe-contracts";
@@ -64,6 +65,12 @@ export interface ProjectWorkspace {
   importProfile?: ImportProfile;
   /** UX-09: the Explorar filters, restored with the project. */
   exploreFilters?: ExploreFilter[];
+  /** What the person chose to measure and compare in Gráficos. */
+  exploreLayout?: ExploreLayout;
+  /** What each change did, for the reusable task saved from this project. */
+  appliedSteps?: AppliedStep[];
+  /** The Power BI report designed in Entregar, checked again when it opens. */
+  reportDesign?: ReportDesign;
   /** AUD-061: the dataset is a part of a database table, or had texts cut or replaced. */
   importOrigin?: ImportOrigin;
 }

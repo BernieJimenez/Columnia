@@ -1,4 +1,4 @@
-import type { FigureFormat, ReportDesign, ReportMetric, ReportNote, ReportPalette, ReportPoint, ReportTemplate } from "../../bridge";
+import type { FigureFormat, ReportDesign, ReportMetric, ReportNote, ReportPalette, ReportPoint, ReportRequest, ReportTemplate } from "../../bridge";
 
 export const REPORT_TEMPLATES: ReadonlyArray<{ id: ReportTemplate; label: string; description: string }> = [
   { id: "summary", label: "Resumen", description: "Todo lo importante en una sola página." },
@@ -23,6 +23,16 @@ export function metricLabel(metric: ReportMetric): string {
 }
 
 /** «Resumen · Suma de total», as Entregar names the chosen design. */
+/** The question that draws this design again, with the data of now. */
+export function reportRequest(design: ReportDesign): ReportRequest {
+  return {
+    template: design.template,
+    metric: design.metric,
+    ...(design.date === null ? {} : { date: design.date }),
+    categories: design.categories,
+  };
+}
+
 export function designLabel(design: ReportDesign): string {
   const template = design.title ?? REPORT_TEMPLATES.find((item) => item.id === design.template)?.label ?? "";
   // The detail page is a table: it measures nothing.

@@ -32,12 +32,25 @@ import {
   redoLastChange,
   trimTextValues,
   undoLastChange,
+  type AppliedStep,
+  type AppliedStepKind,
   type DatasetPreview,
+  type HistoryState,
   type SafeCorrectionOptions,
   type ReusableTaskExceptionPolicy,
   type TransformRecipe,
 } from "../../bridge";
 import { EMPTY_HISTORY, appliedPlanChanges, nullifiedCellsSentence, type ChangeStatus } from "./prepareModel";
+import {
+  cleaningDecision,
+  recipeWasApplied,
+  recordSteps,
+  syncSteps,
+  taskCleaning,
+  unrepeatedChanges,
+} from "./appliedSteps";
+import { recipeMismatch, type ProposalDecisions } from "./taskPlan";
+import { exceptionPolicyMatchesSchema } from "../load/reusableTaskExceptions";
 import { isRowAuditColumn } from "../../rowAudit";
 import { errorMessage } from "../../bridge/errors";
 
@@ -85,6 +98,23 @@ function recipeResultParts(result: Omit<RecipeResultCounts, "dataset">): string 
   return listed.length <= 1 ? listed.join("") : `${listed.slice(0, -1).join(", ")} y ${listed.at(-1)}`;
 }
 
+/** Whether a correction asks for anything besides filling gaps. */
+function changesMoreThanGaps(options: SafeCorrectionOptions): boolean {
+  return options.trimText || options.normalizeSentinels || options.normalizeColumnNames || options.removeDuplicates
+    || [options.castColumns, options.nullifyColumns, options.dateColumns, options.mergeValues].some((list) => (list?.length ?? 0) > 0)
+    || options.lineAmount !== undefined;
+}
+
+/** Everything a recipe changed, to know if it changed anything. */
+function recipeChangeCount(result: Omit<RecipeResultCounts, "dataset">): number {
+  return result.renamedColumnCount + result.convertedColumnCount +
+    result.parsedDateColumnCount + result.removedRowCount + result.calculatedColumnCount +
+    result.replacedCellCount + result.droppedColumnCount + result.splitColumnCount +
+    result.mergedColumnCount + result.droppedSourceColumnCount + result.adjustedOutlierCellCount +
+    result.outlierRemovedRowCount + result.collapsedRowCount + result.aggregatedColumnCount +
+    result.normalizedContactCellCount + result.extractedColumnCount;
+}
+
 export function usePrepareController({
   activeDataset,
   exceptionPolicy = null,
@@ -94,6 +124,8 @@ export function usePrepareController({
 }: PrepareControllerOptions) {
   const [changeStatus, setChangeStatus] = useState<ChangeStatus>({ kind: "idle" });
   const [historyStatus, setHistoryStatus] = useState(EMPTY_HISTORY);
+  // What is in the data, for the reusable task that will repeat it.
+  const [steps, setSteps] = useState<AppliedStep[]>([]);
   const operationInFlight = useRef(false);
   const cancelRequested = useRef(false);
 
@@ -132,14 +164,26 @@ export function usePrepareController({
       : { kind: "error", message };
   }
 
-  async function refreshHistory() {
+  function publishHistory(history: HistoryState, added: AppliedStepKind[] = []) {
+    setHistoryStatus(history);
+    setSteps((current) => recordSteps(syncSteps(current, history), added, history));
+  }
+
+  async function refreshHistory(added: AppliedStepKind[] = []) {
     try {
       const history = await getHistoryState();
-      setHistoryStatus(history);
+      publishHistory(history, added);
       return history;
     } catch {
+      // Without the history the change is still in the data.
+      setSteps((current) => [...current, ...added.map((step) => ({ ...step, entryId: null, undone: false }))]);
       return historyStatus;
     }
+  }
+
+  /** Another dataset: only what its project says was done to it. */
+  function restoreSteps(saved: AppliedStep[] = []) {
+    setSteps(saved);
   }
 
   function resetChangeStatus() {
@@ -164,13 +208,14 @@ export function usePrepareController({
     dataset: DatasetPreview,
     changed: boolean,
     status: { message: string; changes?: string[] },
+    step: AppliedStepKind = { kind: "other", label: status.message },
   ) {
     if (changed) {
       onDatasetChanged(dataset);
       onProfileInvalidated();
     }
     setChangeStatus({ kind: "applied", ...status, ...(changed ? {} : { unchanged: true }) });
-    await refreshHistory();
+    await refreshHistory(changed ? [step] : []);
     if (changed) onDeliveryInvalidated();
   }
 
@@ -530,78 +575,128 @@ export function usePrepareController({
     }
   }
 
-  async function applyRecommendedCorrections(options: SafeCorrectionOptions) {
+  /**
+   * The checked changes of the proposal and, with a reusable task, its recipe:
+   * one click, one result and one «Deshacer», though each writes its version.
+   */
+  async function applyRecommendedCorrections(
+    options: SafeCorrectionOptions,
+    { declined, recipe }: ProposalDecisions = { declined: [] },
+  ) {
     if (activeDataset === null) return;
-    const castsColumns = (options.castColumns?.length ?? 0) > 0 || (options.nullifyColumns?.length ?? 0) > 0 || (options.dateColumns?.length ?? 0) > 0;
-    const mergesValues = (options.mergeValues?.length ?? 0) > 0;
-    if (!options.trimText && !options.normalizeSentinels && !options.normalizeColumnNames && !options.removeDuplicates && !options.imputeMissing && !castsColumns && !mergesValues && !options.lineAmount) return;
+    const cleans = options.imputeMissing === true || changesMoreThanGaps(options);
+    if (!cleans && !recipe) return;
     setChangeStatus({ kind: "working", action: "safe" });
+    let dataset = activeDataset;
+    const added: AppliedStepKind[] = [];
+    let status: ChangeStatus;
     try {
-      const result = await applySafeCorrections(options, (progress) =>
-        setChangeStatus((current) => (current.kind === "working" ? { ...current, progress } : current)),
-      );
-      const imputedCellCount = result.imputedCellCount;
-      const changed = result.changedCellCount > 0
-        || result.mergedCellCount > 0
-        || result.removedRowCount > 0
-        || result.renamedColumnCount > 0
-        || result.typedColumnCount > 0
-        || result.datedColumnCount > 0
-        || imputedCellCount > 0
-        || Boolean(result.lineAmountColumn);
-      if (changed) {
-        onDatasetChanged(result.dataset);
-        onProfileInvalidated();
+      const cleaned = cleans ? await runCorrections(options) : null;
+      if (cleaned?.changed) {
+        dataset = cleaned.dataset;
+        added.push({ kind: "cleaning", decision: cleaningDecision(options, declined) });
       }
-      const changedCells = result.changedCellCount === 1
-        ? "1 celda actualizada"
-        : `${result.changedCellCount.toLocaleString("es-ES")} celdas actualizadas`;
-      const renamedColumns = result.renamedColumnCount === 1
-        ? "1 columna renombrada"
-        : `${result.renamedColumnCount.toLocaleString("es-ES")} columnas renombradas`;
-      const changes = [
-        (options.trimText || options.normalizeSentinels) && result.changedCellCount > 0 ? changedCells : null,
-        result.mergedCellCount > 0
-          ? `${plural(result.mergedCellCount, "celda unida", "celdas unidas")} a la forma más repetida`
-          : null,
-        options.normalizeColumnNames && result.renamedColumnCount > 0 ? renamedColumns : null,
-        options.removeDuplicates && result.removedRowCount > 0
-          ? `${result.removedRowCount === 1 ? "se retiró" : "se retiraron"} ${plural(result.removedRowCount, "fila duplicada exacta", "filas duplicadas exactas")}`
-          : null,
-        result.typedColumnCount > 0
-          ? `${result.typedColumnCount.toLocaleString("es-ES")} ${result.typedColumnCount === 1 ? "columna convertida" : "columnas convertidas"} a número`
-          : null,
-        result.nullifiedCellCount > 0
-          ? plural(result.nullifiedCellCount, "texto dejado como nulo", "textos dejados como nulos")
-          : null,
-        result.datedColumnCount > 0
-          ? `${result.datedColumnCount.toLocaleString("es-ES")} ${result.datedColumnCount === 1 ? "columna convertida" : "columnas convertidas"} a fecha`
-          : null,
-        options.imputeMissing && imputedCellCount > 0
-          ? `se rellenaron ${imputedCellCount.toLocaleString("es-ES")} ${imputedCellCount === 1 ? "nulo" : "nulos"}`
-          : null,
-        result.lineAmountColumn ? `columna «${result.lineAmountColumn}» añadida` : null,
-      ].filter((change): change is string => change !== null);
-      // «Rellenar» of one column in «Corregir columna por columna» uses the same
-      // engine with only imputation: it is not the proposal.
-      const onlyFill = options.imputeMissing === true && !options.trimText && !options.normalizeSentinels
-        && !options.normalizeColumnNames && !options.removeDuplicates && !castsColumns && !mergesValues && !options.lineAmount;
-      const filledColumns = options.imputeColumns ?? [];
-      setChangeStatus({
+      const transformed = recipe ? await runTaskRecipe(recipe, dataset) : null;
+      if (transformed?.changed) {
+        dataset = transformed.dataset;
+        added.push({ kind: "recipe" });
+      }
+      const recipeText = transformed && (transformed.changed ? `Receta aplicada: ${transformed.parts}.` : "La receta no produjo cambios.");
+      status = {
         kind: "applied",
-        message: !changed
-          ? onlyFill ? "No quedaba ningún nulo que rellenar." : "El dataset ya cumplía los cambios seleccionados."
-          : onlyFill
-            ? `${imputedCellCount === 1 ? "Se rellenó" : "Se rellenaron"} ${plural(imputedCellCount, "nulo", "nulos")}${filledColumns.length > 0 ? ` en ${filledColumns.join(", ")}` : ""}.`
-            : "Propuesta aplicada: " + changes.join(" y ") + ".",
-        changes: appliedPlanChanges(options, result),
-        unchanged: !changed,
-      });
-      await refreshHistory();
-      if (changed) onDeliveryInvalidated();
+        message: [cleaned?.message, recipeText].filter(Boolean).join(" "),
+        changes: [...(cleaned?.changes ?? []), ...(transformed?.changed ? [`Receta: ${transformed.parts}`] : [])],
+        unchanged: added.length === 0,
+        ...(added.length > 1 ? { versions: added.length } : {}),
+      };
     } catch (error: unknown) {
-      setChangeStatus(changeFailureStatus(error));
+      status = changeFailureStatus(error);
+      if (added.length > 0) {
+        status = {
+          kind: "error",
+          message: status.kind === "cancelled"
+            ? "Se canceló la receta. Los demás cambios sí se aplicaron."
+            : `Los demás cambios se aplicaron, pero la receta no: ${errorMessage(error)}`,
+        };
+      }
     }
+    if (added.length > 0) {
+      onDatasetChanged(dataset);
+      onProfileInvalidated();
+    }
+    setChangeStatus(status);
+    if (status.kind !== "applied" && added.length === 0) return;
+    await refreshHistory(added);
+    if (added.length > 0) onDeliveryInvalidated();
+  }
+
+  async function runCorrections(options: SafeCorrectionOptions) {
+    const result = await applySafeCorrections(options, (progress) =>
+      setChangeStatus((current) => (current.kind === "working" ? { ...current, progress } : current)),
+    );
+    const imputedCellCount = result.imputedCellCount;
+    const changed = result.changedCellCount > 0
+      || result.mergedCellCount > 0
+      || result.removedRowCount > 0
+      || result.renamedColumnCount > 0
+      || result.typedColumnCount > 0
+      || result.datedColumnCount > 0
+      || imputedCellCount > 0
+      || Boolean(result.lineAmountColumn);
+    const changedCells = result.changedCellCount === 1
+      ? "1 celda actualizada"
+      : `${result.changedCellCount.toLocaleString("es-ES")} celdas actualizadas`;
+    const renamedColumns = result.renamedColumnCount === 1
+      ? "1 columna renombrada"
+      : `${result.renamedColumnCount.toLocaleString("es-ES")} columnas renombradas`;
+    const changes = [
+      (options.trimText || options.normalizeSentinels) && result.changedCellCount > 0 ? changedCells : null,
+      result.mergedCellCount > 0
+        ? `${plural(result.mergedCellCount, "celda unida", "celdas unidas")} a la forma más repetida`
+        : null,
+      options.normalizeColumnNames && result.renamedColumnCount > 0 ? renamedColumns : null,
+      options.removeDuplicates && result.removedRowCount > 0
+        ? `${result.removedRowCount === 1 ? "se retiró" : "se retiraron"} ${plural(result.removedRowCount, "fila duplicada exacta", "filas duplicadas exactas")}`
+        : null,
+      result.typedColumnCount > 0
+        ? `${result.typedColumnCount.toLocaleString("es-ES")} ${result.typedColumnCount === 1 ? "columna convertida" : "columnas convertidas"} a número`
+        : null,
+      result.nullifiedCellCount > 0
+        ? plural(result.nullifiedCellCount, "texto dejado como nulo", "textos dejados como nulos")
+        : null,
+      result.datedColumnCount > 0
+        ? `${result.datedColumnCount.toLocaleString("es-ES")} ${result.datedColumnCount === 1 ? "columna convertida" : "columnas convertidas"} a fecha`
+        : null,
+      options.imputeMissing && imputedCellCount > 0
+        ? `se rellenaron ${imputedCellCount.toLocaleString("es-ES")} ${imputedCellCount === 1 ? "nulo" : "nulos"}`
+        : null,
+      result.lineAmountColumn ? `columna «${result.lineAmountColumn}» añadida` : null,
+    ].filter((change): change is string => change !== null);
+    // «Rellenar» of one column in «Corregir columna por columna» uses the same
+    // engine with only imputation: it is not the proposal.
+    const onlyFill = options.imputeMissing === true && !changesMoreThanGaps(options);
+    const filledColumns = options.imputeColumns ?? [];
+    return {
+      dataset: result.dataset,
+      changed,
+      changes: appliedPlanChanges(options, result),
+      message: !changed
+        ? onlyFill ? "No quedaba ningún nulo que rellenar." : "El dataset ya cumplía los cambios seleccionados."
+        : onlyFill
+          ? `${imputedCellCount === 1 ? "Se rellenó" : "Se rellenaron"} ${plural(imputedCellCount, "nulo", "nulos")}${filledColumns.length > 0 ? ` en ${filledColumns.join(", ")}` : ""}.`
+          : "Propuesta aplicada: " + changes.join(" y ") + ".",
+    };
+  }
+
+  async function runTaskRecipe({ name, recipe }: NonNullable<ProposalDecisions["recipe"]>, dataset: DatasetPreview) {
+    const mismatch = recipeMismatch(recipe, dataset);
+    if (mismatch) {
+      throw new Error(`La receta «${name}» no encaja con este archivo: ${mismatch}. Ábrela para ajustarla.`);
+    }
+    // Its decisions are only valid for the columns as they were imported.
+    const policy = exceptionPolicy && exceptionPolicyMatchesSchema(exceptionPolicy, dataset.columns) ? exceptionPolicy : null;
+    const result = await applyTransformRecipe(recipe, policy);
+    return { dataset: result.dataset, changed: recipeChangeCount(result) > 0, parts: recipeResultParts(result) };
   }
 
   async function applyStructuralTransforms(recipe: TransformRecipe) {
@@ -609,32 +704,39 @@ export function usePrepareController({
     setChangeStatus({ kind: "working", action: "transform" });
     try {
       const result = await applyTransformRecipe(recipe, exceptionPolicy);
-      const total = result.renamedColumnCount + result.convertedColumnCount +
-        result.parsedDateColumnCount + result.removedRowCount + result.calculatedColumnCount +
-        result.replacedCellCount + result.droppedColumnCount + result.splitColumnCount +
-        result.mergedColumnCount + result.droppedSourceColumnCount + result.adjustedOutlierCellCount +
-        result.outlierRemovedRowCount + result.collapsedRowCount + result.aggregatedColumnCount +
-        result.normalizedContactCellCount + result.extractedColumnCount;
+      const total = recipeChangeCount(result);
       await settleChange(result.dataset, total > 0, {
         message: total === 0
           ? "La receta no produjo cambios en el dataset."
           : `Receta aplicada: ${recipeResultParts(result)}.`,
-      });
+      }, { kind: "recipe" });
     } catch (error: unknown) {
       setChangeStatus(changeFailureStatus(error));
     }
   }
 
-  async function changeHistory(direction: "undo" | "redo") {
+  /** `times`: the versions that one «Aplicar» wrote, undone together. */
+  async function changeHistory(direction: "undo" | "redo", times = 1) {
     if (activeDataset === null) return;
     setChangeStatus({ kind: "working", action: direction });
     try {
-      const result = direction === "undo" ? await undoLastChange() : await redoLastChange();
+      let result = direction === "undo" ? await undoLastChange() : await redoLastChange();
+      let undone = 1;
+      for (; undone < times && result.history.canUndo; undone += 1) {
+        // What is already undone stays undone and must be shown.
+        const next = await undoLastChange().catch(() => null);
+        if (!next) break;
+        result = next;
+      }
       onDatasetChanged(result.dataset);
       onProfileInvalidated();
-      setHistoryStatus(result.history);
+      publishHistory(result.history);
       onDeliveryInvalidated();
-      setChangeStatus({ kind: "applied", message: result.message, origin: direction });
+      setChangeStatus({
+        kind: "applied",
+        message: undone > 1 ? "Se deshicieron la limpieza y la receta." : result.message,
+        origin: direction,
+      });
     } catch (error: unknown) {
       setChangeStatus(changeFailureStatus(error));
     }
@@ -646,7 +748,13 @@ export function usePrepareController({
     cancelCurrent,
     resetChangeStatus,
     reportExternalChange,
-    refreshHistory,
+    refreshHistory: () => refreshHistory(),
+    /** What a reusable task saved now would repeat, and what it would not. */
+    cleaning: taskCleaning(steps),
+    unrepeatedChanges: unrepeatedChanges(steps, historyStatus),
+    recipeApplied: recipeWasApplied(steps),
+    steps,
+    restoreSteps,
     applyDuplicateRemoval: runExclusive(applyDuplicateRemoval),
     applyNearDuplicateRemoval: runExclusive(applyNearDuplicateRemoval),
     applyEmptyRowRemoval: runExclusive(applyEmptyRowRemoval),
@@ -674,7 +782,7 @@ export function usePrepareController({
       applyTextChange("text", columns, removeAccents),
     ),
     applyStructuralTransforms: runExclusive(applyStructuralTransforms),
-    undoChange: runExclusive(() => changeHistory("undo")),
+    undoChange: runExclusive((times?: number) => changeHistory("undo", times)),
     redoChange: runExclusive(() => changeHistory("redo")),
   };
 }

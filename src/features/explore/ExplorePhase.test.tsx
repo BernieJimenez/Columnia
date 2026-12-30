@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as bridge from "../../bridge";
-import type { DatasetPreview, ExplorePanel } from "../../bridge";
+import type { DatasetPreview, ExploreLayout, ExplorePanel } from "../../bridge";
 import { ExplorePhase } from "./ExplorePhase";
 import {
   axisTicks,
@@ -395,7 +395,7 @@ describe("ExplorePhase", () => {
     await waitFor(() => expect(onFiltersChange).toHaveBeenLastCalledWith([]));
     expect(screen.queryByRole("button", { name: /Quitar filtro estado/ })).not.toBeInTheDocument();
 
-    // A new revision of the data starts without filters or chosen columns that may no longer exist.
+    // A new revision of the data starts without filters: their values may no longer exist.
     view.unmount();
     const reopened = render(<ExplorePhase
       dataset={dataset}
@@ -414,6 +414,35 @@ describe("ExplorePhase", () => {
     />);
     await waitFor(() => expect(screen.queryByRole("button", { name: "Quitar filtro estado: FL" })).not.toBeInTheDocument());
     await waitFor(() => expect(getPanel).toHaveBeenLastCalledWith([], {}));
+  });
+
+  it("keeps the chosen measure and charts when the data changes, and leaves out only what is gone", async () => {
+    const chosen = { metric: { kind: "average", column: "metros" }, measure: "metros", categories: ["ciudad", "estado"] } as const;
+    const layout: ExploreLayout = { ...chosen, categories: [...chosen.categories] };
+    const getPanel = vi.spyOn(bridge, "getExplorePanel").mockResolvedValue(panel(3));
+    const onLayoutChange = vi.fn();
+    const phase = (revision: number) => (
+      <ExplorePhase dataset={dataset} datasetRevision={revision} profileReady initialLayout={layout} onLayoutChange={onLayoutChange} />
+    );
+    const view = render(phase(1));
+    await waitFor(() => expect(getPanel).toHaveBeenLastCalledWith([], layout));
+    expect(await screen.findByText(/Tú elegiste estos gráficos/)).toBeInTheDocument();
+    getPanel.mockClear();
+    view.rerender(phase(2));
+    await waitFor(() => expect(getPanel).toHaveBeenCalledExactlyOnceWith([], layout));
+
+    // The cleaning took «metros» away: the engine refuses it, the charts stay.
+    const left = { ...panel(3), options: { ...panel(3).options, measures: ["precio"] } };
+    getPanel.mockClear();
+    getPanel.mockImplementation(async (_filters, asked) => {
+      if (asked?.metric) throw new Error("La columna 'metros' no se puede usar en este gráfico.");
+      return left;
+    });
+    view.rerender(phase(3));
+    await waitFor(() => expect(onLayoutChange).toHaveBeenLastCalledWith({ categories: ["ciudad", "estado"] }));
+    await waitFor(() => expect(getPanel).toHaveBeenLastCalledWith([], { categories: ["ciudad", "estado"] }));
+    expect(screen.getByText("Se quitó de Gráficos lo que ya no está en los datos.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("moves the focus to a neighbour when a filter is removed, and announces it", async () => {

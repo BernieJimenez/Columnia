@@ -16,17 +16,18 @@ use tauri::{AppHandle, Manager};
 
 use crate::dataset::{
     validate_import_profile, validate_project_profile_with_row_count, validate_project_workspace,
-    DatasetPreview, DatasetProfile, DatasetState, ExploreFilter, ImportProfile,
+    DatasetPreview, DatasetProfile, DatasetState, ExploreFilter, ExploreLayout, ImportProfile,
     ProjectHistoryCapture, ProjectHistoryRestore, ProjectHistoryRestoreEntry, QualityRule,
-    StoredTransformRecipe, OPERATION_CANCELLED_MESSAGE,
+    ReportDesign, StoredTransformRecipe, OPERATION_CANCELLED_MESSAGE,
 };
+use crate::reusable_tasks::AppliedStep;
 use sha2::{Digest, Sha256};
 
 #[cfg(test)]
 #[path = "projects/import_profile_tests.rs"]
 mod import_profile_tests;
 
-const SCHEMA_VERSION: i64 = 17;
+const SCHEMA_VERSION: i64 = 18;
 const ID_LENGTH: usize = 32;
 const MAX_PROJECT_VERSIONS: usize = 5;
 const AUTOSAVE_QUOTA_BYTES: u64 = 512 * 1024 * 1024;
@@ -123,6 +124,16 @@ pub struct ProjectWorkspace {
     /// UX-09: the Explorar filters, restored when the project reopens.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub explore_filters: Vec<ExploreFilter>,
+    /// What the person chose to measure and compare in Gráficos; without it,
+    /// Columnia chooses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explore_layout: Option<ExploreLayout>,
+    /// What each change did, for the reusable task saved from this project.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applied_steps: Vec<AppliedStep>,
+    /// The Power BI report designed in Entregar, checked again when it opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_design: Option<ReportDesign>,
     /// AUD-061: what a database import left out (row limit, cut or replaced
     /// texts), restored with the project so Entregar can still say it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -236,6 +247,13 @@ struct StoredProject {
     /// Versions saved before AUD-061 have no import origin.
     #[serde(default)]
     import_origin_json: Option<String>,
+    /// Versions saved before 2026-12-30 have no choice of charts.
+    #[serde(default)]
+    explore_layout_json: Option<String>,
+    #[serde(default)]
+    applied_steps_json: Option<String>,
+    #[serde(default)]
+    report_design_json: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -855,6 +873,38 @@ impl ProjectStore {
                     .map_err(|_| storage_error())?;
                 transaction.commit().map_err(|_| storage_error())
             }
+            17 => {
+                let transaction = connection
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(|_| storage_error())?;
+                // A catalog taken back to an older version may keep the
+                // columns; adding one twice would block the start.
+                for column in [
+                    "explore_layout_json",
+                    "applied_steps_json",
+                    "report_design_json",
+                ] {
+                    let has_column: bool = transaction
+                        .query_row(
+                            "SELECT COUNT(*) > 0 FROM pragma_table_info('projects')
+                             WHERE name = ?1",
+                            params![column],
+                            |row| row.get(0),
+                        )
+                        .map_err(|_| storage_error())?;
+                    if !has_column {
+                        transaction
+                            .execute_batch(&format!(
+                                "ALTER TABLE projects ADD COLUMN {column} TEXT;"
+                            ))
+                            .map_err(|_| storage_error())?;
+                    }
+                }
+                transaction
+                    .execute_batch("PRAGMA user_version = 18;")
+                    .map_err(|_| storage_error())?;
+                transaction.commit().map_err(|_| storage_error())
+            }
             _ => Err(storage_error()),
         };
         if migration.is_ok() && version < SCHEMA_VERSION {
@@ -1146,7 +1196,8 @@ impl ProjectStore {
              performance_profile = ?19, export_format = ?20, privacy_mode = ?21,
              comparison_key_columns_json = ?22, join_type = ?23,
              import_profile_json = ?24, explore_filters_json = ?25,
-             import_origin_json = ?26 WHERE id = ?27",
+             import_origin_json = ?26, explore_layout_json = ?27,
+             applied_steps_json = ?28, report_design_json = ?29 WHERE id = ?30",
             params![
                 restored.summary.name,
                 restored.summary.dataset_file_name,
@@ -1174,6 +1225,9 @@ impl ProjectStore {
                 restored.import_profile_json,
                 restored.explore_filters_json,
                 restored.import_origin_json,
+                restored.explore_layout_json,
+                restored.applied_steps_json,
+                restored.report_design_json,
                 project_id,
             ],
         );
@@ -1505,6 +1559,28 @@ impl ProjectStore {
                     .map_err(|_| "No se pudo validar el origen de la importación.".to_owned())
             })
             .transpose()?;
+        let explore_layout_json = workspace
+            .explore_layout
+            .as_ref()
+            .map(|layout| {
+                crate::dataset::validate_explore_layout(layout)?;
+                serde_json::to_string(layout)
+                    .map_err(|_| "No se pudo validar la elección de Gráficos.".to_owned())
+            })
+            .transpose()?;
+        let applied_steps_json = (!workspace.applied_steps.is_empty())
+            .then(|| serde_json::to_string(&workspace.applied_steps))
+            .transpose()
+            .map_err(|_| "No se pudieron validar los cambios del proyecto.".to_owned())?;
+        let report_design_json = workspace
+            .report_design
+            .as_ref()
+            .map(|design| {
+                crate::dataset::validate_report_design(design)?;
+                serde_json::to_string(design)
+                    .map_err(|_| "No se pudo validar el informe del proyecto.".to_owned())
+            })
+            .transpose()?;
         let mut connection = self.connection()?;
         let updating = project_id.is_some();
         let id = match project_id {
@@ -1589,7 +1665,8 @@ impl ProjectStore {
                  performance_profile = ?19, export_format = ?20, privacy_mode = ?21,
                  comparison_key_columns_json = ?22, join_type = ?23,
                  import_profile_json = ?24, explore_filters_json = ?25,
-                 import_origin_json = ?26 WHERE id = ?27",
+                 import_origin_json = ?26, explore_layout_json = ?27,
+             applied_steps_json = ?28, report_design_json = ?29 WHERE id = ?30",
                     params![
                         name,
                         active.file_name,
@@ -1617,6 +1694,9 @@ impl ProjectStore {
                         import_profile_json,
                         explore_filters_json,
                         import_origin_json,
+                        explore_layout_json,
+                        applied_steps_json,
+                        report_design_json,
                         id
                     ],
                 )
@@ -1629,8 +1709,9 @@ impl ProjectStore {
                     sql_history_json, review_tab, preview_offset, active_phase, query_engine,
                     analysis_sample_rows, performance_profile, export_format, privacy_mode,
                     comparison_key_columns_json, join_type, import_profile_json,
-                    explore_filters_json, import_origin_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
+                    explore_filters_json, import_origin_json, explore_layout_json,
+                    applied_steps_json, report_design_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
                 params![
                     id,
                     name,
@@ -1659,6 +1740,9 @@ impl ProjectStore {
                     import_profile_json,
                     explore_filters_json,
                     import_origin_json,
+                    explore_layout_json,
+                    applied_steps_json,
+                    report_design_json,
                     ],
                 )
             };
@@ -1989,7 +2073,8 @@ impl ProjectStore {
                          profile_cache_sha256, sql_history_json, review_tab, preview_offset,
                          active_phase, query_engine, analysis_sample_rows, performance_profile,
                          export_format, privacy_mode, comparison_key_columns_json, join_type,
-                         import_profile_json, explore_filters_json, import_origin_json
+                         import_profile_json, explore_filters_json, import_origin_json,
+                         explore_layout_json, applied_steps_json, report_design_json
                  FROM projects WHERE id = ?1",
                 params![id],
                 |row| {
@@ -2016,6 +2101,9 @@ impl ProjectStore {
                         import_profile_json: row.get(25)?,
                         explore_filters_json: row.get(26)?,
                         import_origin_json: row.get(27)?,
+                        explore_layout_json: row.get(28)?,
+                        applied_steps_json: row.get(29)?,
+                        report_design_json: row.get(30)?,
                     })
                 },
             )
@@ -2463,6 +2551,24 @@ fn decode_workspace(stored: &StoredProject) -> Result<ProjectWorkspace, String> 
                     None
                 }
             });
+    // As the origin: a damaged choice goes back to what Columnia chooses.
+    let explore_layout = stored
+        .explore_layout_json
+        .as_deref()
+        .and_then(|json| serde_json::from_str::<ExploreLayout>(json).ok())
+        .filter(|layout| crate::dataset::validate_explore_layout(layout).is_ok());
+    // Without them the project opens the same: the next task names the changes
+    // it cannot repeat, and the report is designed again.
+    let applied_steps = stored
+        .applied_steps_json
+        .as_deref()
+        .and_then(|json| serde_json::from_str(json).ok())
+        .unwrap_or_default();
+    let report_design = stored
+        .report_design_json
+        .as_deref()
+        .and_then(|json| serde_json::from_str::<ReportDesign>(json).ok())
+        .filter(|design| crate::dataset::validate_report_design(design).is_ok());
     Ok(ProjectWorkspace {
         quality_rules,
         recipe_draft,
@@ -2479,6 +2585,9 @@ fn decode_workspace(stored: &StoredProject) -> Result<ProjectWorkspace, String> 
         join_type,
         import_profile,
         explore_filters,
+        explore_layout,
+        applied_steps,
+        report_design,
         import_origin,
     })
 }
@@ -3701,6 +3810,87 @@ mod tests {
         assert!(store.list().unwrap().is_empty());
     }
 
+    #[test]
+    fn the_choices_of_the_person_survive_reopening_and_damaged_ones_are_dropped() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("data");
+        let store = ProjectStore::initialize(root.clone()).unwrap();
+        let (state, _) = active_state(directory.path(), &[1, 2], "input.csv");
+        let layout = serde_json::json!({
+            "categories": ["label"],
+            "metric": { "kind": "average", "column": "id" },
+            "expanded": ["label"],
+        });
+        let steps = serde_json::json!([
+            { "kind": "cleaning", "entryId": "rev-1", "undone": false, "decision": {
+                "accepted": [{ "change": "variants", "columns": ["label"] }],
+                "declined": ["impute"], "dateOrders": [], "normalizeColumnNames": false } },
+            { "kind": "recipe", "entryId": "rev-2", "undone": true },
+            { "kind": "other", "entryId": null, "undone": false, "label": "Se quitó 1 columna" },
+        ]);
+        let report = serde_json::json!({
+            "template": "summary", "metric": { "kind": "rows" }, "date": null, "categories": ["label"],
+            "otherMetrics": [], "tableColumns": ["label"], "title": "Cierre", "palette": "blue",
+        });
+        let chosen = ProjectWorkspace {
+            explore_layout: Some(serde_json::from_value(layout.clone()).unwrap()),
+            applied_steps: serde_json::from_value(steps.clone()).unwrap(),
+            report_design: Some(serde_json::from_value(report.clone()).unwrap()),
+            ..ProjectWorkspace::default()
+        };
+        let project = store
+            .save(&state, None, "Gráficos".to_owned(), chosen.clone())
+            .unwrap();
+        // Updating the project goes through another statement.
+        store
+            .save(
+                &state,
+                Some(project.id.clone()),
+                "Gráficos".to_owned(),
+                chosen,
+            )
+            .unwrap();
+        drop(store);
+
+        let reopened = ProjectStore::initialize(root).unwrap();
+        let versions = reopened.list_versions(&project.id).unwrap();
+        for restored in [false, true] {
+            if restored {
+                reopened
+                    .restore_version(&project.id, versions[0].id)
+                    .unwrap();
+            }
+            let opened = reopened
+                .open(&DatasetState::default(), project.id.clone())
+                .unwrap();
+            let json = serde_json::to_value(&opened.workspace).unwrap();
+            assert_eq!(json["exploreLayout"], layout, "restaurado: {restored}");
+            assert_eq!(json["appliedSteps"], steps, "restaurado: {restored}");
+            assert_eq!(json["reportDesign"], report, "restaurado: {restored}");
+        }
+
+        for damaged in [
+            "{not json",
+            r#"{"categories":["a","b","c","d","e","f","g"]}"#,
+        ] {
+            reopened
+                .connection()
+                .unwrap()
+                .execute(
+                    "UPDATE projects SET explore_layout_json = ?1, applied_steps_json = ?1,
+                         report_design_json = ?1 WHERE id = ?2",
+                    params![damaged, project.id],
+                )
+                .unwrap();
+            let opened = reopened
+                .open(&DatasetState::default(), project.id.clone())
+                .unwrap_or_else(|error| panic!("{damaged}: {error}"));
+            assert_eq!(opened.workspace.explore_layout, None, "{damaged}");
+            assert!(opened.workspace.applied_steps.is_empty(), "{damaged}");
+            assert_eq!(opened.workspace.report_design, None, "{damaged}");
+        }
+    }
+
     fn partial_import_origin() -> ImportOrigin {
         ImportOrigin {
             table: "dbo.Ventas".to_owned(),
@@ -4609,7 +4799,7 @@ mod tests {
     #[test]
     fn every_intermediate_catalog_version_migrates_and_still_opens() {
         // QA-46: v3, v4, v5, v12, v14 and v15 had no migration test; AUD-061: v16.
-        for version in [3_i64, 4, 5, 12, 14, 15, 16] {
+        for version in [3_i64, 4, 5, 12, 14, 15, 16, 17] {
             let directory = tempfile::tempdir().unwrap();
             let root = directory.path().join("data");
             let store = ProjectStore::initialize(root.clone()).unwrap();
@@ -4628,7 +4818,16 @@ mod tests {
                 .iter()
                 .map(|column| format!("ALTER TABLE projects DROP COLUMN {column};"))
                 .collect::<Vec<_>>();
-            downgrade.push("ALTER TABLE projects DROP COLUMN import_origin_json;".to_owned());
+            for column in [
+                "explore_layout_json",
+                "applied_steps_json",
+                "report_design_json",
+            ] {
+                downgrade.push(format!("ALTER TABLE projects DROP COLUMN {column};"));
+            }
+            if version < 17 {
+                downgrade.push("ALTER TABLE projects DROP COLUMN import_origin_json;".to_owned());
+            }
             if version < 16 {
                 downgrade.push("ALTER TABLE projects DROP COLUMN explore_filters_json;".to_owned());
             }
@@ -4990,6 +5189,9 @@ mod tests {
             join_type: Default::default(),
             import_profile: None,
             explore_filters: Vec::new(),
+            explore_layout: None,
+            applied_steps: Vec::new(),
+            report_design: None,
             import_origin: None,
         };
         assert!(store

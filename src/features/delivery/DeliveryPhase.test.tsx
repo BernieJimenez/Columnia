@@ -5,7 +5,7 @@ import { localeText } from "../../test/localeText";
 
 import * as bridge from "../../bridge";
 import type { DatabaseKind, DatasetPreview, ImportOrigin, QualityRule, RemoteExportPreflight, ReportDesign, SavedRecipe } from "../../bridge";
-import { DeliveryPhase } from "./DeliveryPhase";
+import { DeliveryPhase, type SavedReport } from "./DeliveryPhase";
 import {
   INITIAL_DELIVERY_CONTRACT,
   reduceDeliveryContract,
@@ -544,9 +544,51 @@ describe("señales de datos personales en Entregar", () => {
     expect(create).toHaveBeenCalledExactlyOnceWith(design);
     expect(openCopy).not.toHaveBeenCalled();
 
-    // Other data: the design no longer describes them.
+    // Other data: the engine says whether the design still fits them.
     view.rerender(phase(success, { ...dataset }));
-    expect(screen.getByRole("button", { name: "Diseñar el informe" })).toBeInTheDocument();
+    expect(screen.getByText("Comprobando tu informe con estos datos…")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Cambiar el diseño" })).toBeInTheDocument();
+  });
+
+  it("usa el informe de una tarea si encaja con los datos, y lo dice si no", async () => {
+    const design: ReportDesign = { template: "summary", metric: { kind: "sum", column: "total" }, date: "fecha", categories: ["estado"], otherMetrics: [], tableColumns: ["estado"], title: "Ventas del mes", palette: "blue" };
+    const fresh = { ...design, tableColumns: ["estado", "nueva"], title: null, palette: "green" as const };
+    let answer!: (preview: bridge.ReportPreview) => void;
+    const ask = vi.spyOn(bridge, "getReportPreview").mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const onSavedReportChange = vi.fn();
+    const onExport = vi.fn();
+    const phase = (savedReport: SavedReport) => (
+      <DeliveryPhase
+        dataset={dataset}
+        columnProfiles={[]}
+        contract={{ kind: "without_contract", confirmation: "confirmed", gate: { kind: "idle" } } as DeliveryContractState}
+        exportState={{ kind: "idle" }}
+        exportFormat="parquet"
+        savedReport={savedReport}
+        onSavedReportChange={onSavedReportChange}
+        onContractAction={vi.fn()}
+        onExport={onExport}
+        onCancelExport={vi.fn()}
+      />
+    );
+    const view = render(phase({ design, dataset: null }));
+    expect(screen.getByRole("radio", { name: "Power BI" })).toBeChecked();
+    // Exporting now would leave the report out without saying it.
+    const button = screen.getByRole("button", { name: "Exportar y abrir en Power BI" });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText("Para exportar, espera a que se compruebe tu informe.")).toBeInTheDocument();
+    expect(ask).toHaveBeenCalledExactlyOnceWith({ template: "summary", metric: design.metric, date: "fecha", categories: ["estado"] });
+    await act(async () => answer({ design: fresh, unavailable: null } as bridge.ReportPreview));
+    const checked = { dataset, design: { ...fresh, title: "Ventas del mes", palette: "blue" } };
+    expect(onSavedReportChange).toHaveBeenCalledExactlyOnceWith(checked);
+    view.rerender(phase(checked as SavedReport));
+    expect(screen.getByRole("button", { name: "Exportar y crear el informe" })).not.toHaveAttribute("aria-disabled");
+
+    cleanup();
+    ask.mockRejectedValueOnce(new Error("La columna 'total' no se puede usar en este gráfico."));
+    render(phase({ design, dataset: null }));
+    expect(await screen.findByText(/Tu informe guardado no encaja con estos datos: La columna 'total'/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Exportar y abrir en Power BI" })).not.toHaveAttribute("aria-disabled");
   });
 
   it("abre el diseñador con lo que enseñaba Gráficos, una sola vez", async () => {

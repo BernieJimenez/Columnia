@@ -9,7 +9,7 @@ Términos internos que aparecen en la documentación, el roadmap y el código.
 | Dataset activo | El conjunto de datos abierto en la sesión. Columnia trabaja sobre una copia: el archivo original nunca cambia. |
 | Proyecto | Dataset preparado, con su historial, receta y reglas, guardado en la carpeta de datos (ver [respaldar proyectos](../how-to/respaldar-proyectos.md)). |
 | Receta | Lista ordenada de transformaciones de Limpiar que se puede guardar y volver a aplicar a otro archivo con el mismo esquema. |
-| Tarea reutilizable | Receta, reglas de calidad y formato de entrega guardados juntos para repetir el mismo trabajo. |
+| Tarea reutilizable | Decisiones de limpieza, receta, reglas de calidad, formato de entrega e informe de Power BI guardados juntos para repetir el mismo trabajo con otro archivo. |
 | Reglas de calidad / contrato | Condiciones que la copia entregada debe cumplir (por ejemplo, ninguna fila sin importe). Entregar valida antes de exportar. |
 | Source-backed | Modo para CSV, TSV, TXT delimitado, JSON, Parquet y Excel (.xlsx, .xlsb) de 512 MiB o más: el dataset activo guarda solo el esquema y la primera página, y las operaciones leen desde disco el archivo de origen (Parquet) o una copia Parquet privada (los demás). En la interfaz se dice «se lee por bloques». |
 | Snapshot | Copia Parquet de un estado del dataset. El historial de Limpiar y cada versión de un proyecto guardan una. |

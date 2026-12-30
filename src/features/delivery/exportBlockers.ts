@@ -10,6 +10,8 @@ export interface ExportBlockerFlags {
   /** «Reemplazar» is chosen and its own confirmation is not ticked. */
   needsReplaceConfirmation?: boolean;
   exceedsExcel: boolean;
+  /** The saved report is being checked against the current data. */
+  checkingReport?: boolean;
 }
 
 function ruleList(numbers: readonly number[]): string {
@@ -29,6 +31,7 @@ export function exportBlockers(flags: ExportBlockerFlags): string[] {
     flags.needsUnvalidatedConfirmation && "confirma que exportas sin validar",
     flags.databaseNotReady && "analiza la compatibilidad con el destino",
     flags.needsReplaceConfirmation && "confirma que se borrará el contenido actual de la tabla",
+    flags.checkingReport && "espera a que se compruebe tu informe",
     flags.exceedsExcel && "elige otro formato: el archivo no cabe en Excel",
   ].filter((blocker): blocker is string => typeof blocker === "string");
 }

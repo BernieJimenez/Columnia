@@ -12,6 +12,22 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Añadido
 
+- Las tareas reutilizables repiten también la limpieza y el informe de Power BI.
+  Con otro archivo, Limpiar trae la propuesta marcada como la dejaste, incluido
+  lo que no quisiste, y Entregar trae el diseño del informe. Nada cambia hasta
+  pulsar «Aplicar». Un cambio que inventa o pierde valores solo viene marcado en
+  las columnas donde ya lo aceptaste, y una fecha dudosa se lee como la leíste.
+  La tarea guarda decisiones y nombres de columnas, nunca valores de tus datos.
+- La receta de una tarea es un cambio más de la propuesta: dice qué hace y se
+  aplica con el mismo botón, sin pasar por el editor. «Deshacer» quita la
+  limpieza y la receta a la vez.
+- Al guardar una tarea, Columnia dice qué cambios sueltos no se repetirán, como
+  quitar columnas a mano.
+- Gráficos recuerda la medida y los gráficos que elegiste al limpiar, al cambiar
+  de pantalla, al reabrir el proyecto y al cargar otro archivo con las mismas
+  columnas. Si una ya no está en los datos, quita solo esa y lo dice.
+- El diseño del informe se conserva al salir de Entregar y con el proyecto. Si
+  los datos cambian, Columnia comprueba que siga encajando y, si no, dice por qué.
 - Limpiar propone añadir la columna «Importe» cuando hay una cantidad y un precio
   pero ningún importe: así Gráficos y el informe miden dinero. Viene marcada si
   el nombre dice que el precio es de una unidad y sin marcar con «precio» a
@@ -523,6 +539,9 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Corregido
 
+- Entregar rechazaba las reglas de calidad que volvían de una tarea reutilizable o
+  de un proyecto («el operador solo aplica a column_compare») y no dejaba
+  exportar.
 - Los filtros del informe de Power BI ya no ofrecen «(En blanco)»: los gráficos
   dejan fuera esas filas, así que elegirlo los vaciaba. El gráfico sigue diciendo
   cuántas filas no tienen el dato.

@@ -208,8 +208,9 @@ mod export_io;
 #[path = "dataset/power_bi_report.rs"]
 mod power_bi_report;
 mod report_words;
-pub(crate) use explore::validate_explore_filters;
+pub(crate) use explore::{validate_explore_filters, validate_explore_layout};
 pub use explore::{ExploreFilter, ExploreLayout, ExplorePanel};
+pub(crate) use power_bi_report::validate_report_design;
 pub use power_bi_report::{PowerBiReport, ReportDesign, ReportPreview, ReportRequest};
 #[path = "dataset/snapshot_comparison.rs"]
 mod snapshot_comparison;

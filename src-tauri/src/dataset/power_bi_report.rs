@@ -265,6 +265,17 @@ impl ReportDesign {
     }
 }
 
+/// The limits of every design, whoever sends or stores it.
+pub(crate) fn validate_report_design(design: &ReportDesign) -> Result<(), String> {
+    if design.categories.len() > design.template.max_categories()
+        || design.other_metrics.len() > MAX_OTHER_METRICS
+        || design.table_columns.len() > MAX_TABLE_COLUMNS
+    {
+        return Err("El diseño del informe no es válido.".to_owned());
+    }
+    Ok(())
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportPreview {
@@ -3863,12 +3874,7 @@ fn project_files(
     let schema = plan
         .collect_schema()
         .map_err(|error| format!("No se pudo leer la copia exportada: {error}"))?;
-    if design.categories.len() > design.template.max_categories()
-        || design.other_metrics.len() > MAX_OTHER_METRICS
-        || design.table_columns.len() > MAX_TABLE_COLUMNS
-    {
-        return Err("El diseño del informe no es válido.".to_owned());
-    }
+    validate_report_design(design)?;
     for column in design.shown_columns(true, false) {
         if !schema.contains(column) {
             return Err(format!(

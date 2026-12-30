@@ -26,7 +26,8 @@ export type ChangeStatus =
   /** `changes` lists what a proposal applied, one line each, for its result screen. */
   /** `unchanged`: the dataset already met the plan, nothing was written (FUN-46). */
   /** `origin`: the change came from «Deshacer» or «Rehacer» of the history. */
-  | { kind: "applied"; message: string; changes?: string[]; unchanged?: boolean; origin?: "undo" | "redo" }
+  /** `versions`: how many versions of the history it wrote, when more than one. */
+  | { kind: "applied"; message: string; changes?: string[]; unchanged?: boolean; origin?: "undo" | "redo"; versions?: number }
   | { kind: "cancelled"; message: string }
   | { kind: "error"; message: string };
 

@@ -54,6 +54,21 @@ export function toggleChart(layout: ExploreLayout, shown: string[], column: stri
   return { ...layout, categories };
 }
 
+/** What of a layout chosen with other data these columns can still draw. */
+export function offeredLayout(layout: ExploreLayout, options: ExplorePanel["options"]): ExploreLayout {
+  const categories = layout.categories?.filter((column) => options.categories.includes(column));
+  const expanded = layout.expanded?.filter((column) => options.categories.includes(column));
+  const { metric, measure, date } = layout;
+  return {
+    // Without any of its charts, the choice says nothing: Columnia chooses again.
+    ...(categories && (categories.length > 0 || layout.categories?.length === 0) ? { categories } : {}),
+    ...(metric && (metric.kind === "rows" || options.measures.includes(metric.column)) ? { metric } : {}),
+    ...(measure !== undefined && options.measures.includes(measure) ? { measure } : {}),
+    ...(date !== undefined && options.dates.includes(date) ? { date } : {}),
+    ...(expanded && expanded.length > 0 ? { expanded } : {}),
+  };
+}
+
 /** «Ver todos» / «Ver menos» for one bar chart. */
 export function toggleExpanded(layout: ExploreLayout, column: string): ExploreLayout {
   const current = layout.expanded ?? [];

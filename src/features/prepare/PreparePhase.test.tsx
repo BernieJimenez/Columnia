@@ -1361,7 +1361,7 @@ describe("PreparePhase", () => {
       removeDuplicates: true,
       imputeMissing: false,
       castColumns: ["cantidad"],
-    });
+    }, expect.anything());
 
     cleanup();
     render(<PreparePhase

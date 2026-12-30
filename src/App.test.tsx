@@ -12,6 +12,7 @@ import type {
   HistoryState,
   ProjectSummary,
   RemoteExportPreflight,
+  ReportDesign,
   ReusableTask,
   ReusableTaskSummary,
   SavedRecipe,
@@ -271,7 +272,7 @@ async function prepareReusableTaskBeforeImport(task: ReusableTask, summary: Reus
   await screen.findByText("Configuración que se reutilizará");
   fireEvent.click(screen.getByRole("button", { name: "Usar en la próxima importación" }));
   expect(await screen.findByText(/La tarea “Cierre recurrente” se usará en la próxima importación/)).toBeInTheDocument();
-  expect(screen.getByText(/la receta quedará como borrador/)).toBeInTheDocument();
+  expect(screen.getByText(/Tus datos no cambian hasta que pulses «Aplicar»/)).toBeInTheDocument();
   await chooseFile("Elegir archivo");
 }
 
@@ -800,6 +801,84 @@ describe("App", () => {
     expect(screen.getByText(/id: no admite valores nulos/)).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Formato de exportación" })).toHaveValue("json");
     expect(screen.getByRole("combobox", { name: "Protección de datos personales" })).toHaveValue("mask");
+  });
+
+  it("una tarea trae marcada la limpieza, aplica con un clic y prepara su informe", async () => {
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+    vi.spyOn(bridge, "getAppInfo").mockResolvedValue({ name: "Columnia", version: "0.26.0", platform: "windows" });
+    const { task: base, summary } = reusableTaskFixture();
+    const design: ReportDesign = {
+      template: "summary", metric: { kind: "rows" }, date: null, categories: ["ciudad"], otherMetrics: [], tableColumns: [], title: "Cierre", palette: "blue",
+    };
+    const task: ReusableTask = {
+      ...base,
+      importProfile: { ...base.importProfile, schema: [{ name: "id", dataType: "Int64" }, { name: "ciudad", dataType: "String" }] },
+      outputFormat: "parquet",
+      privacyMode: "none",
+      cleaning: { accepted: [{ change: "duplicates", columns: [] }], declined: [], dateOrders: [], normalizeColumnNames: false, recipeFirst: false },
+      reportDesign: design,
+    };
+    const data: DatasetPreview = {
+      fileName: "enero.csv", fileSizeBytes: 32, rowCount: 3, columnCount: 2,
+      columns: [{ name: "id", dataType: "Int64" }, { name: "ciudad", dataType: "String" }], rows: [["1", "a"], ["1", "a"], ["2", "b"]],
+    };
+    vi.spyOn(bridge, "getDatasetProfile").mockResolvedValue({
+      rowCount: 3, duplicateRowCount: 1, nearDuplicateRowCount: 0, duplicatePercentage: 33, columns: [],
+    });
+    mockDatasetLoad(data);
+    const clean = { ...data, rowCount: 2, rows: [["1", "a"], ["2", "b"]] };
+    const corrections = vi.spyOn(bridge, "applySafeCorrections").mockResolvedValue({
+      dataset: clean, changedCellCount: 0, mergedCellCount: 0, removedRowCount: 1, renamedColumnCount: 0, typedColumnCount: 0,
+      nullifiedCellCount: 0, datedColumnCount: 0, imputedCellCount: 0,
+    } as unknown as Awaited<ReturnType<typeof bridge.applySafeCorrections>>);
+    const recipe = vi.spyOn(bridge, "applyTransformRecipe").mockResolvedValue({
+      dataset: { ...clean, columns: [{ name: "id_limpio", dataType: "Int64" }, { name: "ciudad", dataType: "String" }] },
+      changed: true, renamedColumnCount: 1, convertedColumnCount: 0, parsedDateColumnCount: 0, removedRowCount: 0, calculatedColumnCount: 0,
+      replacedCellCount: 0, droppedColumnCount: 0, splitColumnCount: 0, mergedColumnCount: 0, droppedSourceColumnCount: 0,
+      adjustedOutlierCellCount: 0, outlierRemovedRowCount: 0, outlierColumnCount: 0, groupCount: 0, aggregatedColumnCount: 0,
+      collapsedRowCount: 0, normalizedContactCellCount: 0, normalizedContactColumnCount: 0, extractedColumnCount: 0,
+    });
+    const preview = vi.spyOn(bridge, "getReportPreview").mockResolvedValue({ design, unavailable: null } as unknown as bridge.ReportPreview);
+
+    await prepareReusableTaskBeforeImport(task, summary);
+    expect(await screen.findByText("Marcado como en la tarea «Cierre recurrente».")).toBeInTheDocument();
+    expect(screen.getByLabelText("Quitar 1 fila duplicada")).toBeChecked();
+    expect(screen.getByLabelText("Aplicar la receta «Renombrar id»")).toBeChecked();
+    expect(corrections).not.toHaveBeenCalled();
+    expect(recipe).not.toHaveBeenCalled();
+    expect(preview).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar 3 cambios" }));
+    expect(await screen.findByRole("heading", { name: "Listo: cambios aplicados" })).toBeInTheDocument();
+    expect(corrections).toHaveBeenCalledOnce();
+    expect(recipe).toHaveBeenCalledOnce();
+
+    await switchPhase("Entregar");
+    expect(screen.getByRole("radio", { name: "Power BI" })).toBeChecked();
+    expect(await screen.findByRole("button", { name: "Cambiar el diseño" })).toBeInTheDocument();
+    expect(preview).toHaveBeenCalledExactlyOnceWith({ template: "summary", metric: { kind: "rows" }, categories: ["ciudad"] });
+
+    // A project keeps both, so a task saved after opening it repeats the same.
+    const saveProject = vi.spyOn(bridge, "saveProject").mockResolvedValue({
+      id: "p1", name: "enero", datasetFileName: "enero.csv", rowCount: 2, columnCount: 2, createdAt: "2026-12-30T10:00:00Z", updatedAt: "2026-12-30T10:00:00Z",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar proyecto" }));
+    await waitFor(() => expect(saveProject).toHaveBeenCalled());
+    expect(saveProject.mock.calls[0]).toContainEqual(expect.objectContaining({
+      reportDesign: design,
+      appliedSteps: [expect.objectContaining({ kind: "cleaning", undone: false }), expect.objectContaining({ kind: "recipe", undone: false })],
+    }));
+
+    // Saving again from here keeps the same decisions and the same report.
+    const save = vi.spyOn(bridge, "saveReusableTask").mockResolvedValue(summary);
+    await switchPhase("Cargar");
+    fireEvent.click(await screen.findByText("Reutilizar una tarea"));
+    fireEvent.change(await screen.findByLabelText("Guardar la configuración actual como tarea"), { target: { value: "Otra" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(null, expect.objectContaining({
+      name: "Otra", outputFormat: "parquet", reportDesign: design,
+      cleaning: expect.objectContaining({ accepted: [{ change: "trim", columns: [] }, { change: "duplicates", columns: [] }], recipeFirst: false }),
+    })));
   });
 
   it("detecta un esquema incompatible en el preflight y carga sin aplicar el perfil guardado", async () => {

@@ -1,4 +1,4 @@
-import type { ImportProfile, ImportProfileColumn, ImportProfileTypeChange } from "./dataset-contracts";
+import type { DateColumnPlan, ImportProfile, ImportProfileColumn, ImportProfileTypeChange, ReportDesign } from "./dataset-contracts";
 import type {
   RecipeCastTarget,
   RecipeDateFormat,
@@ -48,6 +48,52 @@ export interface ReusableTask {
   qualityRules: QualityRule[];
   outputFormat: ReusableTaskOutputFormat;
   privacyMode: ReusableTaskPrivacyMode;
+  /** What the person decided in the proposal of Limpiar; tasks saved before 2026-12-30 have none. */
+  cleaning?: TaskCleaning;
+  /** The Power BI report, only with Parquet; checked again against the data of each file. */
+  reportDesign?: ReportDesign;
+}
+
+/** A change Limpiar can propose. */
+export type CleaningChange =
+  | "sentinels" | "trim" | "variants" | "types" | "textNumbers" | "dates" | "duplicates" | "impute" | "amount";
+
+/** Decisions and names of columns only, never a value of the data. */
+export interface TaskCleaning {
+  accepted: AcceptedCleaningChange[];
+  /** Offered and left unchecked. */
+  declined: CleaningChange[];
+  dateOrders: DateColumnPlan[];
+  normalizeColumnNames: boolean;
+  /** The recipe ran before the first accepted change. */
+  recipeFirst: boolean;
+}
+
+/** What one «Aplicar» of the proposal decided. */
+export interface CleaningDecision {
+  accepted: AcceptedCleaningChange[];
+  declined: CleaningChange[];
+  dateOrders: DateColumnPlan[];
+  normalizeColumnNames: boolean;
+}
+
+export type AppliedStepKind =
+  | { kind: "cleaning"; decision: CleaningDecision }
+  | { kind: "recipe" }
+  /** A loose change, which a task cannot repeat. */
+  | { kind: "other"; label: string };
+
+/** A change of Limpiar and the version of the history it wrote. A project keeps them. */
+export type AppliedStep = AppliedStepKind & {
+  /** Null while the history keeps no versions. */
+  entryId: string | null;
+  undone: boolean;
+};
+
+interface AcceptedCleaningChange {
+  change: CleaningChange;
+  /** Empty for the changes that look at the whole file. */
+  columns: string[];
 }
 
 export interface ReusableTaskSummary {

@@ -54,37 +54,65 @@ pub enum QualityAggregate {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct QualityCondition {
     pub(super) column: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) operator: Option<QualityComparison>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) value: Option<String>,
 }
 
+/// What a rule does not use is left out: React reads a field that is there,
+/// even null, as written by the person, and refused every rule that came back
+/// from a task or a project.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct QualityRule {
     pub(super) column: String,
     pub(super) kind: QualityRuleKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) max_invalid: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) max_invalid_pct: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) max: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) values: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) reference_values: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) baseline: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) direction: Option<QualityMonotonicDirection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) expected: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) aggregate: Option<QualityAggregate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) tolerance_abs: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) tolerance_rel: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) threshold: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) pattern: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) dtype: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) columns: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) operator: Option<QualityComparison>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) min_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) max_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) when: Option<QualityCondition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) then: Option<Box<QualityRule>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) allow_additional: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) required_order: Option<Vec<String>>,
 }
 

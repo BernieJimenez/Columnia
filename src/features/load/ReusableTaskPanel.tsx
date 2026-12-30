@@ -4,6 +4,7 @@ import type { ReusableTask, ReusableTaskExceptionPolicy, ReusableTaskSchema } fr
 import { busyDescribedBy } from "../../busyReasons";
 import { createReusableTaskExceptionPolicy, exceptionPolicyMatchesSchema } from "./reusableTaskExceptions";
 import { plural } from "../../plural";
+import { taskCleaningParts, taskCleaningText } from "./taskText";
 import { useReusableTasks } from "./useReusableTasks";
 
 interface ReusableTaskPanelProps {
@@ -11,6 +12,8 @@ interface ReusableTaskPanelProps {
   blocked: boolean;
   schema: ReusableTaskSchema | null;
   draft: Omit<ReusableTask, "name"> | null;
+  /** Changes in the data that a task cannot repeat. */
+  unrepeatedChanges?: string[];
   onApply: (task: ReusableTask) => void;
   onPrepareImport?: (taskId: string, task: ReusableTask) => void;
   pendingTaskId?: string | null;
@@ -25,11 +28,23 @@ const PRIVACY_MODE_TEXT: Record<string, string> = {
   hash: "columnas personales seudonimizadas (hash con sal)",
 };
 
+/** What the current configuration would leave in a task. */
+function draftContents(draft: Pick<ReusableTask, "cleaning" | "recipe" | "reportDesign">): string {
+  const parts = [
+    ...taskCleaningParts(draft),
+    "las reglas",
+    "el formato de salida",
+    ...(draft.reportDesign ? ["el informe de Power BI"] : []),
+  ];
+  return `${parts.slice(0, -1).join(", ")} y ${parts.at(-1)}`;
+}
+
 export function ReusableTaskPanel({
   connected,
   blocked,
   schema,
   draft,
+  unrepeatedChanges = [],
   onApply,
   onPrepareImport = () => undefined,
   pendingTaskId = null,
@@ -318,8 +333,8 @@ export function ReusableTaskPanel({
                     </dd>
                   </div>
                   <div>
-                    <dt>Preparación</dt>
-                    <dd>{openedTask.recipe?.name ?? "Sin receta guardada"}</dd>
+                    <dt>Limpieza</dt>
+                    <dd>{taskCleaningText(openedTask)}</dd>
                   </div>
                   {exceptionPolicyDraft && (
                     <div>
@@ -332,7 +347,7 @@ export function ReusableTaskPanel({
                   <div>
                     <dt>Validación y salida</dt>
                     <dd>
-                      {openedTask.qualityRules.length} reglas · {openedTask.outputFormat.toUpperCase()} · {PRIVACY_MODE_TEXT[openedTask.privacyMode] ?? "protección desconocida"}
+                      {openedTask.qualityRules.length} reglas · {openedTask.outputFormat.toUpperCase()} · {PRIVACY_MODE_TEXT[openedTask.privacyMode] ?? "protección desconocida"}{openedTask.reportDesign && " · informe de Power BI"}
                     </dd>
                   </div>
                 </dl>
@@ -438,7 +453,7 @@ export function ReusableTaskPanel({
             {pendingTaskId && (
               <div className="notice notice--success reusable-task-panel__pending" role="status">
                 <span>
-                  La tarea “{pendingTaskName ?? reusableTasks.tasks.find((task) => task.id === pendingTaskId)?.name ?? "guardada"}” se usará en la próxima importación. Si el archivo tiene un esquema compatible, se aplicarán sus reglas y opciones de entrega; la receta quedará como borrador y no se ejecutará hasta que la apliques.
+                  La tarea “{pendingTaskName ?? reusableTasks.tasks.find((task) => task.id === pendingTaskId)?.name ?? "guardada"}” se usará en la próxima importación. Limpiar traerá sus cambios marcados y Entregar, sus reglas y su salida. Tus datos no cambian hasta que pulses «Aplicar».
                 </span>
                 <button type="button" className="inline-action" onClick={onClearPendingImport} disabled={blocked} aria-describedby={busyDescribedBy(blocked)}>
                   Quitar
@@ -474,9 +489,14 @@ export function ReusableTaskPanel({
               </div>
               <small id="reusable-task-name-help">
                 {draft
-                  ? "Se guardan las opciones de importación, preparación, calidad y salida."
+                  ? `Se guardan la lectura, ${draftContents(draft)}.`
                   : "Para guardar una tarea, carga antes un archivo."}
               </small>
+              {draft && unrepeatedChanges.length > 0 && (
+                <small>
+                  {unrepeatedChanges.length === 1 ? "Este cambio no se repetirá" : "Estos cambios no se repetirán"}: {unrepeatedChanges.map((change) => `«${change}»`).join(", ")}.
+                </small>
+              )}
             </form>
             )}
             {saveMessage && <p className="notice notice--success" role="status">{saveMessage}</p>}

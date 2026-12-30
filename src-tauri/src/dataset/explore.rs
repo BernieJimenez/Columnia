@@ -94,22 +94,45 @@ pub(crate) fn validate_explore_filters(filters: &[ExploreFilter]) -> Result<(), 
 }
 
 /// What the person chose in «Personalizar»; anything left out stays automatic.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExploreLayout {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     categories: Option<Vec<String>>,
     /// What the figures, bars and trend add up; without it, Columnia proposes.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     metric: Option<ReportMetric>,
     /// The column of the distribution while the metric counts rows.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     measure: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     date: Option<String>,
     /// Bar charts that show every value instead of the most frequent ones.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     expanded: Vec<String>,
+}
+
+/// Columns a saved layout may expand: far more than the charts of a panel.
+const MAX_EXPANDED_CHARTS: usize = 256;
+
+/// Bounds on the layout a project keeps. Whether its columns still exist is
+/// checked when the panel is computed.
+pub(crate) fn validate_explore_layout(layout: &ExploreLayout) -> Result<(), String> {
+    let categories = layout.categories.as_deref().unwrap_or_default();
+    let too_long = categories
+        .iter()
+        .chain(&layout.expanded)
+        .chain(layout.metric.iter().filter_map(ReportMetric::column))
+        .chain(&layout.measure)
+        .chain(&layout.date)
+        .any(|column| column.chars().count() > MAX_FILTER_TEXT_CHARS);
+    if categories.len() > MAX_CATEGORY_CHARTS
+        || layout.expanded.len() > MAX_EXPANDED_CHARTS
+        || too_long
+    {
+        return Err("La elección de Gráficos no es válida.".to_owned());
+    }
+    Ok(())
 }
 
 /// The columns each kind of chart accepts, for «Personalizar».

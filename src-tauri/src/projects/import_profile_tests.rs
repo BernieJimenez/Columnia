@@ -39,6 +39,9 @@ fn test_workspace(import_profile: Option<ImportProfile>) -> ProjectWorkspace {
         join_type: None,
         import_profile,
         explore_filters: Vec::new(),
+        explore_layout: None,
+        applied_steps: Vec::new(),
+        report_design: None,
         import_origin: None,
     }
 }

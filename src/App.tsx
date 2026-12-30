@@ -122,6 +122,8 @@ import {
   type ReusableTaskOutputFormat,
   type ReusableTaskSchema,
   type SavedRecipe,
+  type TaskCleaning,
+  type ExploreLayout,
   type SampleDatasetDescriptor,
   type SpreadsheetHeaderMode,
 } from "./bridge";
@@ -131,6 +133,9 @@ import {
 } from "./features/settings/performanceModel";
 import { errorMessage } from "./bridge/errors";
 import { useTopbarHeight } from "./useTopbarHeight";
+import type { SavedReport } from "./features/delivery/DeliveryPhase";
+import type { TaskPlan } from "./features/prepare/taskPlan";
+import { taskCleaningText } from "./features/load/taskText";
 import { useLatest } from "./useLatest";
 
 type HistoryEntryRef = HistoryState["entries"][number];
@@ -139,6 +144,7 @@ type HistoryEntryRef = HistoryState["entries"][number];
 interface CombinationContext {
   recipeDraft: SavedRecipe | null;
   exceptionPolicy: ReusableTaskExceptionPolicy | null;
+  activeTask: ActiveTask | null;
   importProfile: ImportProfile | null;
   importOrigin: ImportOrigin | null;
   delivery: Parameters<ReturnType<typeof useDeliveryController>["applySettings"]>[0];
@@ -170,6 +176,13 @@ type AppStatus =
 interface QueuedReusableTask {
   id: string;
   task: ReusableTask;
+}
+
+/** The task being repeated on the open file. Nothing of it runs without a click. */
+interface ActiveTask {
+  name: string;
+  cleaning: TaskCleaning | null;
+  hasRecipe: boolean;
 }
 
 interface ReusableTaskApplicationReview {
@@ -327,6 +340,9 @@ export function App() {
   const [sampleDatasets, setSampleDatasets] = useState<SampleDatasetDescriptor[]>([]);
   const [recipeDraft, setRecipeDraft] = useState<SavedRecipe | null>(null);
   const [activeExceptionPolicy, setActiveExceptionPolicy] = useState<ReusableTaskExceptionPolicy | null>(null);
+  const [activeTask, setActiveTask] = useState<ActiveTask | null>(null);
+  // The Power BI report, chosen in Entregar or brought by a task.
+  const [savedReport, setSavedReport] = useState<SavedReport | null>(null);
   const [datasetRevision, setDatasetRevision] = useState(0);
   // FUN-09: the dataset changed since it was loaded, opened or saved.
   const [changedSinceSave, setChangedSinceSave] = useState(false);
@@ -339,6 +355,8 @@ export function App() {
   const [recipeSession, setRecipeSession] = useState(0);
   // UX-09: the Explorar filters of this data revision, saved with the project.
   const [exploreFilters, setExploreFilters] = useState<{ revision: number; filters: ExploreFilter[] }>({ revision: 0, filters: [] });
+  // What Gráficos measures and compares: it outlives a change of phase and of the data.
+  const [exploreLayout, setExploreLayout] = useState<ExploreLayout>({});
   const [exploreSession, setExploreSession] = useState(0);
   // What Gráficos showed when the person asked for its report, until Entregar opens it.
   const [reportSeed, setReportSeed] = useState<Omit<ReportRequest, "template"> | null>(null);
@@ -476,6 +494,8 @@ export function App() {
     loadInspection.kind === "resource_preflight" ||
     loadInspection.kind === "schema_mismatch" ||
     selectionFinalizing;
+  // The report reads a Parquet copy: with another format there is none to keep.
+  const parquetReport = delivery.exportFormat === "parquet" ? savedReport?.design : undefined;
   const projects = useProjectsController({
     connected: isTauriRuntime(),
     blocked: coreOperationBusy || loadSelectionBusy,
@@ -493,6 +513,9 @@ export function App() {
       exploreFilters: exploreFilters.revision === datasetRevision && exploreFilters.filters.length > 0
         ? exploreFilters.filters
         : undefined,
+      exploreLayout: Object.keys(exploreLayout).length > 0 ? exploreLayout : undefined,
+      appliedSteps: prepare.steps.length > 0 ? prepare.steps : undefined,
+      reportDesign: parquetReport,
     },
     // Changes made while it was saving are still pending.
     onSaved: (revision) => {
@@ -536,12 +559,16 @@ export function App() {
       setImportOrigin(workspace.importOrigin ?? null);
       review.restoreWorkspace(workspace, dataset.columns, profile);
       prepare.resetChangeStatus();
+      prepare.restoreSteps(workspace.appliedSteps);
       await prepare.refreshHistory();
       delivery.applySettings(workspace);
       await clearDatasetComparison().catch(() => undefined);
       setRecipeDraft(workspace.recipeDraft);
       setActiveExceptionPolicy(null);
+      setActiveTask(null);
+      setSavedReport(workspace.reportDesign ? { design: workspace.reportDesign, dataset: null } : null);
       setRecipeSession((current) => current + 1);
+      setExploreLayout(workspace.exploreLayout ?? {});
       setExploreFilters({ revision: datasetRevisionRef.current, filters: workspace.exploreFilters ?? [] });
       setExploreSession((current) => current + 1);
       setActivePhase(openingPhase(workspace.activePhase));
@@ -558,6 +585,7 @@ export function App() {
   const combinationContextRef = useLatest<CombinationContext>({
     recipeDraft,
     exceptionPolicy: activeExceptionPolicy,
+    activeTask,
     importProfile: activeImportProfile,
     importOrigin,
     delivery: delivery.workspace,
@@ -577,6 +605,7 @@ export function App() {
     delivery.resetContract();
     setRecipeDraft(null);
     setActiveExceptionPolicy(null);
+    setActiveTask(null);
     setRecipeSession((current) => current + 1);
   }
 
@@ -587,6 +616,7 @@ export function App() {
       setRecipeSession((current) => current + 1);
     }
     if (latest.exceptionPolicy === null) setActiveExceptionPolicy(saved.exceptionPolicy);
+    if (latest.activeTask === null) setActiveTask(saved.activeTask);
     if (latest.importProfile === null) setActiveImportProfile(saved.importProfile);
     if (latest.importOrigin === null) setImportOrigin(saved.importOrigin);
     if ((latest.delivery.qualityRules?.length ?? 0) === 0) delivery.applySettings(saved.delivery);
@@ -853,6 +883,11 @@ export function App() {
         ? delimitedConventions.numberConvention
         : null);
       if (!isCurrentRequest()) return;
+      // The same columns, such as the next month of the same file, keep the
+      // choice of charts; any other file starts with what Columnia proposes.
+      const sameColumns = activeImportProfile?.schema.length === dataset.columns.length
+        && activeImportProfile.schema.every((column, index) => column.name === dataset.columns[index]?.name);
+      if (!sameColumns) setExploreLayout({});
       setActiveImportProfile(createImportProfile(
         source,
         dataset,
@@ -888,6 +923,8 @@ export function App() {
       delivery.resetContract();
       setRecipeDraft(null);
       setActiveExceptionPolicy(null);
+      setActiveTask(null);
+      setSavedReport(null);
       setRecipeSession((current) => current + 1);
       setLoadInspection({ kind: "idle" });
       review.invalidateProfile();
@@ -896,6 +933,7 @@ export function App() {
       await clearDatasetComparison().catch(() => undefined);
       if (loadRequestRef.current !== requestId) return;
       prepare.resetChangeStatus();
+      prepare.restoreSteps();
       await prepare.refreshHistory();
       if (loadRequestRef.current !== requestId) return;
       review.setReviewTab("diagnosis");
@@ -1335,7 +1373,13 @@ export function App() {
         qualityRules: delivery.qualityRules,
         outputFormat: reusableOutputFormat(delivery.exportFormat),
         privacyMode: delivery.privacyMode,
+        ...(prepare.cleaning ? { cleaning: prepare.cleaning } : {}),
+        ...(parquetReport ? { reportDesign: parquetReport } : {}),
       }
+    : null;
+  const pendingRecipe = activeTask?.hasRecipe && !prepare.recipeApplied ? recipeDraft : null;
+  const taskPlan: TaskPlan | null = activeTask && (activeTask.cleaning || pendingRecipe)
+    ? { name: activeTask.name, cleaning: activeTask.cleaning, recipe: pendingRecipe }
     : null;
   const operationBusy = coreOperationBusy || loadSelectionBusy || projects.isBusy;
   operationBusyRef.current = operationBusy;
@@ -1408,6 +1452,9 @@ export function App() {
     if (!preserveActiveImportProfile) setActiveImportProfile(task.importProfile);
     setRecipeDraft(task.recipe);
     setActiveExceptionPolicy(task.exceptionPolicy ?? null);
+    setActiveTask({ name: task.name, cleaning: task.cleaning ?? null, hasRecipe: task.recipe !== null });
+    // Its columns may not exist until the cleaning runs: Entregar checks it then.
+    setSavedReport(task.reportDesign ? { design: task.reportDesign, dataset: null } : null);
     delivery.applySettings({
       qualityRules: task.qualityRules,
       exportFormat: task.outputFormat,
@@ -1416,7 +1463,6 @@ export function App() {
     setRecipeSession((current) => current + 1);
     setCompletedPhaseRevisions({ load: datasetRevisionRef.current });
     setActivePhase("prepare");
-    if (task.recipe) setRequestedTool("transform");
   }
 
   function handleRecipeDraftChange(draft: SavedRecipe) {
@@ -1673,6 +1719,7 @@ export function App() {
                       blocked={operationBusy}
                       schema={reusableTaskSchema}
                       draft={reusableTaskDraft}
+                      unrepeatedChanges={prepare.unrepeatedChanges}
                       onApply={applyReusableTask}
                       onPrepareImport={prepareReusableTaskImport}
                       pendingTaskId={queuedReusableTask?.id ?? null}
@@ -1852,6 +1899,7 @@ export function App() {
                 comparison={review.comparison}
                 onRetryProfile={() => void review.analyzeQuality()}
                 onContinue={() => goToStep("deliver")}
+                task={taskPlan}
               />
             )}
 
@@ -1863,6 +1911,8 @@ export function App() {
                 profileReady={profileStatus.kind === "ready"}
                 initialFilters={exploreFilters.revision === datasetRevision ? exploreFilters.filters : undefined}
                 onFiltersChange={changeExploreFilters}
+                initialLayout={exploreLayout}
+                onLayoutChange={setExploreLayout}
                 onGoToPrepare={() => setActivePhase("prepare")}
                 onCreateReport={(seed) => {
                   setReportSeed(seed);
@@ -1876,6 +1926,8 @@ export function App() {
                 dataset={readyDataset.dataset}
                 reportSeed={reportSeed}
                 onReportSeedUsed={() => setReportSeed(null)}
+                savedReport={savedReport}
+                onSavedReportChange={setSavedReport}
                 onReviewPreparation={() => setActivePhase("prepare")}
                 personalDataColumns={personalDataColumnNames(
                   profileStatus.kind === "ready" ? profileStatus.profile.columns : null,
@@ -1992,8 +2044,8 @@ export function App() {
           <div className="sheet-import-summary">
             <dl>
               <div>
-                <dt>Preparación</dt>
-                <dd>{reusableTaskApplicationReview.task.recipe?.name ?? "Sin receta"}</dd>
+                <dt>Limpieza</dt>
+                <dd>{taskCleaningText(reusableTaskApplicationReview.task)}</dd>
               </div>
               <div>
                 <dt>Reglas de calidad</dt>

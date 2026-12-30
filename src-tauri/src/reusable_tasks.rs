@@ -14,9 +14,10 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use crate::dataset::{
-    validate_import_exception_policy, validate_import_profile, validate_reusable_quality_rules,
-    validate_reusable_recipe, ImportExceptionPolicy, ImportProfile, ImportProfileColumn,
-    ImportProfileTypeChange, QualityRule, StoredTransformRecipe, OPERATION_CANCELLED_MESSAGE,
+    validate_import_exception_policy, validate_import_profile, validate_report_design,
+    validate_reusable_quality_rules, validate_reusable_recipe, DateColumnPlan,
+    ImportExceptionPolicy, ImportProfile, ImportProfileColumn, ImportProfileTypeChange,
+    QualityRule, ReportDesign, StoredTransformRecipe, OPERATION_CANCELLED_MESSAGE,
 };
 
 const TASK_SCHEMA_VERSION: i64 = 1;
@@ -39,6 +40,88 @@ pub struct ReusableTask {
     pub quality_rules: Vec<QualityRule>,
     pub output_format: String,
     pub privacy_mode: String,
+    /// What the person decided in the proposal of Limpiar. Tasks saved before
+    /// 2026-12-30 have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleaning: Option<TaskCleaning>,
+    /// The Power BI report designed for the output, checked again against the
+    /// data of each file before it is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_design: Option<ReportDesign>,
+}
+
+/// The decisions of the person on each change Limpiar proposed: names of
+/// columns only, never a value of the data. Another file gets its own proposal
+/// and these decisions check or uncheck it; nothing is applied by itself.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskCleaning {
+    pub accepted: Vec<AcceptedCleaningChange>,
+    /// Offered and left unchecked.
+    pub declined: Vec<CleaningChange>,
+    pub date_orders: Vec<DateColumnPlan>,
+    pub normalize_column_names: bool,
+    /// The recipe ran before the first accepted change.
+    pub recipe_first: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AcceptedCleaningChange {
+    pub change: CleaningChange,
+    /// Empty for the changes that look at the whole file.
+    pub columns: Vec<String>,
+}
+
+/// What a change of Limpiar did, tied to the version of the history it wrote.
+/// A project keeps them, so a task saved after opening it again repeats the
+/// same cleaning. Like the task, it never holds a value of the data.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum AppliedStep {
+    Cleaning {
+        entry_id: Option<String>,
+        undone: bool,
+        decision: CleaningDecision,
+    },
+    Recipe {
+        entry_id: Option<String>,
+        undone: bool,
+    },
+    /// A loose change, which a task cannot repeat.
+    Other {
+        entry_id: Option<String>,
+        undone: bool,
+        label: String,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CleaningDecision {
+    pub accepted: Vec<AcceptedCleaningChange>,
+    pub declined: Vec<CleaningChange>,
+    pub date_orders: Vec<DateColumnPlan>,
+    pub normalize_column_names: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CleaningChange {
+    Sentinels,
+    Trim,
+    Variants,
+    Types,
+    TextNumbers,
+    Dates,
+    Duplicates,
+    Impute,
+    Amount,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -342,12 +425,38 @@ fn validate_reusable_task(mut task: ReusableTask) -> Result<ReusableTask, String
     if !matches!(task.privacy_mode.as_str(), "none" | "mask" | "hash") {
         return Err("La protección de datos de la tarea no es válida.".to_owned());
     }
+    if let Some(cleaning) = task.cleaning.as_ref() {
+        validate_task_cleaning(cleaning)?;
+    }
+    if let Some(design) = task.report_design.as_ref() {
+        if task.output_format != "parquet" {
+            return Err(
+                "El informe de Power BI de la tarea necesita el formato Parquet.".to_owned(),
+            );
+        }
+        validate_report_design(design)?;
+    }
     let encoded =
         serde_json::to_vec(&task).map_err(|_| "No se pudo validar la tarea local.".to_owned())?;
     if encoded.len() > MAX_TASK_DOCUMENT_BYTES {
         return Err("La tarea reutilizable supera el límite de 2 MiB.".to_owned());
     }
     Ok(task)
+}
+
+/// Each change is decided once: a repeated or contradictory one has no meaning.
+fn validate_task_cleaning(cleaning: &TaskCleaning) -> Result<(), String> {
+    let mut decided = HashSet::new();
+    let once = cleaning
+        .accepted
+        .iter()
+        .map(|accepted| accepted.change)
+        .chain(cleaning.declined.iter().copied())
+        .all(|change| decided.insert(change));
+    if !once {
+        return Err("La limpieza guardada en la tarea no es válida.".to_owned());
+    }
+    Ok(())
 }
 
 fn compare_schema(
@@ -583,7 +692,114 @@ mod tests {
             quality_rules: Vec::new(),
             output_format: "csv".to_owned(),
             privacy_mode: "mask".to_owned(),
+            cleaning: None,
+            report_design: None,
         }
+    }
+
+    fn task_with_cleaning_and_report() -> ReusableTask {
+        let mut task = task();
+        task.output_format = "parquet".to_owned();
+        task.cleaning = Some(
+            serde_json::from_value(json!({
+                "accepted": [
+                    { "change": "trim", "columns": [] },
+                    { "change": "variants", "columns": ["ciudad"] },
+                ],
+                "declined": ["impute"],
+                "dateOrders": [{ "column": "fecha", "order": "dmy" }],
+                "normalizeColumnNames": false,
+                "recipeFirst": true,
+            }))
+            .unwrap(),
+        );
+        task.report_design = Some(
+            serde_json::from_value(json!({
+                "template": "summary",
+                "metric": { "kind": "sum", "column": "amount" },
+                "date": null,
+                "categories": ["ciudad"],
+                "otherMetrics": [],
+                "tableColumns": ["id", "amount"],
+                "title": "Ventas del mes",
+                "palette": "blue",
+            }))
+            .unwrap(),
+        );
+        task
+    }
+
+    #[test]
+    fn a_task_keeps_the_decisions_of_the_cleaning_and_the_report() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = TaskStore::initialize(directory.path().join("data")).unwrap();
+        let task = task_with_cleaning_and_report();
+        let saved = store.save(None, task.clone()).unwrap();
+        assert_eq!(store.open(saved.id).unwrap(), task);
+    }
+
+    #[test]
+    fn the_rules_of_a_task_come_back_as_they_were_sent() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = TaskStore::initialize(directory.path().join("data")).unwrap();
+        let sent = json!([
+            { "column": "id", "kind": "not_null", "maxInvalid": 0 },
+            { "column": "id", "kind": "conditional",
+              "when": { "column": "amount", "operator": "gt", "value": "1" },
+              "then": { "column": "id", "kind": "unique" } },
+        ]);
+        let mut task = task();
+        task.quality_rules = serde_json::from_value(sent.clone()).unwrap();
+        let saved = store.save(None, task).unwrap();
+        let opened = serde_json::to_value(store.open(saved.id).unwrap()).unwrap();
+        assert_eq!(opened["qualityRules"], sent);
+
+        // Tasks saved before had every empty field as null.
+        let old = json!({ "column": "id", "kind": "not_null", "maxInvalid": 0, "operator": null });
+        let rule: QualityRule = serde_json::from_value(old).unwrap();
+        assert_eq!(serde_json::to_value(rule).unwrap(), sent[0]);
+    }
+
+    #[test]
+    fn a_task_saved_without_cleaning_or_report_still_opens_and_lists() {
+        // One document that does not open would hide the whole catalog.
+        let directory = tempfile::tempdir().unwrap();
+        let store = TaskStore::initialize(directory.path().join("data")).unwrap();
+        let saved = store.save(None, task()).unwrap();
+        let stored: String = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT document_json FROM reusable_tasks WHERE id = ?1",
+                params![saved.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!stored.contains("cleaning") && !stored.contains("reportDesign"));
+        let opened = store.open(saved.id).unwrap();
+        assert_eq!((opened.cleaning, opened.report_design), (None, None));
+        assert_eq!(store.list_with_cancel(|| false).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_cleaning_of_a_task_holds_no_values_and_no_contradictions() {
+        let encoded = serde_json::to_value(task_with_cleaning_and_report()).unwrap();
+        let mut with_value = encoded.clone();
+        with_value["cleaning"]["accepted"][1]["replacements"] = json!([{ "from": "a", "to": "b" }]);
+        assert!(serde_json::from_value::<ReusableTask>(with_value).is_err());
+
+        let mut twice = task_with_cleaning_and_report();
+        twice
+            .cleaning
+            .as_mut()
+            .unwrap()
+            .declined
+            .push(CleaningChange::Trim);
+        assert!(validate_reusable_task(twice).is_err());
+
+        let mut without_copy = task_with_cleaning_and_report();
+        without_copy.output_format = "csv".to_owned();
+        assert!(validate_reusable_task(without_copy).is_err());
     }
 
     fn task_with_conversion_policy() -> ReusableTask {

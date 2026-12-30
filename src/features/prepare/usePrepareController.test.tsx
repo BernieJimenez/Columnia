@@ -93,12 +93,22 @@ function ControllerHarness({
       findReplace: null, keepColumns: null, splitColumn: null, mergeColumns: null,
       outlierTreatments: [], groupSummary: null, contactNormalizations: [], textExtractions: [],
     })}>Receta</button>
-    <button type="button" onClick={controller.undoChange}>Deshacer controlador</button>
+    <button type="button" onClick={() => void controller.undoChange()}>Deshacer controlador</button>
+    <button type="button" onClick={() => void controller.undoChange(2)}>Deshacer los dos</button>
+    <button type="button" onClick={() => controller.applyRecommendedCorrections({
+      trimText: true, normalizeSentinels: false, normalizeColumnNames: false, removeDuplicates: false,
+    }, { declined: ["impute"], recipe: { version: 2, name: "Cierre", savedAt: "2026-12-30T10:00:00Z", recipe: {
+      renames: [{ from: "nombre", to: "cliente" }], casts: [], dateParses: [], filters: [], calculatedColumn: null,
+      findReplace: null, keepColumns: null, splitColumn: null, mergeColumns: null,
+      outlierTreatments: [], groupSummary: null, contactNormalizations: [], textExtractions: [],
+    } } })}>Repetir tarea</button>
+    <span data-testid="task-cleaning">{JSON.stringify({ cleaning: controller.cleaning, recipe: controller.recipeApplied, unrepeated: controller.unrepeatedChanges })}</span>
     <button type="button" onClick={controller.redoChange}>Rehacer controlador</button>
     <button type="button" onClick={controller.cancelCurrent}>Cancelar preparación</button>
     <button type="button" onClick={controller.resetChangeStatus}>Limpiar estado</button>
     <span data-testid="change-unchanged">{controller.changeStatus.kind === "applied" ? String(controller.changeStatus.unchanged ?? false) : ""}</span>
     <output data-testid="change-status">{controller.changeStatus.kind === "applied" || controller.changeStatus.kind === "cancelled" ? controller.changeStatus.message : controller.changeStatus.kind}</output>
+    {controller.changeStatus.kind === "error" && <p>{controller.changeStatus.message}</p>}
     <span data-testid="cancel-requested">
       {controller.changeStatus.kind === "working" && controller.changeStatus.cancelRequested ? "sí" : "no"}
     </span>
@@ -108,6 +118,79 @@ function ControllerHarness({
 }
 
 describe("usePrepareController", () => {
+  describe("repetir una tarea", () => {
+    const cleaned = { ...dataset, fileName: "limpio.csv" };
+    const final = { ...dataset, fileName: "final.csv" };
+    const twoSteps = {
+      ...history, currentIndex: 2, entryCount: 3, entries: [
+        { id: "v0", index: 0, label: "Dataset original", isCurrent: false },
+        { id: "v1", index: 1, label: "Correcciones", isCurrent: false },
+        { id: "v2", index: 2, label: "Receta", isCurrent: true },
+      ],
+    };
+    const corrections = {
+      dataset: cleaned, changedCellCount: 2, mergedCellCount: 0, removedRowCount: 0, renamedColumnCount: 0, typedColumnCount: 0,
+      nullifiedCellCount: 0, datedColumnCount: 0, imputedCellCount: 0,
+    } as unknown as Awaited<ReturnType<typeof bridge.applySafeCorrections>>;
+    const state = () => JSON.parse(screen.getByTestId("task-cleaning").textContent ?? "{}") as Record<string, unknown>;
+
+    it("aplica limpieza y receta con un clic, publica una vez y se deshacen juntas", async () => {
+      vi.spyOn(bridge, "applySafeCorrections").mockResolvedValue(corrections);
+      const recipe = vi.spyOn(bridge, "applyTransformRecipe").mockResolvedValue({
+        dataset: final, changed: true, renamedColumnCount: 1, convertedColumnCount: 0, parsedDateColumnCount: 0, removedRowCount: 0, calculatedColumnCount: 0,
+        replacedCellCount: 0, droppedColumnCount: 0, splitColumnCount: 0, mergedColumnCount: 0, droppedSourceColumnCount: 0,
+        adjustedOutlierCellCount: 0, outlierRemovedRowCount: 0, outlierColumnCount: 0, groupCount: 0, aggregatedColumnCount: 0,
+        collapsedRowCount: 0, normalizedContactCellCount: 0, normalizedContactColumnCount: 0, extractedColumnCount: 0,
+      });
+      vi.spyOn(bridge, "getHistoryState").mockResolvedValue(twoSteps);
+      const onDatasetChanged = vi.fn();
+      render(<ControllerHarness onDatasetChanged={onDatasetChanged} onProfileInvalidated={vi.fn()} onDeliveryInvalidated={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Repetir tarea" }));
+      await waitFor(() => expect(state().recipe).toBe(true));
+      expect(recipe).toHaveBeenCalledOnce();
+      expect(onDatasetChanged).toHaveBeenCalledExactlyOnceWith(final);
+      expect(state()).toEqual({
+        cleaning: { accepted: [{ change: "trim", columns: [] }], declined: ["impute"], dateOrders: [], normalizeColumnNames: false, recipeFirst: false },
+        recipe: true,
+        unrepeated: [],
+      });
+
+      const undone = (currentIndex: number) => ({
+        dataset, message: "Deshecho", history: {
+          ...twoSteps, currentIndex, canUndo: currentIndex > 0,
+          entries: twoSteps.entries.map((entry) => ({ ...entry, isCurrent: entry.index === currentIndex })),
+        },
+      });
+      const undo = vi.spyOn(bridge, "undoLastChange").mockResolvedValueOnce(undone(1)).mockResolvedValueOnce(undone(0));
+      fireEvent.click(screen.getByRole("button", { name: "Deshacer los dos" }));
+      await waitFor(() => expect(state().recipe).toBe(false));
+      expect(undo).toHaveBeenCalledTimes(2);
+      expect(state().cleaning).toBeNull();
+      expect(screen.getByTestId("change-status")).toHaveTextContent("Se deshicieron la limpieza y la receta.");
+    });
+
+    it("si la receta falla, conserva la limpieza y lo dice", async () => {
+      vi.spyOn(bridge, "applySafeCorrections").mockResolvedValue({ ...corrections, dataset: { ...cleaned, columns: [{ name: "otra", dataType: "String" }] } });
+      const recipe = vi.spyOn(bridge, "applyTransformRecipe");
+      vi.spyOn(bridge, "getHistoryState").mockResolvedValue(history);
+      const onDatasetChanged = vi.fn();
+      render(<ControllerHarness onDatasetChanged={onDatasetChanged} onProfileInvalidated={vi.fn()} onDeliveryInvalidated={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Repetir tarea" }));
+      expect(await screen.findByText(/Los demás cambios se aplicaron, pero la receta no: La receta «Cierre» no encaja con este archivo: falta la columna «nombre»/)).toBeInTheDocument();
+      expect(recipe).not.toHaveBeenCalled();
+      expect(onDatasetChanged).toHaveBeenCalledOnce();
+      expect(state()).toMatchObject({ recipe: false, cleaning: { accepted: [{ change: "trim" }] } });
+    });
+
+    it("nombra los cambios sueltos que no se repetirán", async () => {
+      vi.spyOn(bridge, "removeDuplicates").mockResolvedValue({ dataset, affectedRowCount: 1 });
+      vi.spyOn(bridge, "getHistoryState").mockResolvedValue(history);
+      render(<ControllerHarness onDatasetChanged={vi.fn()} onProfileInvalidated={vi.fn()} onDeliveryInvalidated={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Duplicar" }));
+      await waitFor(() => expect(state()).toEqual({ cleaning: null, recipe: false, unrepeated: ["Eliminar duplicados"] }));
+    });
+  });
+
   it("envía la política de conversión junto con la receta", async () => {
     const exceptionPolicy: ReusableTaskExceptionPolicy = {
       version: 1,

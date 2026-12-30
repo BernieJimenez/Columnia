@@ -15,11 +15,13 @@ function typeIcon(dataType: string): IconName {
  * How the data will look with the checked changes: real rows the engine
  * simulated with the chain «Aplicar» runs. A few examples, and it says so.
  */
-export function CleanedPreview({ sample, updating }: {
+export function CleanedPreview({ sample, updating, withoutRecipe = false }: {
   /** null while the first simulation runs: the panel keeps its place. */
   sample: CorrectionSample | null;
   /** The table still shows the previous selection. */
   updating: boolean;
+  /** A recipe will run too, and the engine does not simulate it. */
+  withoutRecipe?: boolean;
 }) {
   const changes = sample?.rows.some((row) => row.after.some((value, index) => value !== (row.before[index] ?? null))) ?? false;
   return (
@@ -28,7 +30,7 @@ export function CleanedPreview({ sample, updating }: {
         <h3 id="cleaned-preview-title">Así quedarán tus datos</h3>
         <p>
           {sample
-            ? <>{changes && <><span className="cleaned-preview__key" aria-hidden="true" />Celdas que cambian · </>}{plural(sample.rows.length, "fila de ejemplo", "filas de ejemplo")}</>
+            ? <>{changes && <><span className="cleaned-preview__key" aria-hidden="true" />Celdas que cambian · </>}{plural(sample.rows.length, "fila de ejemplo", "filas de ejemplo")}{withoutRecipe && " · sin la receta"}</>
             : "Calculando el resultado…"}
         </p>
       </header>

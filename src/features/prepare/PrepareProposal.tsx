@@ -15,6 +15,9 @@ import {
   defaultProposalSelection,
   hasAmbiguousDates,
   resolvedDateColumns,
+  savedChangesLeft,
+  savedDateOrder,
+  savedProposalSelection,
   datesItemTitle,
   imputationExamples,
   proposalItemTitle,
@@ -26,6 +29,7 @@ import {
   type ProposalItemId,
   type ProposalSelection,
 } from "./proposalModel";
+import { recipeSummary, type ProposalDecisions, type TaskPlan } from "./taskPlan";
 
 export interface ProposalResult {
   before: DatasetProfile;
@@ -46,7 +50,7 @@ interface PrepareProposalProps {
   applyingLabel?: string | null;
   canUndo: boolean;
   result: ProposalResult | null;
-  onApply: (options: SafeCorrectionOptions) => void;
+  onApply: (options: SafeCorrectionOptions, decisions: ProposalDecisions) => void;
   /** Simulates the selected chain: what «Rellenar» fills and how the rows will look. */
   onPreview?: (options: SafeCorrectionOptions) => Promise<SafeCorrectionsPreview>;
   /** Real repeated rows, read once when «Ver» of the duplicates opens. */
@@ -61,6 +65,12 @@ interface PrepareProposalProps {
   onShowNulls?: () => void;
   /** Something is left that only the person can decide: the data is not clean. */
   pendingDecisions?: boolean;
+  /** The reusable task in use: its decisions come marked and its recipe is one more change. */
+  task?: TaskPlan | null;
+  /** Columns whose name «Normalizar» would change: only listed if the task did it. */
+  renameCount?: number;
+  /** Opens the recipe of the task in «Transformar columnas». */
+  onOpenRecipe?: () => void;
 }
 
 type StepQuestion = { question: string; yes: string; no: string };
@@ -124,6 +134,7 @@ function missingTotal(profile: DatasetProfile): number {
 }
 
 const MAX_BEFORE_AFTER_ROWS = 8;
+const NO_ITEMS: ProposalItem[] = [];
 
 const ITEM_ICONS: Record<ProposalItemId, IconName> = {
   sentinels: "empty",
@@ -155,8 +166,17 @@ function stressFigure(title: string) {
   return match ? <span>{match[1]}<strong>{match[2]}</strong>{match[3]}</span> : <span>{title}</span>;
 }
 
+/** The proposal starts as Columnia suggests or, with a task, as it was left. */
+function initialSelection(items: ProposalItem[], task: TaskPlan | null): ProposalSelection {
+  return task?.cleaning ? savedProposalSelection(items, task.cleaning) : defaultProposalSelection(items);
+}
+
+function initialDateOrder(items: ProposalItem[], task: TaskPlan | null): DateOrder | null {
+  return task?.cleaning ? savedDateOrder(items, task.cleaning) : null;
+}
+
 export function PrepareProposal({
-  items,
+  items: proposed,
   columnCount,
   busy,
   applyingLabel = null,
@@ -171,26 +191,46 @@ export function PrepareProposal({
   unfilledNulls = null,
   onShowNulls,
   pendingDecisions = false,
+  task = null,
+  renameCount = 0,
+  onOpenRecipe,
 }: PrepareProposalProps) {
-  const signature = items.map((item) => `${item.id}:${item.title}`).join("|");
-  const [selection, setSelection] = useState<ProposalSelection>(() => defaultProposalSelection(items));
+  const savedCleaning = task?.cleaning ?? null;
+  const recipe = task?.recipe ?? null;
+  const [recipeChecked, setRecipeChecked] = useState(true);
+  // The task ran the recipe first: its cleaning was decided on the result, so
+  // the proposal waits for it.
+  const recipeGoesFirst = recipe !== null && recipeChecked && savedCleaning?.recipeFirst === true;
+  const items = recipeGoesFirst ? NO_ITEMS : proposed;
+  const renames = !recipeGoesFirst && savedCleaning?.normalizeColumnNames === true && renameCount > 0;
+  const signature = JSON.stringify([proposed.map((item) => `${item.id}:${item.title}`), task?.name, savedCleaning]);
+  const [selection, setSelection] = useState<ProposalSelection>(() => initialSelection(proposed, task));
   // The rows whose «Ver» is open.
   const [openRows, setOpenRows] = useState<ReadonlySet<ProposalItemId>>(new Set());
   const [mode, setMode] = useState<"proposal" | "steps">("proposal");
   const [step, setStep] = useState(0);
-  const [normalizeNames, setNormalizeNames] = useState(false);
+  const [normalizeNames, setNormalizeNames] = useState(savedCleaning?.normalizeColumnNames ?? false);
   // One answer for every column whose dates read both ways (01/02/2024).
-  const [ambiguousDateOrder, setAmbiguousDateOrder] = useState<DateOrder | null>(null);
+  const [ambiguousDateOrder, setAmbiguousDateOrder] = useState<DateOrder | null>(() => initialDateOrder(proposed, task));
 
   const [shownSignature, setShownSignature] = useState(signature);
   if (shownSignature !== signature) {
     setShownSignature(signature);
-    setSelection(defaultProposalSelection(items));
-    setAmbiguousDateOrder(null);
+    setSelection(initialSelection(proposed, task));
+    setAmbiguousDateOrder(initialDateOrder(proposed, task));
+    setRecipeChecked(true);
     setOpenRows(new Set());
     setMode("proposal");
     setStep(0);
-    setNormalizeNames(false);
+    setNormalizeNames(savedCleaning?.normalizeColumnNames ?? false);
+  }
+
+  /** Sends what is checked and, for a task that repeats it, what was left unchecked. */
+  function apply(options: SafeCorrectionOptions) {
+    onApply(options, {
+      declined: items.filter((item) => !selection[item.id]).map((item) => item.id),
+      ...(recipe && recipeChecked ? { recipe } : {}),
+    });
   }
 
   // Filling gaps and removing duplicates depend on the rest of the chain
@@ -257,6 +297,8 @@ export function PrepareProposal({
   if (result) {
     // Only the figures that moved: the list above already says what changed.
     const after = result.after;
+    // The first pass can uncover more of what the task accepted.
+    const taskGoesOn = after !== null && savedCleaning !== null && savedChangesLeft(proposed, savedCleaning);
     const rows = after === null ? [] : [
       { label: "Filas", before: result.before.rowCount, after: after.rowCount },
       { label: "Nulos y marcadores «sin dato»", before: missingTotal(result.before), after: missingTotal(after) },
@@ -288,8 +330,13 @@ export function PrepareProposal({
         )}
         {/* The work of this step is done: moving on is the primary action. */}
         <div className="prepare-proposal__actions">
+          {taskGoesOn && (
+            <button type="button" className="prepare-proposal__primary" onClick={onDismissResult}>
+              Seguir con la tarea
+            </button>
+          )}
           {onContinue && (
-            <button type="button" className="prepare-proposal__primary" onClick={onContinue}>
+            <button type="button" className={taskGoesOn ? "secondary-action" : "prepare-proposal__primary"} onClick={onContinue}>
               Continuar a Entregar
             </button>
           )}
@@ -303,9 +350,11 @@ export function PrepareProposal({
           >
             Deshacer
           </button>
-          <button type="button" className="prepare-proposal__link" onClick={onDismissResult}>
-            Ver qué más se puede mejorar
-          </button>
+          {!taskGoesOn && (
+            <button type="button" className="prepare-proposal__link" onClick={onDismissResult}>
+              Ver qué más se puede mejorar
+            </button>
+          )}
         </div>
       </section>
     );
@@ -345,18 +394,23 @@ export function PrepareProposal({
               }
 
   if (mode === "steps") {
-    const totalSteps = items.length + 1;
-    const isNamesStep = step === items.length;
-    const applyBlocked = disabled || !fillsReady || datesPending || (selectedProposalCount(items, selection) === 0 && !normalizeNames);
-    const current = isNamesStep ? null : items[step];
+    const totalSteps = items.length + (recipe ? 2 : 1);
+    const isNamesStep = step === totalSteps - 1;
+    const recipeStep = recipe && step === items.length ? recipe : null;
+    const applyBlocked = disabled || !fillsReady || datesPending
+      || (selectedProposalCount(items, selection) === 0 && !normalizeNames && !(recipe && recipeChecked));
+    const current = isNamesStep || recipeStep ? null : items[step];
     const currentTitle = current ? titleOf(current) : "";
     const question = current
       ? STEP_QUESTIONS[current.id][firstFigureIsOne(currentTitle) ? "one" : "many"]
+      : recipeStep
+      ? { question: `¿Aplicamos la receta «${recipeStep.name}»?`, yes: "Sí, aplicarla", no: "No, por ahora" }
       : { question: columnCount === 1 ? "¿Normalizamos el nombre de la columna?" : `¿Normalizamos los nombres de las ${columnCount} columnas?`, yes: "Sí, normalizar", no: columnCount === 1 ? "No, dejarlo" : "No, dejarlos" };
-    const hint = current ? `${currentTitle}. ${current.hint}` : "Minúsculas y sin espacios. Puede afectar consultas e integraciones.";
-    const value = current ? selection[current.id] : normalizeNames;
+    const hint = current ? `${currentTitle}. ${current.hint}` : recipeStep ? recipeSummary(recipeStep.recipe) : "Minúsculas y sin espacios. Puede afectar consultas e integraciones.";
+    const value = current ? selection[current.id] : recipeStep ? recipeChecked : normalizeNames;
     const choose = (next: boolean) => {
       if (current) setSelection((previous) => ({ ...previous, [current.id]: next }));
+      else if (recipeStep) setRecipeChecked(next);
       else setNormalizeNames(next);
     };
     return (
@@ -397,7 +451,7 @@ export function PrepareProposal({
               aria-disabled={applyBlocked || undefined}
               aria-busy={applyingLabel !== null || undefined}
               aria-describedby={busyDescribedBy(disabled)}
-              onClick={() => { if (!applyBlocked) onApply(proposalOptions(items, selection, normalizeNames, ambiguousDateOrder)); }}
+              onClick={() => { if (!applyBlocked) apply(proposalOptions(items, selection, normalizeNames, ambiguousDateOrder)); }}
             >
               {applyingLabel ?? "Aplicar"}
             </button>
@@ -411,7 +465,8 @@ export function PrepareProposal({
     );
   }
 
-  if (items.length === 0) {
+  const total = items.length + (recipe ? 1 : 0) + (renames ? 1 : 0);
+  if (total === 0) {
     return (
       <section className="prepare-proposal" aria-labelledby="prepare-proposal-title">
         <h3 id="prepare-proposal-title" ref={titleRef} tabIndex={-1} className="prepare-proposal__title">
@@ -436,7 +491,7 @@ export function PrepareProposal({
     );
   }
 
-  const count = selectedProposalCount(items, selection);
+  const count = selectedProposalCount(items, selection) + (recipe && recipeChecked ? 1 : 0) + (renames && normalizeNames ? 1 : 0);
   const applyBlocked = disabled || count === 0 || !fillsReady || datesPending;
   const uncheckedNote = uncheckedProposalNote(items, selection, ambiguousDateOrder, titleOf);
   /** What one change does, with its before and after when there are examples. */
@@ -533,8 +588,9 @@ export function PrepareProposal({
   const proposal = (
     <section className="prepare-proposal" aria-labelledby="prepare-proposal-title">
       <h3 id="prepare-proposal-title" ref={titleRef} tabIndex={-1} className="prepare-proposal__title">
-        {items.length === 1 ? "1 cosa por corregir" : `${items.length} cosas por corregir`}
+        {total === 1 ? "1 cosa por corregir" : `${total} cosas por corregir`}
       </h3>
+      {task && <p className="prepare-proposal__lead">Marcado como en la tarea «{task.name}».</p>}
       <ul className="prepare-proposal__list" aria-describedby={uncheckedNote ? "prepare-unchecked-note" : undefined}>
         {items.map((item) => {
           const title = titleOf(item);
@@ -578,6 +634,50 @@ export function PrepareProposal({
             </li>
           );
         })}
+        {renames && (
+          <li className="prepare-proposal__item">
+            <div className="prepare-proposal__row">
+              <input
+                id="prepare-item-names"
+                type="checkbox"
+                checked={normalizeNames}
+                disabled={disabled}
+                aria-describedby={busyDescribedBy(disabled)}
+                onChange={(event) => setNormalizeNames(event.target.checked)}
+              />
+              <label htmlFor="prepare-item-names">
+                <span className="icon-tile" data-tone="graphite" aria-hidden="true"><Icon name="text" /></span>
+                {stressFigure(`Normalizar ${plural(renameCount, "nombre de columna", "nombres de columna")}`)}
+              </label>
+            </div>
+          </li>
+        )}
+        {recipe && (
+          <li className="prepare-proposal__item">
+            <div className="prepare-proposal__row">
+              <input
+                id="prepare-item-recipe"
+                type="checkbox"
+                checked={recipeChecked}
+                disabled={disabled}
+                aria-describedby={busyDescribedBy(disabled, "prepare-hint-recipe")}
+                onChange={(event) => setRecipeChecked(event.target.checked)}
+              />
+              <label htmlFor="prepare-item-recipe">
+                <span className="icon-tile" data-tone="violet" aria-hidden="true"><Icon name="transform" /></span>
+                <span>Aplicar la receta «{recipe.name}»</span>
+              </label>
+              {onOpenRecipe && (
+                <button type="button" className="prepare-proposal__link" aria-label={`Abrir la receta «${recipe.name}»`} onClick={onOpenRecipe}>
+                  Abrir
+                </button>
+              )}
+            </div>
+            <p id="prepare-hint-recipe" className="prepare-proposal__hint">
+              {recipeSummary(recipe.recipe)}{recipeGoesFirst && " Después verás el resto de la limpieza."}
+            </p>
+          </li>
+        )}
       </ul>
       {uncheckedNote && <p id="prepare-unchecked-note" className="prepare-proposal__unchecked">{uncheckedNote}</p>}
       <div className="prepare-proposal__actions">
@@ -591,13 +691,13 @@ export function PrepareProposal({
           // Still the action of this screen while the app is busy, the fill simulation
           // runs or a date answer is pending, so the footer never flashes as primary.
           data-waiting={count > 0 && (disabled || !fillsReady || datesPending) ? "" : undefined}
-          onClick={() => { if (!applyBlocked) onApply(proposalOptions(items, selection, false, ambiguousDateOrder)); }}
+          onClick={() => { if (!applyBlocked) apply(proposalOptions(items, selection, renames && normalizeNames, ambiguousDateOrder)); }}
         >
           {applyingLabel ?? applyLabel(count)}
         </button>
-        <button type="button" className="prepare-proposal__link" aria-disabled={disabled || undefined} aria-describedby={busyDescribedBy(disabled)} onClick={() => { if (!disabled) { setMode("steps"); setStep(0); } }}>
+        {!recipeGoesFirst && <button type="button" className="prepare-proposal__link" aria-disabled={disabled || undefined} aria-describedby={busyDescribedBy(disabled)} onClick={() => { if (!disabled) { setMode("steps"); setStep(0); } }}>
           Personalizar paso a paso
-        </button>
+        </button>}
         {canUndo && (
           <button type="button" className="secondary-action" aria-disabled={busy || undefined} aria-describedby={busyDescribedBy(busy)} onClick={() => { if (!busy) onUndo(); }}>
             Deshacer último cambio
@@ -610,7 +710,7 @@ export function PrepareProposal({
   return (
     <div className="prepare-board">
       {proposal}
-      {showsSample && <CleanedPreview sample={sample} updating={!previewReady} />}
+      {showsSample && <CleanedPreview sample={sample} updating={!previewReady} withoutRecipe={recipe !== null && recipeChecked} />}
     </div>
   );
 }

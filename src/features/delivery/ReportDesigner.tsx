@@ -27,6 +27,7 @@ import {
   metricLabel,
   pointLabel,
   reportNumber,
+  reportRequest,
   secondLine,
   shares,
   spreadIndexes,
@@ -61,13 +62,7 @@ const SLICER_LIST_HEIGHT = 120;
 const LABELLED_COLUMNS = 8;
 
 function initialRequest(design: ReportDesign | null, seed: ReportDesignerProps["seed"]): ReportRequest {
-  if (!design) return { ...seed, template: "summary" };
-  return {
-    template: design.template,
-    metric: design.metric,
-    ...(design.date === null ? {} : { date: design.date }),
-    categories: design.categories,
-  };
+  return design ? reportRequest(design) : { ...seed, template: "summary" };
 }
 
 /** Full-screen design of the Power BI page: a template, its columns and the live preview. */

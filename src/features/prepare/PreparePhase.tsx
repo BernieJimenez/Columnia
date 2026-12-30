@@ -37,6 +37,7 @@ import {
   type SharedActionId,
 } from "./columnFixes";
 import { buildUncorrectedIssues, qualityActionTargetDomId, unfilledNulls, type QualityActionTarget } from "../review/qualityActionPlan";
+import { columnsToRename, type ProposalDecisions, type TaskPlan } from "./taskPlan";
 import "./prepare.css";
 
 import { plural } from "../../plural";
@@ -78,14 +79,15 @@ interface PreparePhaseProps {
   onCapOutliers?: () => void;
   onDropOutliers?: () => void;
   onEnableRowAudit: () => void;
-  onApplyRecommended: (options: SafeCorrectionOptions) => void;
+  onApplyRecommended: (options: SafeCorrectionOptions, decisions?: ProposalDecisions) => void;
   onNormalizeText: (columns: string[], removeAccents: boolean) => void;
   onApplyTransforms: (recipe: TransformRecipe) => void;
   onRecipeDraftChange: (draft: SavedRecipe) => void;
   /** UX-13: an unfinished (invalid) recipe edit kept outside the phase. */
   recipeEdit?: SavedRecipe | null;
   onRecipeEditChange?: (draft: SavedRecipe | null) => void;
-  onUndo: () => void;
+  /** `times`: the versions that one «Aplicar» wrote, undone together. */
+  onUndo: (times?: number) => void;
   onRedo: () => void;
   /**
    * The comparison with another file, shared with «Datos y análisis»: joining,
@@ -103,6 +105,8 @@ interface PreparePhaseProps {
   onRetryProfile?: () => void;
   /** «Continuar a Entregar» from the result of the proposal. */
   onContinue?: () => void;
+  /** The reusable task being repeated on this file. */
+  task?: TaskPlan | null;
 }
 
 /** The target sits inside «Corregir columna por columna»: open it first, then focus it. */
@@ -169,6 +173,7 @@ export function PreparePhase({
   onReturnToLoad,
   onRetryProfile,
   onContinue,
+  task = null,
 }: PreparePhaseProps) {
   const nearDuplicateCount = profileStatus.kind === "ready" ? profileStatus.profile.nearDuplicateRowCount : null;
   const changing = changeStatus.kind === "working";
@@ -205,7 +210,7 @@ export function PreparePhase({
     setLocalEdit(draft ? { session: recipeSession, draft } : null);
     onRecipeEditChange?.(draft);
   };
-  const [planComparison, setPlanComparison] = useState<(ProposalResult & { revision: number }) | null>(null);
+  const [planComparison, setPlanComparison] = useState<(ProposalResult & { revision: number; versions: number }) | null>(null);
   // The result belongs to the revision it describes: any later change, such
   // as Deshacer from the history panel, brings back the proposal (FUN-11).
   const currentPlanComparison = planComparison?.revision === datasetRevision ? planComparison : null;
@@ -339,6 +344,7 @@ export function PreparePhase({
       after: profileStatus.kind === "ready" && profileStatus.profile !== pending.profile ? profileStatus.profile : null,
       changes: changeStatus.changes ?? [],
       revision: datasetRevision,
+      versions: changeStatus.versions ?? 1,
     });
     pendingPlanComparison.current = null;
   }, [changeStatus, datasetRevision, profileStatus]);
@@ -350,11 +356,15 @@ export function PreparePhase({
       : current);
   }, [profileStatus, datasetRevision]);
 
-  function applyProposal(options: SafeCorrectionOptions) {
+  function applyProposal(options: SafeCorrectionOptions, decisions: ProposalDecisions) {
     if (profileStatus.kind !== "ready" || changing) return;
-    pendingPlanComparison.current = { sourceRevision: datasetRevision, profile: profileStatus.profile };
+    // A recipe that goes first is only half of the task: the proposal follows,
+    // not the result with its way out to Entregar.
+    pendingPlanComparison.current = decisions.recipe && task?.cleaning?.recipeFirst
+      ? null
+      : { sourceRevision: datasetRevision, profile: profileStatus.profile };
     setPlanComparison(null);
-    onApplyRecommended(options);
+    onApplyRecommended(options, decisions);
   }
 
   // ACC: the button pressed to undo disappears with the result it belonged
@@ -369,7 +379,7 @@ export function PreparePhase({
   function undoFromProposal() {
     setPlanComparison(null);
     requestResultLineFocus();
-    onUndo();
+    onUndo(currentPlanComparison?.versions ?? 1);
   }
 
   const proposalItems = useMemo(
@@ -397,6 +407,11 @@ export function PreparePhase({
   function showNulls(target: QualityActionTarget | undefined) {
     openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     showTool("columns", target);
+  }
+
+  function openRecipe() {
+    openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    showTool("transform");
   }
 
   function closeTool() {
@@ -545,6 +560,9 @@ export function PreparePhase({
           unfilledNulls={unfilled && unfilled.count > 0 ? { count: unfilled.count, columns: unfilled.columns.length } : null}
           onShowNulls={() => showNulls("missingValues")}
           pendingDecisions={issues.length > 0}
+          task={task}
+          renameCount={columnsToRename(dataset.columns)}
+          onOpenRecipe={openRecipe}
         />
       )}
       {proposalShown && decisions.length > 0 && (

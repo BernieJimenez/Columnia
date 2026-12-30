@@ -428,3 +428,26 @@ describe("ReusableTaskPanel", () => {
     expect(onPrepareImport).not.toHaveBeenCalled();
   });
 });
+
+describe("lo que guarda una tarea", () => {
+  it("dice qué se guarda y qué cambios no se repetirán", async () => {
+    bridge.listReusableTasks.mockResolvedValue([]);
+    const { name: _name, ...current } = savedTask;
+    const panel = (extra: Partial<Parameters<typeof ReusableTaskPanel>[0]>) => (
+      <ReusableTaskPanel connected blocked={false} schema={schema} draft={current} onApply={vi.fn()} {...extra} />
+    );
+    const view = render(panel({}));
+    expect(await screen.findByText("Se guardan la lectura, las reglas y el formato de salida.")).toBeInTheDocument();
+    expect(screen.queryByText(/no se repetirá/)).not.toBeInTheDocument();
+    view.rerender(panel({
+      draft: {
+        ...current,
+        cleaning: { accepted: [{ change: "trim", columns: [] }, { change: "types", columns: ["id"] }], declined: [], dateOrders: [], normalizeColumnNames: false, recipeFirst: false },
+        reportDesign: { template: "summary", metric: { kind: "rows" }, date: null, categories: [], otherMetrics: [], tableColumns: [], title: null, palette: "green" },
+      },
+      unrepeatedChanges: ["Eliminar columnas vacías"],
+    }));
+    expect(screen.getByText("Se guardan la lectura, 2 cambios de la propuesta, las reglas, el formato de salida y el informe de Power BI.")).toBeInTheDocument();
+    expect(screen.getByText("Este cambio no se repetirá: «Eliminar columnas vacías».")).toBeInTheDocument();
+  });
+});

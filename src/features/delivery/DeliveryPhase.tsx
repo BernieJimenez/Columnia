@@ -31,6 +31,7 @@ import {
   type QualityRuleKind,
   type SavedRecipe,
   type SqlServerScriptOptions,
+  getReportPreview,
 } from "../../bridge";
 import { Icon, type IconName } from "../../components/Icon";
 import { OperationProgressView } from "../../components/OperationProgressView";
@@ -78,7 +79,7 @@ import { DeliveryResult } from "./DeliveryResult";
 import { exportBlockers } from "./exportBlockers";
 import { QualityRulesEditor, withAddedRule } from "./QualityRulesEditor";
 import { errorMessage } from "../../bridge/errors";
-import { designLabel } from "./reportModel";
+import { designLabel, reportRequest } from "./reportModel";
 
 // Only whoever designs a Power BI report loads it.
 const ReportDesigner = lazy(async () => {
@@ -88,6 +89,12 @@ const ReportDesigner = lazy(async () => {
 import "./delivery.css";
 
 const DESTINATION_ICONS: Record<DeliveryDestination, IconName> = { file: "file", sqlserver: "database", powerbi: "chart", database: "table" };
+
+/** The report of the person and the data it was checked with; null while it waits to be checked. */
+export interface SavedReport {
+  design: ReportDesign;
+  dataset: DatasetPreview | null;
+}
 
 interface DeliveryPhaseProps {
   dataset: DatasetPreview;
@@ -117,6 +124,9 @@ interface DeliveryPhaseProps {
   /** «Crear informe de Power BI» in Gráficos: opens the designer with what it showed. */
   reportSeed?: Omit<ReportRequest, "template"> | null;
   onReportSeedUsed?: () => void;
+  /** The report App keeps between phases, or a task brought. */
+  savedReport?: SavedReport | null;
+  onSavedReportChange?: (report: SavedReport | null) => void;
   onContractAction: (action: DeliveryContractAction) => void;
   onExport: (request: DeliveryExportRequest) => void;
   onCancelExport: () => void;
@@ -258,10 +268,17 @@ export function DeliveryPhase({
   onReviewPreparation,
   reportSeed = null,
   onReportSeedUsed,
+  savedReport,
+  onSavedReportChange,
   onContractAction,
   onExport,
   onCancelExport,
 }: DeliveryPhaseProps) {
+  // A design outlives this phase when App keeps it.
+  const [localReport, setLocalReport] = useState<SavedReport | null>(null);
+  const report = savedReport === undefined ? localReport : savedReport;
+  const changeReport = onSavedReportChange ?? setLocalReport;
+  const initialDestination = report && exportFormat === "parquet" ? "powerbi" : destinationForFormat(exportFormat ?? "csv");
   const [localPrivacyMode, setLocalPrivacyMode] = useState<PrivacyMode>("none");
   const [localExportFormat, setLocalExportFormat] = useState<ExportFormat>("csv");
   const [migrationState, setMigrationState] = useState<
@@ -293,7 +310,7 @@ export function DeliveryPhase({
     takeFocus: boolean;
   } | null>(() => exportState.kind === "success"
     ? {
-        destination: destinationForFormat(exportFormat ?? "csv"),
+        destination: initialDestination,
         format: exportFormat ?? "csv",
         location: null,
         tablePolicy: null,
@@ -318,8 +335,6 @@ export function DeliveryPhase({
   const openPowerBiAfterExportRef = useRef<{ design: ReportDesign | null } | null>(null);
   const [autoOpen, setAutoOpen] = useState<{ result: object; design: ReportDesign | null } | null>(null);
   const [designerOpen, setDesignerOpen] = useState(false);
-  // A design belongs to the data it was drawn with.
-  const [chosenDesign, setChosenDesign] = useState<{ dataset: DatasetPreview; design: ReportDesign } | null>(null);
   const databaseTargetFingerprint = JSON.stringify({
     target: databaseTarget,
     privacyMode: selectedPrivacyMode,
@@ -449,6 +464,51 @@ export function DeliveryPhase({
     ])
     : null;
   const needsReplaceConfirmation = replaceKey !== null && confirmedReplaceKey !== replaceKey;
+  // 2026-10-31: Entregar asks where the copy goes, then the format of that place.
+  const [destination, setDestination] = useState<DeliveryDestination>(initialDestination);
+  const destinationFormats = deliveryDestination(destination).formats;
+  const selectedFormatOption = destinationFormats.find((option) => option.format === selectedExportFormat);
+  const previousExportFormat = useRef(selectedExportFormat);
+  useEffect(() => {
+    // A preset or project can set a format of another destination. Only a new
+    // format moves the destination: in App the format arrives a render after
+    // the destination the person just chose.
+    if (previousExportFormat.current === selectedExportFormat) return;
+    previousExportFormat.current = selectedExportFormat;
+    if (!deliveryDestination(destination).formats.some((option) => option.format === selectedExportFormat)) {
+      setDestination(destinationForFormat(selectedExportFormat));
+    }
+  }, [destination, selectedExportFormat]);
+
+  // The report reads the Parquet copy: with another format there is no report.
+  const wantsReport = destination === "powerbi" && selectedExportFormat === "parquet";
+  const reportDesign = wantsReport && report?.dataset === dataset ? report.design : null;
+
+  // Drawn with other data (a task, or a change in Limpiar): the engine says
+  // whether it still fits these columns, with the figures of now.
+  const reportToCheck = wantsReport && report !== null && report.dataset !== dataset ? report.design : null;
+  const [reportProblem, setReportProblem] = useState<{ design: ReportDesign; dataset: DatasetPreview; message: string } | null>(null);
+  const shownReportProblem = reportToCheck !== null && reportProblem?.design === reportToCheck && reportProblem.dataset === dataset
+    ? reportProblem.message
+    : null;
+  const profileKnown = columnProfiles !== null;
+  const checkReport = useEffectEvent((design: ReportDesign, isCurrent: () => boolean) => {
+    const refuse = (message: string) => { if (isCurrent()) setReportProblem({ design, dataset, message }); };
+    getReportPreview(reportRequest(design)).then(
+      (preview) => {
+        if (preview.unavailable !== null) refuse(preview.unavailable);
+        else if (isCurrent()) changeReport({ dataset, design: { ...preview.design, title: design.title, palette: design.palette } });
+      },
+      (error: unknown) => refuse(errorMessage(error)),
+    );
+  });
+  useEffect(() => {
+    if (reportToCheck === null || !profileKnown) return;
+    let current = true;
+    checkReport(reportToCheck, () => current);
+    return () => { current = false; };
+  }, [reportToCheck, dataset, profileKnown]);
+
   const exportBlockerList = exportBlockers({
     busy,
     validationError: validationError !== null,
@@ -459,6 +519,7 @@ export function DeliveryPhase({
     databaseNotReady: !databaseReady,
     needsReplaceConfirmation,
     exceedsExcel,
+    checkingReport: reportToCheck !== null && profileKnown && shownReportProblem === null,
   });
   const exportBlockedReason = exportBlockerList.length === 0
     ? null
@@ -488,27 +549,6 @@ export function DeliveryPhase({
   const exportDestinationLabel = isDatabaseExportFormat(selectedExportFormat)
     ? exportFormatLabel.replace(/^a /, "")
     : exportFormatLabel;
-  // 2026-10-31: Entregar asks where the copy goes, then the format of that place.
-  const [destination, setDestination] = useState<DeliveryDestination>(() => destinationForFormat(selectedExportFormat));
-  const destinationFormats = deliveryDestination(destination).formats;
-  const selectedFormatOption = destinationFormats.find((option) => option.format === selectedExportFormat);
-  const previousExportFormat = useRef(selectedExportFormat);
-  useEffect(() => {
-    // A preset or project can set a format of another destination. Only a new
-    // format moves the destination: in App the format arrives a render after
-    // the destination the person just chose.
-    if (previousExportFormat.current === selectedExportFormat) return;
-    previousExportFormat.current = selectedExportFormat;
-    if (!deliveryDestination(destination).formats.some((option) => option.format === selectedExportFormat)) {
-      setDestination(destinationForFormat(selectedExportFormat));
-    }
-  }, [destination, selectedExportFormat]);
-
-  // The report reads the Parquet copy: with another format there is no report.
-  const reportDesign = destination === "powerbi" && selectedExportFormat === "parquet" && chosenDesign?.dataset === dataset
-    ? chosenDesign.design
-    : null;
-
   function chooseDestination(next: DeliveryDestination) {
     setDestination(next);
     const formats = deliveryDestination(next).formats;
@@ -1266,6 +1306,10 @@ export function DeliveryPhase({
               <p>
                 {reportDesign
                   ? <><strong>Informe:</strong> {designLabel(reportDesign)}</>
+                  : shownReportProblem
+                  ? <>Tu informe guardado no encaja con estos datos: {shownReportProblem} Vuelve a diseñarlo.</>
+                  : reportToCheck
+                  ? "Comprobando tu informe con estos datos…"
                   : "Columnia puede crear también un informe con gráficos, listo para retocar en Power BI."}
               </p>
               <div className="delivery-report__actions">
@@ -1278,7 +1322,7 @@ export function DeliveryPhase({
                   {reportDesign ? "Cambiar el diseño" : "Diseñar el informe"}
                 </button>
                 {reportDesign && (
-                  <button type="button" className="secondary-action" disabled={busy} onClick={() => setChosenDesign(null)}>
+                  <button type="button" className="secondary-action" disabled={busy} onClick={() => changeReport(null)}>
                     Quitar el informe
                   </button>
                 )}
@@ -1291,11 +1335,16 @@ export function DeliveryPhase({
           {designerOpen && (
             <Suspense fallback={null}>
               <ReportDesigner
-                design={reportDesign}
+                // What Gráficos was showing goes before the design of another time.
+                design={designerSeed ? null : reportDesign}
                 seed={designerSeed}
-                onClose={() => setDesignerOpen(false)}
+                onClose={() => {
+                  setDesignerOpen(false);
+                  setDesignerSeed(null);
+                }}
                 onUse={(design) => {
-                  setChosenDesign({ dataset, design });
+                  changeReport({ dataset, design });
+                  setDesignerSeed(null);
                   if (selectedExportFormat !== "parquet") changeExportFormat("parquet");
                   setDesignerOpen(false);
                 }}
