@@ -523,6 +523,12 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Corregido
 
+- Los filtros del informe de Power BI ya no ofrecen «(En blanco)»: los gráficos
+  dejan fuera esas filas, así que elegirlo los vaciaba. El gráfico sigue diciendo
+  cuántas filas no tienen el dato.
+- Limpiar convierte a número las cantidades cuyo nombre empieza por «num», como
+  «num_executed_instructions» o «NumCompaniesWorked», que tomaba por códigos.
+  «num_factura» y parecidos siguen como texto.
 - El informe de Power BI ya no enseña el total de lo que se promedia: «Total de
   precio», sumando el precio de cada coche, salía en miles de millones sin
   significar nada. Tampoco suma los años de cada empleado, ni promedia distritos

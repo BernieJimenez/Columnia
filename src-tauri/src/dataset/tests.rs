@@ -26781,6 +26781,51 @@ fn report_summary_of_even_averages_shows_what_does_vary() {
     }
 }
 
+/// The charts leave the rows without a value out, so a filter that offered
+/// them would empty the page.
+#[test]
+fn report_filters_do_not_offer_the_rows_their_charts_leave_out() {
+    let directory = tempfile::tempdir().unwrap();
+    let frame = servers_frame(5_000);
+    let value = report_preview_value(&frame, serde_json::json!({ "template": "categories" }));
+    let slicers = value["visuals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|visual| visual["content"]["kind"] == "slicer")
+        .map(|visual| visual["content"]["values"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        slicers[0],
+        serde_json::json!(["compute", "io", "network"]),
+        "{slicers:?}"
+    );
+
+    let export = directory.path().join("servidores.parquet");
+    write_parquet(&frame, &export);
+    let project =
+        power_bi_report::write_report_project(&export, &report_design(value["design"].clone()))
+            .unwrap();
+    let pages = project
+        .parent()
+        .unwrap()
+        .join("Informe.Report/definition/pages/pagina1/visuals");
+    let mut checked = 0;
+    for entry in fs::read_dir(pages).unwrap() {
+        let text = fs::read_to_string(entry.unwrap().path().join("visual.json")).unwrap();
+        let visual: serde_json::Value = serde_json::from_str(&text).unwrap();
+        if visual["visual"]["visualType"] == "slicer" {
+            checked += 1;
+            assert_eq!(
+                visual["filterConfig"]["filters"][0]["filter"]["Where"][0]["Condition"]["Not"]
+                    ["Expression"]["Comparison"]["Right"]["Literal"]["Value"],
+                "null"
+            );
+        }
+    }
+    assert_eq!(checked, slicers.len());
+}
+
 #[test]
 fn report_averages_that_do_vary_keep_their_charts() {
     let frame = df!(

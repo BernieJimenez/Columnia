@@ -375,7 +375,7 @@ enum VisualContent {
         format: FigureFormat,
     },
     Slicer {
-        values: Vec<Option<String>>,
+        values: Vec<String>,
         more_count: usize,
     },
     Table {
@@ -2023,14 +2023,12 @@ fn preview_content(figures: &Figures, visual: &PlannedVisual) -> Result<VisualCo
             }
         }
         PlannedContent::Slicer(column) => {
+            // Without the rows that have no value: the charts leave them out, so
+            // choosing them would empty the page.
             let mut values = by_category(figures, column, &Measure::Rows)?
                 .into_iter()
-                .map(|point| point.label)
+                .filter_map(|point| point.label)
                 .collect::<Vec<_>>();
-            // A filter does offer the rows without a value.
-            if without_category(figures, column)?.is_some() {
-                values.push(None);
-            }
             values.sort();
             let more_count = values.len().saturating_sub(PREVIEW_SLICER_VALUES);
             values.truncate(PREVIEW_SLICER_VALUES);
@@ -2850,12 +2848,13 @@ impl Model {
             .map(|(_, name)| name.as_str())
     }
 
-    /// The column of the model whose values a chart draws.
+    /// The column of the model whose values a chart draws or a filter offers.
     fn drawn_column(&self, content: &PlannedContent) -> Result<Option<&str>, String> {
         Ok(match content {
             PlannedContent::Bars { column, .. }
             | PlannedContent::Share { column, .. }
-            | PlannedContent::Breakdown { column, .. } => Some(self.column(column)?.name.as_str()),
+            | PlannedContent::Breakdown { column, .. }
+            | PlannedContent::Slicer(column) => Some(self.column(column)?.name.as_str()),
             PlannedContent::Line { date, period, .. }
             | PlannedContent::Columns { date, period, .. } => Some(self.period_name(date, *period)),
             _ => None,

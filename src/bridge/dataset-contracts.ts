@@ -831,7 +831,7 @@ type ReportVisualContent =
   | { kind: "columns"; items: ReportPoint[]; format: FigureFormat }
   /** `even`: it hardly changes, so it is a line with its points and not a block. */
   | { kind: "line"; items: ReportPoint[]; even: boolean; format: FigureFormat }
-  | { kind: "slicer"; values: (string | null)[]; moreCount: number }
+  | { kind: "slicer"; values: string[]; moreCount: number }
   | { kind: "table"; columns: string[]; numeric: boolean[]; rows: (string | null)[][] };
 
 /** What the data say of a visual: «Casi igual todos los meses: de 49,94 a 50,01». */

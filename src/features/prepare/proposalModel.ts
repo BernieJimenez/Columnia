@@ -185,7 +185,8 @@ function quoted(names: string[]): string {
 /**
  * A key word first or last names a key: «CustomerID», «vm_id», «InvoiceNo» in
  * English order, and «id_cliente», «codigo_postal», «num_factura» in Spanish
- * order (FUN-22).
+ * order (FUN-22). «num» first with a plural counts things: «num_hijos»,
+ * «NumCompaniesWorked», «num_executed_instructions».
  */
 export function looksLikeIdentifier(name: string): boolean {
   const words = nameWords(name);
@@ -194,7 +195,8 @@ export function looksLikeIdentifier(name: string): boolean {
   // «no» only names a key at the end («InvoiceNo»); first it is usually a
   // negation («no_contesta»).
   return (last !== undefined && IDENTIFIER_WORDS.has(last))
-    || (first !== undefined && first !== "no" && IDENTIFIER_WORDS.has(first));
+    || (first !== undefined && first !== "no" && IDENTIFIER_WORDS.has(first)
+      && !(first === "num" && [words[1], last].some((word) => /[^sui]s$/.test(word ?? ""))));
 }
 
 /**

@@ -369,10 +369,10 @@ describe("trim count (UX-01)", () => {
 
 describe("identifier names (FUN-22)", () => {
   it("recognises the key word first or last, in Spanish and English order", () => {
-    for (const name of ["id_cliente", "codigo_postal", "num_factura", "ref_pedido", "CustomerID", "vm_id", "InvoiceNo", "StockCode"]) {
+    for (const name of ["id_cliente", "codigo_postal", "num_factura", "num_status", "num_cliente", "ref_pedido", "CustomerID", "vm_id", "InvoiceNo", "StockCode"]) {
       expect(looksLikeIdentifier(name), name).toBe(true);
     }
-    for (const name of ["importe", "no_contesta", "numero_de_hijos", "cantidad"]) {
+    for (const name of ["importe", "no_contesta", "numero_de_hijos", "cantidad", "num_executed_instructions", "NumCompaniesWorked", "num_hijos"]) {
       expect(looksLikeIdentifier(name), name).toBe(false);
     }
   });

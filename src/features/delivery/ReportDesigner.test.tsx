@@ -30,7 +30,7 @@ const visuals: ReportVisual[] = [
   { ...box, id: "v2", column: "ciudad", edits: ["category", "metric"], title: "Total por ciudad", subtitle: "Suma, de mayor a menor", content: { kind: "bars", items: [{ label: "Cali", value: 30 }, { label: null, value: -15 }], moreCount: 4, lowest: -60, even: false, format: exact } },
   { ...box, id: "v3", title: "Total por trimestre", content: { kind: "columns", items: [{ label: "2025 T1", value: 7.5 }], format: { unit: 1, decimals: 2 } } },
   { ...box, id: "v4", edits: ["date", "metric"], title: "Total por mes", content: { kind: "line", items: [{ label: "2025-01", value: 10 }, { label: "2025-02", value: 40 }, { label: "2025-03", value: 20 }], even: false, format: exact } },
-  { ...box, id: "v5", title: "Ciudad", content: { kind: "slicer", values: [null, "Cali"], moreCount: 1 } },
+  { ...box, id: "v5", title: "Ciudad", content: { kind: "slicer", values: ["Cali"], moreCount: 1 } },
   { ...box, id: "v6", title: "Zona", height: 88, content: { kind: "slicer", values: ["A"], moreCount: 0 } },
   { ...box, id: "v7", title: "Detalle", content: { kind: "table", columns: ["ciudad", "total"], numeric: [false, true], rows: [["Cali", "30"], [null, "2.55"]] } },
   { ...box, id: "v8", title: "Vacío", content: { kind: "bars", items: [], moreCount: 0, lowest: 0, even: false, format: exact } },

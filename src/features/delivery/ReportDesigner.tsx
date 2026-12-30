@@ -604,7 +604,7 @@ function VisualContent({ visual }: { visual: ReportVisual }) {
       return (
         <>
           <ul className="report-slicer">
-            {content.values.map((value) => <li key={value ?? "\0"}>{pointLabel(value, false)}</li>)}
+            {content.values.map((value) => <li key={value}>{pointLabel(value, false)}</li>)}
           </ul>
           {content.moreCount > 0 && <p className="report-visual__more">Y {reportNumber(content.moreCount)} más en Power BI</p>}
         </>
