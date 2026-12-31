@@ -153,6 +153,7 @@ export function CombineWithFileSection({
               {plural(status.comparison.keyColumns.length > 0 ? status.comparison.comparedOnlyKeyCount : status.comparison.comparedOnlyRowCount, "fila nueva", "filas nuevas")},{" "}
               {plural(status.comparison.keyColumns.length > 0 ? status.comparison.currentOnlyKeyCount : status.comparison.currentOnlyRowCount, "fila que falta", "filas que faltan")}
               {status.comparison.keyColumns.length > 0 && <> y {plural(status.comparison.conflictingKeyCount, "conflicto", "conflictos")}</>}.
+              {status.comparison.matchedTypesNote && ` ${status.comparison.matchedTypesNote}`}
             </p>
             <button
               type="button"
@@ -293,6 +294,18 @@ function JoinAction({
   );
 }
 
+/** Which columns keep the two files from being added up. */
+function schemaDifference({
+  comparedFileName, comparedOnlyColumns, currentOnlyColumns, differingTypeColumns = [],
+}: DatasetComparison): string {
+  const quoted = (names: string[]) => names.map((name) => `«${name}»`).join(", ");
+  return [
+    currentOnlyColumns.length > 0 && `a ${comparedFileName} le falta ${quoted(currentOnlyColumns)}`,
+    comparedOnlyColumns.length > 0 && `${comparedFileName} tiene de más ${quoted(comparedOnlyColumns)}`,
+    differingTypeColumns.length > 0 && `en ${quoted(differingTypeColumns)} hay valores de otro tipo`,
+  ].filter(Boolean).join(" y ") || "están en otro orden";
+}
+
 function ConsolidateAction({
   comparison,
   locked,
@@ -316,7 +329,7 @@ function ConsolidateAction({
             ? "No se pueden añadir las filas mientras haya conflictos: resuélvelos antes."
             : keyed && comparison.duplicateKeyCount > 0
               ? "No se pueden añadir las filas porque hay claves repetidas: quítalas o elige más columnas clave."
-              : "Para añadir las filas, los dos archivos necesitan las mismas columnas, en el mismo orden y con los mismos tipos."}
+              : `Para añadir las filas, los dos archivos necesitan las mismas columnas: ${schemaDifference(comparison)}.`}
         </p>
       </section>
     );

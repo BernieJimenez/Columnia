@@ -131,6 +131,10 @@ export interface DatasetComparison {
   canConsolidate: boolean;
   /** How the compared file was read: sheet and header (FUN-41). */
   comparedSourceNote?: string;
+  /** What of the compared file was read with the types of the current data. */
+  matchedTypesNote?: string;
+  /** Shared columns whose type still differs, so the rows cannot be added. */
+  differingTypeColumns?: string[];
   /** PROD-21: the options this comparison used. */
   options: ComparisonOptions;
 }
@@ -163,6 +167,8 @@ export interface DatasetSourceInspection {
   defaultSheetId: string | null;
   isCompressedContainer: boolean;
   resourceEstimate: DatasetResourceEstimate;
+  /** Lines of a title above the table of a CSV, already left out. */
+  titleLines?: number;
 }
 
 export type DatasetLoadPath = "inMemory" | "sourceBacked";
@@ -376,6 +382,11 @@ export interface ColumnProfile {
   nonFiniteCount?: number;
 }
 
+interface TotalRows {
+  count: number;
+  exact: boolean;
+}
+
 export interface DatasetProfile {
   rowCount: number;
   duplicateRowCount: number;
@@ -387,6 +398,8 @@ export interface DatasetProfile {
   temporalSeries?: TemporalSeriesSummary[];
   /** How and when it was computed; absent in profiles saved before 2026-11-01. */
   provenance?: ProfileProvenance;
+  /** Rows that add up the ones above; `exact` when each one is precisely that sum. */
+  totalRows?: TotalRows;
   /** The rules it was computed with; absent in profiles saved before 2026-12-29. */
   rulesVersion?: number;
 }

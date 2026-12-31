@@ -93,7 +93,8 @@ for (const fixture of importCases) {
     );
     expect(headers).toEqual(fixture.columns.map((column) => `${column.name} ${formatDataType(column.dataType)}`));
     const firstRow = await preview.locator("tbody tr").first().locator("td").allTextContents();
-    expect(firstRow.map((value) => value.trim())).toEqual(fixture.rows[0]);
+    // Decimals are written with a comma, as the rest of the interface.
+    expect(firstRow.map((value) => value.trim())).toEqual(fixture.rows[0]?.map((value) => value?.replace(/^(\d+)\.(\d+)$/, "$1,$2")));
   });
 }
 

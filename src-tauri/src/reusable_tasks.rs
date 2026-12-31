@@ -122,6 +122,9 @@ pub enum CleaningChange {
     Duplicates,
     Impute,
     Amount,
+    EmptyColumns,
+    Encoding,
+    TotalRows,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

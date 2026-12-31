@@ -23,6 +23,7 @@ import {
   maskPersonalValues,
   removeConstantColumns,
   removeEmptyRows,
+  removeTotalRows,
   removeEmptyColumns,
   removeHighNullColumns,
   removeIdentifierColumns,
@@ -42,6 +43,7 @@ import {
 } from "../../bridge";
 import { EMPTY_HISTORY, appliedPlanChanges, nullifiedCellsSentence, type ChangeStatus } from "./prepareModel";
 import { recipeWasApplied, recordSteps, syncSteps } from "./appliedSteps";
+import type { FirstChange } from "./proposalModel";
 import type { ProposalDecisions } from "./taskPlan";
 import { exceptionPolicyMatchesSchema } from "../load/reusableTaskExceptions";
 import { isRowAuditColumn } from "../../rowAudit";
@@ -569,21 +571,38 @@ export function usePrepareController({
    */
   async function applyRecommendedCorrections(
     options: SafeCorrectionOptions,
-    { cleaning, recipe }: ProposalDecisions,
+    { cleaning, first = [], recipe }: ProposalDecisions,
   ) {
     if (activeDataset === null) return;
     const cleans = options.imputeMissing === true || changesMoreThanGaps(options);
-    if (!cleans && !recipe) return;
+    if (!cleans && !recipe && first.length === 0) return;
     setChangeStatus({ kind: "working", action: "safe" });
     let dataset = activeDataset;
     const added: AppliedStepKind[] = [];
+    const done: string[] = [];
+    let pending = "el resto";
+    const stopIfCancelled = () => {
+      // Asked for when the step before could no longer stop.
+      if (cancelRequested.current) throw new Error("Operación cancelada por el usuario.");
+    };
     let status: ChangeStatus;
     try {
+      for (const { change, columns } of first) {
+        stopIfCancelled();
+        const result = await runFirstChange(change);
+        if (!result.done) continue;
+        dataset = result.dataset;
+        done.push(result.done);
+        added.push({ kind: "cleaning", decision: { accepted: [{ change, columns }], declined: [], dateOrders: [], normalizeColumnNames: false } });
+      }
+      stopIfCancelled();
       const cleaned = cleans ? await runCorrections(options) : null;
       if (cleaned?.changed) {
         dataset = cleaned.dataset;
         added.push({ kind: "cleaning", decision: cleaning });
       }
+      if (recipe) stopIfCancelled();
+      pending = "la receta";
       const transformed = recipe ? await runTaskRecipe(recipe, dataset) : null;
       if (transformed?.parts) {
         dataset = transformed.dataset;
@@ -591,8 +610,8 @@ export function usePrepareController({
       }
       status = {
         kind: "applied",
-        message: [cleaned?.message, transformed && recipeMessage(transformed.parts)].filter(Boolean).join(" "),
-        changes: [...(cleaned?.changes ?? []), ...(transformed?.parts ? [`Receta: ${transformed.parts}`] : [])],
+        message: [...done.map((change) => `${change}.`), cleaned?.message, transformed && recipeMessage(transformed.parts)].filter(Boolean).join(" "),
+        changes: [...done, ...(cleaned?.changes ?? []), ...(transformed?.parts ? [`Receta: ${transformed.parts}`] : [])],
         unchanged: added.length === 0,
         ...(added.length > 1 ? { versions: added.length } : {}),
       };
@@ -602,8 +621,8 @@ export function usePrepareController({
         status = {
           kind: "error",
           message: status.kind === "cancelled"
-            ? "Se canceló la receta. Los demás cambios sí se aplicaron."
-            : `Los demás cambios se aplicaron, pero la receta no: ${errorMessage(error)} Ábrela para ajustarla.`,
+            ? "Se canceló a la mitad: lo anterior sí se aplicó y se puede deshacer."
+            : `Lo anterior se aplicó, pero ${pending} no: ${errorMessage(error)}`,
         };
       }
     }
@@ -671,8 +690,22 @@ export function usePrepareController({
         ? onlyFill ? "No quedaba ningún nulo que rellenar." : "El dataset ya cumplía los cambios seleccionados."
         : onlyFill
           ? `${imputedCellCount === 1 ? "Se rellenó" : "Se rellenaron"} ${plural(imputedCellCount, "nulo", "nulos")}${filledColumns.length > 0 ? ` en ${filledColumns.join(", ")}` : ""}.`
-          : "Propuesta aplicada: " + changes.join(" y ") + ".",
+          : `Propuesta aplicada: ${new Intl.ListFormat("es").format(changes)}.`,
     };
+  }
+
+  /** A change with its own command; `done` says what it did, empty when nothing. */
+  async function runFirstChange(change: FirstChange) {
+    if (change === "totalRows") {
+      const { dataset, affectedRowCount: rows } = await removeTotalRows();
+      return { dataset, done: rows > 0 ? `${plural(rows, "fila", "filas")} de total quitada${rows === 1 ? "" : "s"}` : "" };
+    }
+    if (change === "encoding") {
+      const { dataset, changedCellCount: cells } = await fixEncodingValues();
+      return { dataset, done: cells > 0 ? `${plural(cells, "celda", "celdas")} con los acentos corregidos` : "" };
+    }
+    const { dataset, removedColumns } = await removeEmptyColumns();
+    return { dataset, done: removedColumns.length > 0 ? `${plural(removedColumns.length, "columna vacía quitada", "columnas vacías quitadas")}: ${removedColumns.join(", ")}` : "" };
   }
 
   async function runTaskRecipe({ recipe }: NonNullable<ProposalDecisions["recipe"]>, dataset: DatasetPreview) {
@@ -694,16 +727,17 @@ export function usePrepareController({
     }
   }
 
-  /** `times`: the versions that one «Aplicar» wrote, undone together. */
+  /** `times`: the versions that one «Aplicar» wrote, undone and redone together. */
   async function changeHistory(direction: "undo" | "redo", times = 1) {
     if (activeDataset === null) return;
     setChangeStatus({ kind: "working", action: direction });
     try {
-      let result = direction === "undo" ? await undoLastChange() : await redoLastChange();
-      let undone = 1;
-      for (; undone < times && result.history.canUndo; undone += 1) {
-        // What is already undone stays undone and must be shown.
-        const next = await undoLastChange().catch(() => null);
+      const move = direction === "undo" ? undoLastChange : redoLastChange;
+      let result = await move();
+      let moved = 1;
+      for (; moved < times && (direction === "undo" ? result.history.canUndo : result.history.canRedo); moved += 1) {
+        // The step already taken stays and must be shown.
+        const next = await move().catch(() => null);
         if (!next) break;
         result = next;
       }
@@ -713,8 +747,9 @@ export function usePrepareController({
       onDeliveryInvalidated();
       setChangeStatus({
         kind: "applied",
-        message: undone > 1 ? "Se deshicieron la limpieza y la receta." : result.message,
+        message: moved > 1 ? `Se ${direction === "undo" ? "deshicieron" : "rehicieron"} los cambios aplicados juntos.` : result.message,
         origin: direction,
+        ...(moved > 1 ? { versions: moved } : {}),
       });
     } catch (error: unknown) {
       setChangeStatus(changeFailureStatus(error));
@@ -760,6 +795,6 @@ export function usePrepareController({
     ),
     applyStructuralTransforms: runExclusive(applyStructuralTransforms),
     undoChange: runExclusive((times?: number) => changeHistory("undo", times)),
-    redoChange: runExclusive(() => changeHistory("redo")),
+    redoChange: runExclusive((times?: number) => changeHistory("redo", times)),
   };
 }

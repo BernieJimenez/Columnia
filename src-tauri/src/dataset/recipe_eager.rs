@@ -228,7 +228,8 @@ pub(crate) fn explain_invalid_recipe_date(error: String) -> String {
         || error.contains("conversion from `str` to `datetime")
     {
         "Una columna que la receta interpreta como fecha contiene un valor que no es una fecha \
-         del formato elegido con el año en cuatro cifras."
+         del formato elegido, con el año en cuatro cifras y sin hora. Para fechas con hora usa \
+         «Convertir a fecha» de la propuesta."
             .to_owned()
     } else {
         error

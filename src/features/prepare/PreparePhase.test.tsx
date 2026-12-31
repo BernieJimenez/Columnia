@@ -1331,7 +1331,7 @@ describe("PreparePhase", () => {
     expect(callbacks.onNormalizeText).toHaveBeenCalledWith(["nombre"], false);
     // The email column (20 % empty) is not filled: identifiers and personal data never are (RV17);
     // the fully numeric text column «cantidad» is proposed for typing (RV18).
-    expect(screen.getByRole("heading", { name: "4 cosas por corregir" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "6 cosas por corregir" })).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Convertir «cantidad» a número" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Recortar espacios al inicio y al final del texto" })).toBeChecked();
     const beforeAfterToggle = screen.getByRole("button", { name: "Ver antes y después: Recortar espacios al inicio y al final del texto" });
@@ -1343,7 +1343,12 @@ describe("PreparePhase", () => {
     expect(beforeAfter).not.toBeInTheDocument();
     // Manual mode: one question per screen, then the optional column-name step.
     fireEvent.click(screen.getByRole("button", { name: "Personalizar paso a paso" }));
-    expect(screen.getByText("Paso 1 de 5")).toBeInTheDocument();
+    expect(screen.getByText("Paso 1 de 7")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "¿Corregimos los acentos rotos?" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
+    expect(screen.getByRole("group", { name: "¿Quitamos la columna vacía?" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "No, dejarla" }));
+    fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
     fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
     fireEvent.click(screen.getByRole("radio", { name: "No, dejarlas" }));
     fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
@@ -1361,7 +1366,7 @@ describe("PreparePhase", () => {
       removeDuplicates: true,
       imputeMissing: false,
       castColumns: ["cantidad"],
-    }, expect.anything());
+    }, expect.objectContaining({ first: [{ change: "encoding", columns: ["email"] }] }));
 
     cleanup();
     render(<PreparePhase
@@ -1423,7 +1428,7 @@ describe("PreparePhase", () => {
     };
     const { rerender } = render(<PreparePhase {...props} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Aplicar 4 cambios" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Aplicar 6 cambios" }));
     expect(onApplyRecommended).toHaveBeenCalledOnce();
 
     const afterProfile: DatasetProfile = {
@@ -1522,7 +1527,7 @@ describe("PreparePhase", () => {
       onRedo: vi.fn(),
     };
     const { rerender } = render(<PreparePhase {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Aplicar 4 cambios" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Aplicar 6 cambios" }));
     rerender(<PreparePhase {...props} changeStatus={{ kind: "cancelled", message: "Preparación cancelada." }} />);
 
     // Another action moves the revision by one: it is not the plan's result.
@@ -2316,7 +2321,7 @@ describe("PreparePhase con las herramientas plegadas («Más»)", () => {
     expect(screen.getByLabelText("nombre")).toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "Cerrar «Limpiar texto y filas»" }));
     expect(shownTools()).toEqual([]);
-    expect(screen.getByRole("heading", { name: "4 cosas por corregir" })).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "6 cosas por corregir" })).toHaveFocus();
   });
 
   it("monta el editor de transformaciones solo mientras se pide", () => {

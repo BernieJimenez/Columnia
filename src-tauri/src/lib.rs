@@ -434,6 +434,7 @@ pub fn run() {
             dataset::remove_duplicates,
             dataset::remove_near_duplicates,
             dataset::remove_empty_rows,
+            dataset::remove_total_rows,
             dataset::enable_row_audit,
             dataset::remove_constant_columns,
             dataset::remove_empty_columns,

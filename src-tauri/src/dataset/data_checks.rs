@@ -11,6 +11,9 @@ use super::*;
 const EXTREME_FACTOR: f64 = 5.0;
 /// More than one row in a thousand is a long tail, not a mistake.
 const MAX_EXTREME_SHARE: f64 = 0.001;
+/// A few more are told too when the figure is mostly theirs.
+const MAX_HEAVY_SHARE: f64 = 0.005;
+const HEAVY_EFFECT: f64 = 0.1;
 /// The part of the figure a check must change to be worth reading.
 const MIN_EFFECT: f64 = 0.005;
 const MIN_NUMBERS: usize = 50;
@@ -500,7 +503,9 @@ fn column_checks(plan: &LazyFrame, column: &str, average: bool) -> Result<Vec<Da
         let count = extremes.count("count");
         let few = count as f64 <= (numbers as f64 * MAX_EXTREME_SHARE).max(MIN_CODE_ROWS as f64);
         let without = figure(sum - extremes.get("sum"), numbers - count.min(numbers));
-        if count > 0 && few && changes(shown, without) {
+        let heavy = count as f64 <= numbers as f64 * MAX_HEAVY_SHARE
+            && (shown - without).abs() > shown.abs() * HEAVY_EFFECT;
+        if count > 0 && (few || heavy) && changes(shown, without) {
             let (low, high) = (extremes.get("min"), extremes.get("max"));
             checks.push(DataCheck {
                 value: Some(if low.abs() > high.abs() { low } else { high }),
@@ -603,7 +608,14 @@ fn repeated_amount(
                     .alias("rows"),
             ],
         )?;
-        let (once, sum) = (read.get("once"), read.get("sum"));
+        // The lines without a key are added up in both figures, as the card does.
+        let loose = if key.null_count == 0 {
+            0.0
+        } else {
+            let unkeyed = plan.clone().filter(col(key.name.as_str()).is_null());
+            Row::of(&unkeyed, vec![number(column).sum().alias("sum")])?.get("sum")
+        };
+        let (once, sum) = (read.get("once") + loose, read.get("sum") + loose);
         if read.count("amounts") == 1 && changes(sum, once) {
             return Ok(Some(DataCheck {
                 kind: "repeated".to_owned(),
@@ -676,6 +688,39 @@ mod tests {
         for column in ["netProfit", "Variación", "often"] {
             assert!(checks_of(&frame, column, &[]).is_empty(), "{column}");
         }
+    }
+
+    #[test]
+    fn a_repeated_total_counts_the_lines_without_a_key_too() {
+        // 40 orders of three lines with their total on each, and 30 loose lines.
+        let key = (0..150)
+            .map(|row| (row < 120).then(|| format!("P-{}", row / 3)))
+            .collect::<Vec<_>>();
+        let total = (0..150)
+            .map(|row| {
+                f64::from(if row < 120 {
+                    100 + row / 3
+                } else {
+                    1_000 + row
+                })
+            })
+            .collect::<Vec<_>>();
+        let all = total.iter().sum::<f64>();
+        let once = all
+            - (0..40)
+                .map(|order| 2.0 * f64::from(100 + order))
+                .sum::<f64>();
+        let frame = df!("order_id" => key, "total" => total).unwrap();
+        let metric = serde_json::json!({ "kind": "sum", "column": "total" });
+        let found = data_checks(
+            &frame.clone().lazy(),
+            &profile_dataset(&frame).unwrap(),
+            &[serde_json::from_value(metric).unwrap()],
+            &[],
+        )
+        .unwrap();
+        let repeated = found.iter().find(|check| check.kind == "repeated").unwrap();
+        assert_eq!((repeated.figure, repeated.without), (Some(all), Some(once)));
     }
 
     #[test]

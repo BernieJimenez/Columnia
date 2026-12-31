@@ -1,8 +1,8 @@
 import type { CorrectionSample } from "../../bridge";
 import { renderCellValue } from "../../components/CellText";
 import { Icon, type IconName } from "../../components/Icon";
-import { isBooleanType, isDateType, isDatetimeType, isNumericType } from "../../dataTypes";
-import { formatDataType, formatNumber } from "../../format";
+import { isBooleanType, isDateType, isDatetimeType, isDecimalType, isNumericType } from "../../dataTypes";
+import { decimalText, formatDataType, formatNumber } from "../../format";
 import { plural } from "../../plural";
 
 function typeIcon(dataType: string): IconName {
@@ -15,14 +15,23 @@ function typeIcon(dataType: string): IconName {
  * How the data will look with the checked changes: real rows the engine
  * simulated with the chain «Aplicar» runs. A few examples, and it says so.
  */
-export function CleanedPreview({ sample, updating, withoutRecipe = false }: {
+export function CleanedPreview({ sample: simulated, updating, removed = [], without = [] }: {
   /** null while the first simulation runs: the panel keeps its place. */
   sample: CorrectionSample | null;
   /** The table still shows the previous selection. */
   updating: boolean;
-  /** A recipe will run too, and the engine does not simulate it. */
-  withoutRecipe?: boolean;
+  /** Empty columns that will go too. */
+  removed?: string[] | undefined;
+  /** What will run too and the engine does not simulate. */
+  without?: string[];
 }) {
+  const kept = (_: unknown, index: number) => !removed.includes(simulated?.columns[index]?.name ?? "");
+  const sample = simulated && removed.length > 0
+    ? {
+        columns: simulated.columns.filter(kept),
+        rows: simulated.rows.map((row) => ({ ...row, before: row.before.filter(kept), after: row.after.filter(kept) })),
+      }
+    : simulated;
   const changes = sample?.rows.some((row) => row.after.some((value, index) => value !== (row.before[index] ?? null))) ?? false;
   return (
     <section className="cleaned-preview" aria-labelledby="cleaned-preview-title" aria-busy={updating || undefined}>
@@ -30,7 +39,7 @@ export function CleanedPreview({ sample, updating, withoutRecipe = false }: {
         <h3 id="cleaned-preview-title">Así quedarán tus datos</h3>
         <p>
           {sample
-            ? <>{changes && <><span className="cleaned-preview__key" aria-hidden="true" />Celdas que cambian · </>}{plural(sample.rows.length, "fila de ejemplo", "filas de ejemplo")}{withoutRecipe && " · sin la receta"}</>
+            ? <>{changes && <><span className="cleaned-preview__key" aria-hidden="true" />Celdas que cambian · </>}{plural(sample.rows.length, "fila de ejemplo", "filas de ejemplo")}{without.length > 0 && ` · sin ${without.join(" ni ")}`}</>
             : "Calculando el resultado…"}
         </p>
       </header>
@@ -59,8 +68,10 @@ export function CleanedPreview({ sample, updating, withoutRecipe = false }: {
                   <th scope="row" className="cell--number">{formatNumber(row.rowNumber)}</th>
                   {row.after.map((value, index) => {
                     const before = row.before[index] ?? null;
-                    const changed = before !== value;
                     const column = sample.columns[index];
+                    // «4,25» typed as a number reads the same: its header says it is one now.
+                    const changed = before !== value && !(before !== null && value !== null
+                      && isDecimalType(column?.afterType ?? "") && before === decimalText(value));
                     const earlier = column?.beforeType === "" ? "columna nueva" : `antes: ${before === null ? "nulo" : `«${before}»`}`;
                     return (
                       <td
@@ -68,7 +79,7 @@ export function CleanedPreview({ sample, updating, withoutRecipe = false }: {
                         className={[changed && "cleaned-preview__changed", column && isNumericType(column.afterType) && "cell--number"].filter(Boolean).join(" ") || undefined}
                         title={changed ? earlier.charAt(0).toUpperCase() + earlier.slice(1) : undefined}
                       >
-                        {renderCellValue(value)}
+                        {renderCellValue(value, column?.afterType)}
                         {changed && <span className="visually-hidden"> (cambia; {earlier})</span>}
                       </td>
                     );

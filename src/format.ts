@@ -68,6 +68,16 @@ export function formatBytes(bytes: number): string {
   return `${formatDecimal(value, shown(value) >= 100 ? 0 : 1)} ${BINARY_UNITS[unitIndex]}`;
 }
 
+/**
+ * A decimal of the engine («4.25») as the screen writes numbers: «4,25». The
+ * digits stay, except the noise of adding up in binary (302646.37999999936).
+ */
+export function decimalText(value: string): string {
+  if (!/^-?\d+\.\d+$/.test(value)) return value;
+  const text = value.length > 16 ? String(Number(Number(value).toPrecision(14))) : value;
+  return text.replace(".", ",");
+}
+
 const DATA_TYPE_LABELS: Record<string, string> = {
   string: "Texto",
   str: "Texto",
@@ -76,6 +86,7 @@ const DATA_TYPE_LABELS: Record<string, string> = {
   boolean: "Booleano",
   bool: "Booleano",
   date: "Fecha",
+  date32: "Fecha",
   time: "Hora",
   null: "Vacío",
   // TXT-08: categorical and enum columns are categories, not English names.

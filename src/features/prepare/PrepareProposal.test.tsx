@@ -383,10 +383,14 @@ describe("PrepareProposal result focus and actions", () => {
   it("tras aplicar, «Continuar a Entregar» es la primaria y «Ver qué más» una acción discreta", () => {
     const onContinue = vi.fn();
     const onDismissResult = vi.fn();
-    render(
-      <PrepareProposal items={[]} columnCount={1} busy={false} canUndo result={{ before: profile, after, changes: [] }}
-        onApply={vi.fn()} onUndo={vi.fn()} onDismissResult={onDismissResult} onContinue={onContinue} />,
+    const phase = (left: ProposalItem[]) => (
+      <PrepareProposal items={left} columnCount={1} busy={false} canUndo result={{ before: profile, after, changes: [] }}
+        onApply={vi.fn()} onUndo={vi.fn()} onDismissResult={onDismissResult} onContinue={onContinue} />
     );
+    // With nothing left to propose, the way there led to an empty screen.
+    const view = render(phase([]));
+    expect(screen.queryByRole("button", { name: "Ver qué más se puede mejorar" })).not.toBeInTheDocument();
+    view.rerender(phase(items.slice(1)));
     const next = screen.getByRole("button", { name: "Continuar a Entregar" });
     expect(next).toHaveClass("prepare-proposal__primary");
     const more = screen.getByRole("button", { name: "Ver qué más se puede mejorar" });
@@ -748,13 +752,30 @@ describe("repetir una tarea", () => {
     expect(screen.queryByLabelText(/Normalizar/)).not.toBeInTheDocument();
   });
 
+  it("tras aplicar sigue solo con lo nuevo, no con lo que se dejó sin marcar", () => {
+    const profile = { rowCount: 1, duplicateRowCount: 0, duplicatePercentage: 0, columns: [] } as unknown as DatasetProfile;
+    const types: ProposalItem = {
+      id: "types", title: "Convertir «monto» a número", hint: "", examples: [], columns: [{ name: "monto", missing: 0, sentinels: 0 }],
+    };
+    const finish = (declined: ProposalItem["id"][]) => render(<PrepareProposal
+      items={[types]} columnCount={2} busy={false} canUndo onApply={vi.fn()} onUndo={vi.fn()} onDismissResult={vi.fn()} onContinue={vi.fn()}
+      result={{ before: profile, after: profile, changes: ["2 celdas con espacios recortados"], declined }}
+    />);
+    finish(["types"]);
+    expect(screen.queryByRole("button", { name: "Seguir limpiando" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continuar a Entregar" })).toHaveClass("prepare-proposal__primary");
+    cleanup();
+    finish([]);
+    expect(screen.getByRole("button", { name: "Seguir limpiando" })).toHaveClass("prepare-proposal__primary");
+  });
+
   it("tras aplicar avisa si a la tarea le queda algo, antes de ir a Entregar", () => {
     const profile = { rowCount: 1, duplicateRowCount: 0, duplicatePercentage: 0, columns: [] } as unknown as DatasetProfile;
     const onDismissResult = vi.fn();
     renderTask({ name: "Ventas", cleaning, recipe: null }, {
       result: { before: profile, after: profile, changes: [] }, onDismissResult, onContinue: vi.fn(),
     });
-    fireEvent.click(screen.getByRole("button", { name: "Seguir con la tarea" }));
+    fireEvent.click(screen.getByRole("button", { name: "Seguir limpiando" }));
     expect(onDismissResult).toHaveBeenCalledOnce();
     expect(screen.getByRole("button", { name: "Continuar a Entregar" })).toHaveClass("secondary-action");
   });

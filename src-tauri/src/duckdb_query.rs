@@ -813,7 +813,7 @@ where
             .to_string_lossy()
             .replace('\\', "/")
             .replace('\'', "''");
-        let projection = csv_export_projection(connection, &source)?;
+        let projection = csv_export_projection(connection, &source, delimiter == ';')?;
         let query = format!(
             "SET preserve_insertion_order = true; COPY (SELECT {projection} FROM {source}) TO '{destination}' (FORMAT CSV, HEADER, DELIMITER '{delimiter}')"
         );
@@ -3162,7 +3162,12 @@ fn describe_source_columns(
     Ok(columns)
 }
 
-fn csv_export_projection(connection: &Connection, source: &str) -> Result<String, String> {
+/// `decimal_comma`: for Excel in Spanish, which reads «4.25» as text or a date.
+fn csv_export_projection(
+    connection: &Connection,
+    source: &str,
+    decimal_comma: bool,
+) -> Result<String, String> {
     let columns = describe_source_columns(connection, source)?;
 
     Ok(columns
@@ -3171,7 +3176,13 @@ fn csv_export_projection(connection: &Connection, source: &str) -> Result<String
             let identifier = quote_identifier(&name);
             // Headers get the same protection as values (SEG-01).
             let header = quote_identifier(&crate::dataset::neutralize_spreadsheet_formula(&name));
-            if data_type.to_ascii_uppercase().starts_with("VARCHAR") {
+            let data_type = data_type.to_ascii_uppercase();
+            let decimal = ["DOUBLE", "FLOAT", "DECIMAL"]
+                .iter()
+                .any(|kind| data_type.starts_with(kind) && !data_type.ends_with(']'));
+            if decimal_comma && decimal {
+                format!("replace(CAST({identifier} AS VARCHAR), '.', ',') AS {header}")
+            } else if data_type.starts_with("VARCHAR") {
                 // Same rule as csv_formula_safety::is_signed_number (FUN-07).
                 format!(
                     "CASE WHEN left({identifier}, 1) IN ('=', '+', '-', '@', chr(9), chr(10), chr(13)) AND NOT regexp_full_match({identifier}, '{}') THEN chr(39) || {identifier} ELSE {identifier} END AS {header}",

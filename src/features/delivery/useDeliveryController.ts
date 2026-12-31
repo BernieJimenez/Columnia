@@ -32,6 +32,9 @@ interface DeliverySettings {
   privacyMode?: PrivacyMode;
 }
 
+/** The one that opens well in Excel in Spanish: semicolons and decimal commas. */
+const DEFAULT_EXPORT_FORMAT: ExportFormat = "csv_excel";
+
 interface DeliveryControllerOptions {
   /** Revision of the active dataset; stale export responses are dropped against it. */
   datasetRevisionRef: MutableRefObject<number>;
@@ -52,7 +55,7 @@ export function useDeliveryController({
   datasetFingerprint,
   recipeDraft,
 }: DeliveryControllerOptions) {
-  const [exportFormat, setExportFormat] = useState<ExportFormat>("csv");
+  const [exportFormat, setExportFormat] = useState<ExportFormat>(DEFAULT_EXPORT_FORMAT);
   const [privacyMode, setPrivacyMode] = useState<PrivacyMode>("none");
   const [exportStatus, setExportStatus] = useState<DeliveryExportState>({ kind: "idle" });
   const [contract, setContract] = useState<DeliveryContractState>(INITIAL_DELIVERY_CONTRACT);
@@ -103,7 +106,7 @@ export function useDeliveryController({
 
   /** Output format and protection go back to their defaults. */
   function resetOutput() {
-    setExportFormat("csv");
+    setExportFormat(DEFAULT_EXPORT_FORMAT);
     setPrivacyMode("none");
   }
 
@@ -128,7 +131,7 @@ export function useDeliveryController({
   function applySettings(settings: DeliverySettings) {
     setContract(deliveryContractFromRules(settings.qualityRules ?? []));
     setExportStatus({ kind: "idle" });
-    setExportFormat(settings.exportFormat ?? "csv");
+    setExportFormat(settings.exportFormat ?? DEFAULT_EXPORT_FORMAT);
     setPrivacyMode(settings.privacyMode ?? "none");
   }
 

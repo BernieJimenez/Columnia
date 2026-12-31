@@ -133,14 +133,17 @@ fn undress(value: &str) -> Option<Undressed<'_>> {
     let mut text = value.trim();
     let mut signs = 0;
     let mut negative = false;
-    if let Some(inner) = text
-        .strip_prefix('(')
-        .and_then(|text| text.strip_suffix(')'))
-    {
-        text = inner.trim();
-        negative = true;
-        signs += 1;
-    }
+    let parentheses = |text: &mut &str, negative: &mut bool, signs: &mut u8| {
+        if let Some(inner) = text
+            .strip_prefix('(')
+            .and_then(|text| text.strip_suffix(')'))
+        {
+            *text = inner.trim();
+            *negative = true;
+            *signs += 1;
+        }
+    };
+    parentheses(&mut text, &mut negative, &mut signs);
     let mut currency = None;
     // «-RD$ 5» and «RD$ -5».
     for _ in 0..2 {
@@ -177,6 +180,8 @@ fn undress(value: &str) -> Option<Undressed<'_>> {
         text = rest;
         currency = Some(found);
     }
+    // «$(1,250.00)» and «(1.250,00) €»: the currency outside the parentheses.
+    parentheses(&mut text, &mut negative, &mut signs);
     (signs <= 1 && !(percent && currency.is_some())).then_some(Undressed {
         core: text,
         negative,
@@ -622,6 +627,20 @@ pub(super) fn number_column(name: &str, values: &StringChunked, cast: NumberCast
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_currency_may_sit_outside_the_parentheses_of_a_negative() {
+        for (text, core) in [
+            ("$(1,250.00)", "1,250.00"),
+            ("RD$ (500.00)", "500.00"),
+            ("(1.250,00) €", "1.250,00"),
+            ("($5.00)", "5.00"),
+        ] {
+            let read = undress(text).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!((read.core, read.negative), (core, true), "{text}");
+        }
+        assert!(undress("-$(5.00)").is_none());
+    }
 
     fn tally(values: &[&str]) -> WrittenNumberTally {
         let mut tally = WrittenNumberTally::default();

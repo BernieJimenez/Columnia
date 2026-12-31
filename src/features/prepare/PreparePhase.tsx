@@ -88,7 +88,7 @@ interface PreparePhaseProps {
   onRecipeEditChange?: (draft: SavedRecipe | null) => void;
   /** `times`: the versions that one «Aplicar» wrote, undone together. */
   onUndo: (times?: number) => void;
-  onRedo: () => void;
+  onRedo: (times?: number) => void;
   /**
    * The comparison with another file, shared with «Datos y análisis»: joining,
    * consolidating and resolving conflicts are done here, with history.
@@ -107,6 +107,9 @@ interface PreparePhaseProps {
   onContinue?: () => void;
   /** The reusable task being repeated on this file. */
   task?: TaskPlan | null;
+  /** The name of a saved task for these same columns. */
+  matchingTask?: string | undefined;
+  onRepeatTask?: () => void;
 }
 
 /** The target sits inside «Corregir columna por columna»: open it first, then focus it. */
@@ -174,6 +177,8 @@ export function PreparePhase({
   onRetryProfile,
   onContinue,
   task = null,
+  matchingTask,
+  onRepeatTask,
 }: PreparePhaseProps) {
   const nearDuplicateCount = profileStatus.kind === "ready" ? profileStatus.profile.nearDuplicateRowCount : null;
   const changing = changeStatus.kind === "working";
@@ -198,6 +203,7 @@ export function PreparePhase({
   const pendingPlanComparison = useRef<{
     sourceRevision: number;
     profile: DatasetProfile;
+    declined: ProposalItem["id"][];
   } | null>(null);
   // UX-13: kept here while «Transformar columnas» is closed (the editor
   // unmounts), and in App across phases when it passes `recipeEdit`.
@@ -344,6 +350,7 @@ export function PreparePhase({
       before: pending.profile,
       after: profileStatus.kind === "ready" && profileStatus.profile !== pending.profile ? profileStatus.profile : null,
       changes: changeStatus.changes ?? [],
+      declined: pending.declined,
       revision: datasetRevision,
       versions: changeStatus.versions ?? 1,
     });
@@ -363,7 +370,7 @@ export function PreparePhase({
     // not the result with its way out to Entregar.
     pendingPlanComparison.current = decisions.recipe && task?.cleaning?.recipeFirst
       ? null
-      : { sourceRevision: datasetRevision, profile: profileStatus.profile };
+      : { sourceRevision: datasetRevision, profile: profileStatus.profile, declined: decisions.cleaning.declined };
     setPlanComparison(null);
     onApplyRecommended(options, decisions);
   }
@@ -458,9 +465,12 @@ export function PreparePhase({
     : issues;
   const proposalShown = (profileStatus.kind === "ready" || currentPlanComparison !== null) && hasColumns;
   const latestChange = changeStatus.kind === "applied" ? changeStatus.message : undefined;
+  // «Aplicar» of a task writes several versions: its line moves them together.
+  const resultVersions = changeStatus.kind === "applied" ? changeStatus.versions ?? 1 : 1;
   const latestUnchanged = changeStatus.kind === "applied" && changeStatus.unchanged === true;
   // Tied to the change only: opening or closing a tool must not announce it again.
-  const spokenSummary = latestChange && !latestUnchanged && historyStatus.lastChange
+  // The engine sums up its last version, which is not the whole of several.
+  const spokenSummary = latestChange && !latestUnchanged && resultVersions === 1 && historyStatus.lastChange
     ? formatChangeSummary(historyStatus.lastChange)
     : null;
   const frame = (tool: PrepareTool) => ({
@@ -496,8 +506,8 @@ export function PreparePhase({
           busy={changing}
           focusAction={focusResultLine}
           onFocusHandled={clearResultLineFocus}
-          onUndo={() => { requestResultLineFocus(); onUndo(); }}
-          onRedo={() => { requestResultLineFocus(); onRedo(); }}
+          onUndo={() => { requestResultLineFocus(); onUndo(resultVersions); }}
+          onRedo={() => { requestResultLineFocus(); onRedo(resultVersions); }}
           onDismiss={() => setDismissedResult(changeStatus)}
         />
       )}
@@ -562,6 +572,8 @@ export function PreparePhase({
           onShowNulls={() => showNulls("missingValues")}
           pendingDecisions={issues.length > 0}
           task={task}
+          matchingTask={matchingTask}
+          onRepeatTask={onRepeatTask}
           renameCount={columnsToRename(dataset.columns)}
           onOpenRecipe={openRecipe}
         />

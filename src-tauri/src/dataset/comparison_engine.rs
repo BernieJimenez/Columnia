@@ -3350,6 +3350,8 @@ where
         conflicts_truncated,
         can_consolidate,
         compared_source_note: None,
+        matched_types_note: None,
+        differing_type_columns: None,
         options: current_comparison_options(),
     })
 }
@@ -3461,6 +3463,8 @@ pub(super) fn compare_parquet_source(
         conflicts_truncated,
         can_consolidate,
         compared_source_note: None,
+        matched_types_note: None,
+        differing_type_columns: None,
         options: current_comparison_options(),
     })
 }
@@ -3620,6 +3624,8 @@ where
         conflicts_truncated,
         can_consolidate,
         compared_source_note: None,
+        matched_types_note: None,
+        differing_type_columns: None,
         options: current_comparison_options(),
     })
 }

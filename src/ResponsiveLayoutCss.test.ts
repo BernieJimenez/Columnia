@@ -25,20 +25,11 @@ describe("diseño a 320 px (AUD-055)", () => {
     expect(styles).toMatch(/\.table-region \{[^}]*position: relative/);
     expect(styles).toMatch(/\.profile-region \{[^}]*position: relative/);
     expect(styles).toMatch(/\.quality-chart__table \{[^}]*position: relative/);
-    expect(styles).toMatch(/\.quality-temporal__table \{[^}]*position: relative/);
     expect(styles).toMatch(/\.quality-temporal-trend__table \{[^}]*position: relative/);
   });
 });
 
 describe("Revisar a 320 px", () => {
-  it("la etiqueta de la distribución numérica envuelve: nombre legible y Q1/Mediana/Q3 en --text-secondary", () => {
-    expect(styles).toMatch(/\.quality-chart__label--stats \{[^}]*flex-wrap: wrap/);
-    expect(styles).toMatch(/\.quality-chart__label--stats span \{[^}]*flex: 1 1 auto;[^}]*white-space: normal;[^}]*overflow-wrap: anywhere/);
-    expect(styles).toMatch(/max-width: 520px\) \{\s*\.quality-chart__label--stats strong \{ flex-basis: 100%/);
-    expect(styles).toMatch(/\.quality-chart__label--stats strong \{[^}]*color: var\(--text-secondary\)/);
-    expect(styles).toMatch(/\.quality-chart__label--stats strong \{ color: var\(--text-secondary\)/);
-    expect(styles).not.toMatch(/\.quality-chart__label--stats[^{]*\{[^}]*var\(--accent\)/);
-  });
   it("«Más análisis» no pone una caja dentro del plegable y el resultado de la comparación va en línea", () => {
     expect(dataViews).toMatch(/\.review-more__section > \.quality-visuals \{[^}]*border: 0/);
     expect(read("src/workflow-styles.css")).toMatch(/\.comparison-counts \{ display: flex; flex-wrap: wrap/);

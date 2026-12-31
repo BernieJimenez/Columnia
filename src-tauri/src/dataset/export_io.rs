@@ -94,6 +94,10 @@ where
     let mut writer = CsvWriter::new(&mut *output)
         .with_separator(if excel { b';' } else { b',' })
         .with_decimal_comma(excel)
+        // As DuckDB writes the large files, and as Excel reads it: the default
+        // «2024-02-29T08:30:00.000» stays as text there. `%.f` adds the
+        // fraction of a second only when there is one.
+        .with_datetime_format(Some("%Y-%m-%d %H:%M:%S%.f".into()))
         .with_batch_size(batch_size)
         .batched(frame.schema().as_ref())
         .map_err(|error| format!("No se pudo preparar el escritor CSV: {error}"))?;

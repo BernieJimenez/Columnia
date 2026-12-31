@@ -233,6 +233,7 @@ function ComparisonResult({
       </p>
       <div className="comparison-notes">
         {comparison.comparedSourceNote && <p className="comparison-key-status">{comparison.comparedSourceNote}</p>}
+        {comparison.matchedTypesNote && <p className="comparison-key-status">{comparison.matchedTypesNote}</p>}
         {optionsSummary && <p className="comparison-key-status">{optionsSummary}</p>}
         <p className="comparison-key-status">Para cambiar la clave, descarta antes la comparación.</p>
       </div>

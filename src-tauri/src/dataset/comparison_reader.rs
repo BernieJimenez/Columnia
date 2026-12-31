@@ -31,7 +31,8 @@ pub(super) fn current_comparison_side(app: &AppHandle) -> Result<CurrentComparis
 }
 
 /// Compares the active dataset with a compared snapshot already on disk, by
-/// the given key; from disk when it can, in memory otherwise (ARQ-08).
+/// the given key; from disk when it can, in memory otherwise (ARQ-08). Also
+/// returns the copy it used: the file read like the current data.
 fn compare_with_current(
     app: &AppHandle,
     current: CurrentComparisonSide,
@@ -40,7 +41,7 @@ fn compare_with_current(
     compared_row_count: usize,
     key_columns: &[String],
     cancellation: &DatasetComparisonCancellation,
-) -> Result<DatasetComparison, String> {
+) -> Result<(DatasetComparison, PathBuf), String> {
     let is_cancelled = cancellation.callback();
     let state = app.state::<DatasetState>();
     let read_from_disk = current.snapshot.is_some() || current.source.is_some();
@@ -69,7 +70,12 @@ fn compare_with_current(
         (Some(directory), snapshot_path, row_count)
     };
 
-    match compare_parquet_sources_with_cancel(
+    let comparison_types::MatchedCopy {
+        path: matched_path,
+        note,
+    } = comparison_types::match_comparison_copy(&current_path, compared_path, &is_cancelled)?;
+    let compared_path = matched_path.as_path();
+    let compared = match compare_parquet_sources_with_cancel(
         &current_path,
         &current.file_name,
         current_row_count,
@@ -113,7 +119,14 @@ fn compare_with_current(
                 )),
             }
         }
+    };
+    let mut comparison = compared?;
+    comparison.matched_types_note = note;
+    if !comparison.schema_compatible {
+        let differing = comparison_types::differing_types(&current_path, compared_path)?;
+        comparison.differing_type_columns = (!differing.is_empty()).then_some(differing);
     }
+    Ok((comparison, matched_path))
 }
 
 pub(super) async fn compare_dataset_impl(
@@ -144,7 +157,7 @@ pub(super) async fn compare_dataset_impl(
     let path = selection
         .into_path()
         .map_err(|error| format!("No se pudo resolver la ruta seleccionada: {error}"))?;
-    let (path, file_size_bytes, extension) = validate_dataset_file(&path)?;
+    let (path, _, extension) = validate_dataset_file(&path)?;
     let compared_file_name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -156,8 +169,15 @@ pub(super) async fn compare_dataset_impl(
         let _options = ComparisonOptionsScope::enter(options);
         let is_cancelled = cancellation_for_work.callback();
         cancellation_for_work.ensure()?;
+        // Its titles or its «sep=;» are left out as when it is opened.
+        let regular = if matches!(extension.as_str(), "csv" | "tsv" | "txt") {
+            import_source_inspection::regular_copy(&path, &extension, &is_cancelled)?
+        } else {
+            None
+        };
+        let source = regular.as_ref().map_or(path.as_path(), |copy| &copy.path);
         let (directory, snapshot_path, compared_row_count) =
-            match persist_comparison_file_with_cancel(&path, &extension, is_cancelled.clone()) {
+            match persist_comparison_file_with_cancel(source, &extension, is_cancelled.clone()) {
                 Ok(snapshot) => snapshot,
                 Err(error) => {
                     cancellation_for_work.ensure()?;
@@ -165,7 +185,7 @@ pub(super) async fn compare_dataset_impl(
                 }
             };
 
-        let mut comparison = compare_with_current(
+        let (mut comparison, snapshot_path) = compare_with_current(
             &app,
             current,
             &snapshot_path,
@@ -179,15 +199,17 @@ pub(super) async fn compare_dataset_impl(
         let state = app.state::<DatasetState>();
         cancellation_for_work.commit(|| {
             clear_conflict_index();
-            *state.comparison.lock_recovering() = Some(PendingComparison {
+            let mut pending = PendingComparison {
                 file_name: compared_file_name,
-                file_size_bytes,
+                file_size_bytes: 0,
                 row_count: compared_row_count,
                 _directory: directory,
-                snapshot_path,
+                snapshot_path: PathBuf::new(),
                 key_columns,
                 options,
-            });
+            };
+            pending.use_copy(snapshot_path)?;
+            *state.comparison.lock_recovering() = Some(pending);
             Ok(Some(comparison))
         })
     })
@@ -228,10 +250,11 @@ pub(super) async fn refresh_dataset_comparison_impl(
     tauri::async_runtime::spawn_blocking(move || {
         let _options = ComparisonOptionsScope::enter(options);
         cancellation.ensure()?;
-        let comparison = compare_with_current(
+        // Read again like the data are now: undoing gives them back as text.
+        let (comparison, matched_path) = compare_with_current(
             &app,
             current,
-            &snapshot_path,
+            &comparison_types::original_comparison_copy(&snapshot_path),
             &compared_file_name,
             compared_row_count,
             &key_columns,
@@ -239,16 +262,20 @@ pub(super) async fn refresh_dataset_comparison_impl(
         )?;
         let state = app.state::<DatasetState>();
         cancellation.commit(|| {
-            let still_active = state
-                .comparison
-                .lock_recovering()
-                .as_ref()
-                .is_some_and(|pending| {
-                    pending.snapshot_path == snapshot_path && pending.key_columns == key_columns
-                });
-            if !still_active {
+            let mut active = state.comparison.lock_recovering();
+            let Some(pending) = active.as_mut().filter(|pending| {
+                pending.snapshot_path == snapshot_path && pending.key_columns == key_columns
+            }) else {
                 return Ok(None);
+            };
+            if matched_path != snapshot_path {
+                pending.use_copy(matched_path)?;
+                // The file as it was read stays to be matched again.
+                if snapshot_path != comparison_types::original_comparison_copy(&snapshot_path) {
+                    let _ = fs::remove_file(&snapshot_path);
+                }
             }
+            drop(active);
             // The conflict pages belong to the dataset compared before.
             clear_conflict_index();
             Ok(Some(comparison))

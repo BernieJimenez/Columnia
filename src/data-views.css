@@ -324,18 +324,8 @@ html[data-density="compact"] .col-profile { min-height: calc(30px + 4.05 * .75re
 }
 
 /* Revisar (2026-11-13): «No se corrige solo», the figure of global completeness and the profile error. */
-p.quality-snapshot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 12px;
-  margin: 16px 0 0;
-  font-size: .875rem;
-}
-p.quality-snapshot > span { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 /* A «sin dato» marker the completeness figure counts as a value (Más análisis). */
 .quality-marker-note { display: block; margin-top: 2px; color: var(--text-secondary); font-size: .75rem; line-height: 1.4; }
-.quality-visuals__caveat { margin: 10px 0 0; color: var(--text-secondary); font-size: .78rem; line-height: 1.5; }
 .review-more__section { display: grid; gap: 10px; min-width: 0; }
 .review-more__section > h4 { margin: 0; font-size: 1rem; }
 .review-more__section > .quality-visuals { margin-top: 0; padding: 0; border: 0; background: none; }

@@ -99,6 +99,20 @@ function defaultDelimitedHeaderReview(): DelimitedHeaderReview {
   };
 }
 
+/** Two columns with their names: nothing in it is doubtful. */
+function clearHeaderReview(): DelimitedHeaderReview {
+  const review = defaultDelimitedHeaderReview();
+  return {
+    ...review,
+    firstRow: {
+      ...review.firstRow,
+      columns: [{ name: "Provincia", dataType: "String" }, { name: "Población", dataType: "String" }],
+      rows: [["Ávila", "57000"]],
+    },
+    generated: { ...review.generated, rows: [["Provincia", "Población"], ["Ávila", "57000"]] },
+  };
+}
+
 beforeEach(() => {
   // Without a simulation the proposal keeps the profile estimate (FUN-12);
   // in these tests the engine call would never answer.
@@ -393,7 +407,7 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Aplicar \d+ cambios?$/ }));
     await screen.findAllByText(/^1 nulo en 1 columna/);
     await switchPhase("Entregar");
-    fireEvent.click(await screen.findByRole("button", { name: "Validar y exportar CSV" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Validar y exportar CSV para Excel" }));
     await waitFor(() => expect(validate).toHaveBeenCalled());
     expect(validate.mock.calls[0]?.[0]).toEqual([{ column: "ciudad", kind: "not_null", maxInvalid: 0 }]);
   });
@@ -881,6 +895,34 @@ describe("App", () => {
     })));
   });
 
+  it("ofrece la tarea guardada para las mismas columnas y la repite con un clic", async () => {
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+    vi.spyOn(bridge, "getAppInfo").mockResolvedValue({ name: "Columnia", version: "0.26.0", platform: "windows" });
+    const { task, summary } = reusableTaskFixture();
+    vi.spyOn(bridge, "listReusableTasks").mockResolvedValue([
+      { ...summary, id: "otra", name: "Otra", inputColumnCount: 7 },
+      { ...summary, id: "cambiada", name: "Cambiada" },
+      summary,
+    ]);
+    const check = vi.spyOn(bridge, "checkReusableTaskSchema").mockImplementation(async (id) => ({
+      status: id === summary.id ? "ready" : "review_required", missingColumns: [], addedColumns: [], changedTypes: [], orderChanged: false,
+    }));
+    const open = vi.spyOn(bridge, "openReusableTask").mockResolvedValue(task);
+    mockDatasetLoad({
+      fileName: "cierre-nuevo.csv", fileSizeBytes: 32, rowCount: 1, columnCount: 1,
+      columns: [{ name: "id", dataType: "Int64" }], rows: [["20"]],
+    });
+    renderAppWithHeaderConfirmation();
+    await chooseFile("Elegir archivo");
+    expect(await screen.findByText(/Tiene las columnas de tu tarea «Cierre recurrente»/)).toBeInTheDocument();
+    expect(check.mock.calls.map(([id]) => id)).toEqual(["cambiada", summary.id]);
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Repetirla" }));
+    expect(await screen.findByText("Marcado como en la tarea «Cierre recurrente».")).toBeInTheDocument();
+    expect(screen.getByLabelText("Aplicar la receta «Renombrar id»")).toBeChecked();
+    expect(screen.queryByText(/Tiene las columnas de tu tarea/)).not.toBeInTheDocument();
+  });
+
   it("detecta un esquema incompatible en el preflight y carga sin aplicar el perfil guardado", async () => {
     Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
     vi.spyOn(bridge, "getAppInfo").mockResolvedValue({
@@ -1094,7 +1136,7 @@ describe("App", () => {
     });
     vi.mocked(bridge.previewDelimitedHeaderReview)
       .mockRejectedValueOnce(new Error("__columnia_legacy_encoding__:windows-1252:Provincia;Población;Año"))
-      .mockResolvedValueOnce(defaultDelimitedHeaderReview());
+      .mockResolvedValueOnce(clearHeaderReview());
     const convert = vi.spyOn(bridge, "convertDatasetSelectionEncoding").mockResolvedValue({
       selectionId: "selection-test",
       fileName: "excel_es_ansi.csv",
@@ -1120,7 +1162,9 @@ describe("App", () => {
     expect(within(importDialog).getByRole("button", { name: "Convirtiendo…" })).toBeDisabled();
     expect(within(importDialog).getByRole("button", { name: /Revisar esquema|Reintentar esquema/ })).toBeDisabled();
     await waitFor(() => expect(convert).toHaveBeenCalledWith("selection-test"));
-    expect(await within(importDialog).findByRole("region", { name: "Vista previa de la interpretación" })).toBeInTheDocument();
+    // Nothing else is doubtful: it opens without a second dialog.
+    await waitFor(() => expect(bridge.loadDatasetSelection).toHaveBeenCalledOnce());
+    expect(importDialog).not.toBeInTheDocument();
     expect(bridge.previewDelimitedHeaderReview).toHaveBeenCalledTimes(2);
   });
 
@@ -1133,7 +1177,7 @@ describe("App", () => {
       fileName: "ventas.csv", fileSizeBytes: 70_000, rowCount: 1, columnCount: 1,
       columns: [{ name: "value", dataType: "String" }], rows: [["ok"]],
     });
-    vi.mocked(bridge.previewDelimitedHeaderReview).mockResolvedValue(defaultDelimitedHeaderReview());
+    vi.mocked(bridge.previewDelimitedHeaderReview).mockResolvedValue(clearHeaderReview());
     vi.mocked(bridge.previewDatasetSelection).mockRejectedValueOnce(
       new Error("__columnia_legacy_encoding__:windows-1252:"),
     );
@@ -1155,8 +1199,9 @@ describe("App", () => {
       selectionId: "selection-test", fileName: "ventas.csv", fileSizeBytes: 70_010, format: "csv",
       sheets: [], defaultSheetId: null, isCompressedContainer: false, resourceEstimate: resourceEstimate(70_010),
     });
-    // The converted copy is reviewed on its own: one click left to load it.
-    expect(await within(importDialog).findByRole("button", { name: "Cargar archivo" })).toBeEnabled();
+    // The converted copy is reviewed on its own and, without doubts, it opens.
+    await waitFor(() => expect(bridge.loadDatasetSelection).toHaveBeenCalledOnce());
+    expect(importDialog).not.toBeInTheDocument();
   });
 
   it("avisa en Cargar si la sesión anterior se cerró de forma inesperada (DAT-01)", async () => {
@@ -1304,7 +1349,7 @@ describe("App", () => {
 
     fireEvent.click(within(applicationReview).getByRole("button", { name: "Seguir sin esos ajustes" }));
     await switchPhase("Entregar");
-    expect(screen.getByRole("combobox", { name: "Formato de exportación" })).toHaveValue("csv");
+    expect(screen.getByRole("combobox", { name: "Formato de exportación" })).toHaveValue("csv_excel");
     expect(screen.getByRole("combobox", { name: "Protección de datos personales" })).toHaveValue("none");
     expect(applyRecipeSpy).not.toHaveBeenCalled();
   });
@@ -1595,7 +1640,7 @@ describe("App", () => {
     await waitFor(() => expect(saveSpy).toHaveBeenCalledWith(
       null,
       project.name,
-      { qualityRules: [], recipeDraft: null, reviewTab: "diagnosis", previewOffset: 0, activePhase: "load", queryEngine: "polars", analysisSampleRows: 100_000, performanceProfile: "balanced", exportFormat: "csv", privacyMode: "none", comparisonKeyColumns: [], joinType: "inner", importProfile: { version: 1, format: "csv", headerMode: "firstRow", dateConvention: "unresolved", numberConvention: "unresolved", schema: [{ name: "total", dataType: "Int64" }] } },
+      { qualityRules: [], recipeDraft: null, reviewTab: "diagnosis", previewOffset: 0, activePhase: "load", queryEngine: "polars", analysisSampleRows: 100_000, performanceProfile: "balanced", exportFormat: "csv_excel", privacyMode: "none", comparisonKeyColumns: [], joinType: "inner", importProfile: { version: 1, format: "csv", headerMode: "firstRow", dateConvention: "unresolved", numberConvention: "unresolved", schema: [{ name: "total", dataType: "Int64" }] } },
     ));
     expect(await screen.findByText(`Proyecto “${project.name}” guardado.`)).toBeInTheDocument();
     await waitFor(() => expect(listSpy.mock.calls.length).toBeGreaterThanOrEqual(2));
@@ -1659,7 +1704,7 @@ describe("App", () => {
     await waitFor(() => expect(saveSpy).toHaveBeenCalledWith(
       null,
       project.name,
-      { qualityRules: [], recipeDraft: null, reviewTab: "diagnosis", previewOffset: 0, activePhase: "load", queryEngine: "polars", analysisSampleRows: 100_000, performanceProfile: "balanced", exportFormat: "csv", privacyMode: "none", comparisonKeyColumns: [], joinType: "inner", importProfile: { version: 1, format: "csv", headerMode: "firstRow", dateConvention: "unresolved", numberConvention: "unresolved", schema: [{ name: "email", dataType: "String" }] } },
+      { qualityRules: [], recipeDraft: null, reviewTab: "diagnosis", previewOffset: 0, activePhase: "load", queryEngine: "polars", analysisSampleRows: 100_000, performanceProfile: "balanced", exportFormat: "csv_excel", privacyMode: "none", comparisonKeyColumns: [], joinType: "inner", importProfile: { version: 1, format: "csv", headerMode: "firstRow", dateConvention: "unresolved", numberConvention: "unresolved", schema: [{ name: "email", dataType: "String" }] } },
     ));
     await waitFor(() => expect(listSpy.mock.calls.length).toBeGreaterThanOrEqual(2));
 
@@ -1914,7 +1959,7 @@ describe("App", () => {
     expect(within(screen.getByRole("navigation", { name: "Flujo de preparación de datos" })).getByRole("button", { name: /Limpiar/ })).toHaveAttribute("aria-current", "step");
     expect(await findProposal()).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Elegir archivo" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Exportar CSV" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Exportar CSV para Excel" })).not.toBeInTheDocument();
     expect(screen.getByText(/ · 2[.,]0 KiB$/)).toBeInTheDocument();
     await openQualityAndAnalyze();
     const diagnosisTab = screen.getByRole("tab", { name: "Diagnóstico" });
@@ -2295,7 +2340,7 @@ describe("App", () => {
     await screen.findByText("ventas.csv", { selector: ".dataset-bar__name" });
     await switchPhase("Entregar");
     fireEvent.click(screen.getByRole("checkbox", { name: "Confirmo que quiero exportar sin validar la calidad" }));
-    const exportButton = screen.getByRole("button", { name: "Exportar CSV" });
+    const exportButton = screen.getByRole("button", { name: "Exportar CSV para Excel" });
     act(() => {
       fireEvent.click(exportButton);
       fireEvent.click(exportButton);
@@ -2325,12 +2370,12 @@ describe("App", () => {
     await openQualityAndAnalyze();
     await switchPhase("Entregar");
     fireEvent.click(screen.getByRole("radio", { name: /^Validar calidad/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Validar y exportar CSV" }));
+    fireEvent.click(screen.getByRole("button", { name: "Validar y exportar CSV para Excel" }));
 
     expect(await screen.findByText("Contrato aprobado")).toBeInTheDocument();
     expect(validationSpy).toHaveBeenCalledWith([{ column: "total", kind: "not_null", maxInvalid: 0 }]);
     await waitFor(() => expect(exportSpy).toHaveBeenCalledWith(
-      "csv", [{ column: "total", kind: "not_null", maxInvalid: 0 }], false, expect.any(Function), "none",
+      "csv_excel", [{ column: "total", kind: "not_null", maxInvalid: 0 }], false, expect.any(Function), "none",
     ));
     // FUN-10: paging the preview in Revisar keeps the approved contract.
     vi.spyOn(bridge, "getDatasetPage").mockResolvedValue({ offset: 50, rows: [["200"]] });
@@ -2365,7 +2410,7 @@ describe("App", () => {
     await openQualityAndAnalyze();
     await switchPhase("Entregar");
     fireEvent.click(screen.getByRole("radio", { name: /^Validar calidad/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Validar y exportar CSV" }));
+    fireEvent.click(screen.getByRole("button", { name: "Validar y exportar CSV para Excel" }));
     expect(await screen.findByText("Contrato fallido")).toBeInTheDocument();
     expect(exportSpy).not.toHaveBeenCalled();
 
@@ -2373,8 +2418,8 @@ describe("App", () => {
     // la tolerancia deja la regla desactualizada y lo desbloquea.
     fireEvent.change(screen.getByRole("spinbutton", { name: "Incumplimientos máximos regla 1" }), { target: { value: "1" } });
     expect(screen.getByText("Resultado desactualizado")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Validar y exportar CSV" })).not.toHaveAttribute("aria-disabled", "true");
-    fireEvent.click(screen.getByRole("button", { name: "Validar y exportar CSV" }));
+    expect(screen.getByRole("button", { name: "Validar y exportar CSV para Excel" })).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Validar y exportar CSV para Excel" }));
     expect(await screen.findByText("Contrato aprobado")).toBeInTheDocument();
     await waitFor(() => expect(exportSpy).toHaveBeenCalledTimes(1));
   });
@@ -4381,7 +4426,7 @@ describe("App", () => {
     await screen.findByText("ventas.csv", { selector: ".dataset-bar__name" });
     await switchPhase("Entregar");
     fireEvent.click(screen.getByRole("checkbox", { name: "Confirmo que quiero exportar sin validar la calidad" }));
-    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV para Excel" }));
 
     fireEvent.click(await screen.findByRole("button", { name: "Cancelar" }));
     await waitFor(() => expect(cancel).toHaveBeenCalledWith("export"));

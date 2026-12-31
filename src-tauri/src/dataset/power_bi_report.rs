@@ -714,16 +714,40 @@ fn unique_days(figures: &Figures, date: &str) -> Result<Vec<NaiveDate>, String> 
     Ok(days.iter().filter_map(|group| group.day).collect())
 }
 
-/// First day after the data. A figure a month, dated on the first day, stands
-/// for the whole month.
+/// First day after the data. A figure a month, dated always on the same day
+/// (the 1st, the 15th, the last one), stands for the whole month.
 fn covered_until(dates: &[NaiveDate]) -> Option<NaiveDate> {
     let last = dates.iter().max()?;
-    if dates.iter().all(|date| date.day() == 1) {
-        let yearly = dates.iter().all(|date| date.month() == 1);
-        last.checked_add_months(chrono::Months::new(if yearly { 12 } else { 1 }))
+    let first_of_month = dates.iter().all(|date| date.day() == 1);
+    let same_day = dates.iter().all(|date| date.day() == last.day());
+    let month_ends = dates
+        .iter()
+        .all(|date| date.succ_opt().is_some_and(|next| next.day() == 1));
+    let spread = dates.iter().any(|date| date != last);
+    if first_of_month || spread && (same_day || month_ends) {
+        let yearly = dates.iter().all(|date| date.month() == last.month());
+        let start = if yearly {
+            NaiveDate::from_ymd_opt(last.year(), 1, 1)
+        } else {
+            last.with_day(1)
+        };
+        start?.checked_add_months(chrono::Months::new(if yearly { 12 } else { 1 }))
     } else {
         last.succ_opt()
     }
+}
+
+/// Days without data at the end of a period that still leave it whole: a
+/// weekend closes a month, the holidays a year. More of them would pass off a
+/// cut as a fall.
+fn is_whole(covered: NaiveDate, end: NaiveDate, period: Period) -> bool {
+    let allowed = match period {
+        Period::Day => 0,
+        Period::Month => 3,
+        Period::Quarter => 5,
+        Period::Year => 7,
+    };
+    end.signed_duration_since(covered).num_days() <= allowed
 }
 
 /// «jul 2023 solo llega al día 1»: a period cut short looks like a fall.
@@ -740,10 +764,7 @@ fn cut_short(figures: &Figures, date: &str, period: Period) -> Result<Option<Str
         let start = NaiveDate::from_ymd_opt(last.year(), month, 1)?;
         let end = start.checked_add_months(chrono::Months::new(length))?;
         let short = MONTHS[last.month0() as usize];
-        let days = |from: NaiveDate, to: NaiveDate| to.signed_duration_since(from).num_days();
-        let missing = days(covered_until(&dates)?, end);
-        // The last day of a month without sales changes nothing.
-        (missing * 10 > days(start, end)).then(|| match period {
+        (!is_whole(covered_until(&dates)?, end, period)).then(|| match period {
             Period::Month => format!("{short} {} solo llega al día {}", last.year(), last.day()),
             _ => format!("{} solo llega al {} {short}", period.of(last), last.day()),
         })
@@ -771,12 +792,14 @@ fn last_change(figures: &Figures, date: &str, period: Period) -> Result<Option<C
     let change = || {
         let mut start = start_of(*last)?;
         let mut end = start.checked_add_months(step)?;
-        if covered? < end {
+        let compared = if yearly { Period::Year } else { Period::Month };
+        if !is_whole(covered?, end, compared) {
             end = start;
             start = start.checked_sub_months(step)?;
         }
         let previous = start.checked_sub_months(step)?;
-        (*first <= previous).then(|| Change {
+        // From the first working day, as it reaches the last one.
+        is_whole(previous, *first, compared).then(|| Change {
             date: date.to_owned(),
             previous,
             start,

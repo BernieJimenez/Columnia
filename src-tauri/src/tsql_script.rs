@@ -195,7 +195,15 @@ impl TsqlTarget {
         if columns.is_empty() {
             return Err("SQL Server requiere al menos una columna.".to_owned());
         }
+        let mut names = std::collections::HashSet::new();
         for column in columns {
+            // With the usual collations «Ciudad» and «ciudad» are one name.
+            if !names.insert(column.name.trim_end().to_lowercase()) {
+                return Err(format!(
+                    "SQL Server no distingue mayúsculas en los nombres y «{}» se repite; cámbiale el nombre en Limpiar antes de exportar.",
+                    column.name.escape_debug()
+                ));
+            }
             let length = column.name.chars().count();
             if length == 0 || length > MAX_IDENTIFIER_CHARS {
                 return Err(format!(

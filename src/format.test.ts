@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatBytes, formatDataType, formatDecimal, formatPercent } from "./format";
+import { decimalText, formatBytes, formatDataType, formatDecimal, formatPercent } from "./format";
 
 // The interface is only in Spanish: the decimal comma does not depend on the system locale.
 const decimalSeparator = ",";
@@ -16,6 +16,14 @@ describe("formateo visible", () => {
     expect(formatPercent(0.001)).toBe(`<0${decimalSeparator}1%`);
     expect(formatPercent(100)).toBe(`100${decimalSeparator}0%`);
     expect(formatPercent(0)).toBe(`0${decimalSeparator}0%`);
+  });
+
+  it("escribe un decimal con coma y sin el ruido de la coma flotante, y no toca lo demás", () => {
+    expect(decimalText("4.25")).toBe("4,25");
+    expect(decimalText("288938.9999999996")).toBe("288939");
+    expect(decimalText("945266.4900000009")).toBe("945266,49");
+    expect(decimalText("-0.30000000000000004")).toBe("-0,3");
+    for (const other of ["12", "1.2.3", "1e-7", "2026-01-02", "NaN"]) expect(decimalText(other)).toBe(other);
   });
 
   it("expresa tamaños en unidades binarias coherentes", () => {

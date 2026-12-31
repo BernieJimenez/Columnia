@@ -33,6 +33,11 @@ export function removeEmptyRows(): Promise<DatasetMutation> {
   return invoke<DatasetMutation>("remove_empty_rows");
 }
 
+/** «TOTAL», «Subtotal marzo»: rows that add up the ones above. */
+export function removeTotalRows(): Promise<DatasetMutation> {
+  return invoke<DatasetMutation>("remove_total_rows");
+}
+
 export function enableRowAudit(): Promise<DatasetMutation> {
   return invoke<DatasetMutation>("enable_row_audit");
 }

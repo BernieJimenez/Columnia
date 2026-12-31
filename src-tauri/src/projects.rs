@@ -1591,16 +1591,43 @@ impl ProjectStore {
         if existing.is_none() && updating {
             return Err("El proyecto solicitado no existe.".to_owned());
         }
-        let generation = random_id(&connection)?;
-        let snapshot_name = format!("{id}-{generation}.parquet");
-        let generation_name = format!("{id}-{generation}");
-        let generation_path = self.snapshots.join(&generation_name);
-        let mut generation_guard = StagedGenerationGuard::new(generation_path.clone());
         let row_count = usize_to_i64(active.row_count)?;
         let column_count = usize_to_i64(active.column_count)?;
         let history_manifest = history_manifest(&active.history);
         let history_manifest_json = serde_json::to_string(&history_manifest)
             .map_err(|_| "No se pudo validar el historial del proyecto.".to_owned())?;
+        // Each version of the history has its own id, so the same history at
+        // the same point is the same data. Then only the view changed (a tab,
+        // a page, a filter): writing everything again made a new version that
+        // pushed the useful ones out.
+        let same_data = existing.as_ref().and_then(|stored| {
+            let folder = stored.generation_name.clone()?;
+            (history_manifest.snapshots_enabled
+                && !history_manifest.entries.is_empty()
+                && stored.history_manifest_json.as_deref() == Some(&history_manifest_json)
+                && stored.summary.dataset_file_name == active.file_name
+                && stored.summary.row_count == active.row_count
+                // A change of name, rules or recipe is work worth a version.
+                && stored.summary.name == name
+                && stored.quality_rules_json == quality_rules_json
+                && stored.recipe_draft_json == recipe_draft_json
+                && self.snapshots.join(&folder).join("current.parquet").is_file())
+            .then(|| (stored.snapshot_name.clone(), folder))
+        });
+        let writes_data = same_data.is_none();
+        let (snapshot_name, generation_name) = match same_data {
+            Some(names) => names,
+            None => {
+                let generation = random_id(&connection)?;
+                (
+                    format!("{id}-{generation}.parquet"),
+                    format!("{id}-{generation}"),
+                )
+            }
+        };
+        let generation_path = self.snapshots.join(&generation_name);
+        let mut generation_guard =
+            writes_data.then(|| StagedGenerationGuard::new(generation_path.clone()));
         let profile_json = active
             .profile
             .as_ref()
@@ -1608,14 +1635,16 @@ impl ProjectStore {
             .transpose()
             .map_err(|_| "No se pudo validar el perfil del proyecto.".to_owned())?;
         ensure_project_save_not_cancelled(is_cancelled())?;
-        let frame = std::mem::replace(&mut active.frame, DataFrame::empty());
-        write_generation_with_cancel(
-            frame,
-            active.current_snapshot_path.as_deref(),
-            &active.history,
-            &generation_path,
-            is_cancelled.clone(),
-        )?;
+        if writes_data {
+            let frame = std::mem::replace(&mut active.frame, DataFrame::empty());
+            write_generation_with_cancel(
+                frame,
+                active.current_snapshot_path.as_deref(),
+                &active.history,
+                &generation_path,
+                is_cancelled.clone(),
+            )?;
+        }
         ensure_project_save_not_cancelled(is_cancelled())?;
         let storage_bytes = self
             .generation_storage_bytes(&generation_path, Some(&history_manifest))
@@ -1625,9 +1654,19 @@ impl ProjectStore {
             .profile
             .as_ref()
             .map(|_| {
-                hash_file_sha256_with_cancel(&generation_path.join("current.parquet"), || {
-                    is_cancelled()
-                })
+                let known = existing
+                    .as_ref()
+                    .filter(|_| !writes_data)
+                    .and_then(|stored| stored.profile_cache_sha256.clone());
+                known.map_or_else(
+                    || {
+                        hash_file_sha256_with_cancel(
+                            &generation_path.join("current.parquet"),
+                            &is_cancelled,
+                        )
+                    },
+                    Ok,
+                )
             })
             .transpose()?;
         ensure_project_save_not_cancelled(is_cancelled())?;
@@ -1650,7 +1689,7 @@ impl ProjectStore {
             let transaction = connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|_| storage_error())?;
-            if let Some(previous) = existing.as_ref() {
+            if let Some(previous) = existing.as_ref().filter(|_| writes_data) {
                 insert_project_version(&transaction, previous, old_storage_bytes)
                     .map_err(|_| storage_error())?;
             }
@@ -1751,7 +1790,9 @@ impl ProjectStore {
             }
             let pruned = self.prune_versions_in_transaction(&transaction, &id)?;
             transaction.commit().map_err(|_| storage_error())?;
-            generation_guard.keep();
+            if let Some(guard) = generation_guard.as_mut() {
+                guard.keep();
+            }
             Ok(pruned)
         };
         let pruned = match project_save_generation {
@@ -3811,6 +3852,63 @@ mod tests {
     }
 
     #[test]
+    fn moving_around_the_app_does_not_push_the_useful_versions_out() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ProjectStore::initialize(directory.path().join("data")).unwrap();
+        let (state, _) = active_state(directory.path(), &[1, 2], "input.csv");
+        state
+            .project_test_record(frame(&[1, 2, 3]), "Agregar fila")
+            .unwrap();
+        let seen_in = |phase: &str| ProjectWorkspace {
+            active_phase: Some(phase.to_owned()),
+            ..ProjectWorkspace::default()
+        };
+        let project = store
+            .save(&state, None, "Vista".to_owned(), seen_in("prepare"))
+            .unwrap();
+        let stored = |store: &ProjectStore| {
+            store
+                .stored_project(&store.connection().unwrap(), &project.id)
+                .unwrap()
+                .unwrap()
+        };
+        let generation = stored(&store).generation_name;
+        for phase in ["load", "deliver", "review", "explore", "prepare", "deliver"] {
+            store
+                .save(
+                    &state,
+                    Some(project.id.clone()),
+                    "Vista".to_owned(),
+                    seen_in(phase),
+                )
+                .unwrap();
+        }
+        assert!(store.list_versions(&project.id).unwrap().is_empty());
+        assert_eq!(snapshot_count(&store), 1);
+        assert_eq!(stored(&store).generation_name, generation);
+        let opened = store
+            .open(&DatasetState::default(), project.id.clone())
+            .unwrap();
+        assert_eq!(opened.workspace.active_phase.as_deref(), Some("deliver"));
+        assert_eq!(opened.dataset.row_count, 3);
+
+        // Other data does make a version, even with the same rows and name.
+        let other = state;
+        other
+            .project_test_record(frame(&[4, 5, 6]), "Reemplazar contenido")
+            .unwrap();
+        store
+            .save(
+                &other,
+                Some(project.id.clone()),
+                "Vista".to_owned(),
+                seen_in("deliver"),
+            )
+            .unwrap();
+        assert_eq!(store.list_versions(&project.id).unwrap().len(), 1);
+    }
+
+    #[test]
     fn the_choices_of_the_person_survive_reopening_and_damaged_ones_are_dropped() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().join("data");
@@ -3846,7 +3944,7 @@ mod tests {
             .save(
                 &state,
                 Some(project.id.clone()),
-                "Gráficos".to_owned(),
+                "Gráficos de enero".to_owned(),
                 chosen,
             )
             .unwrap();

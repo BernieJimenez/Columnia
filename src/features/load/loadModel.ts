@@ -173,6 +173,7 @@ function hasUnsettledComma({ columns, rows }: DelimitedHeaderModePreview): boole
   });
 }
 
+/** Limpiar repairs «BogotÃ¡» in a cell, but not in a name nor what is already lost (U+FFFD). */
 function delimitedDoubt({ firstRow, generated }: DelimitedHeaderReview): boolean {
   const names = firstRow.columns.map((column) => column.name);
   // One column usually means the separator was not detected.
@@ -180,7 +181,7 @@ function delimitedDoubt({ firstRow, generated }: DelimitedHeaderReview): boolean
     // The header row as written, before the engine renames anything.
     || headerDoubt(generated.rows[0] ?? [])
     || looksLikeTitleRow(firstRow.columns)
-    || firstRow.rows.some((row) => row.some((cell) => cell != null && BROKEN_TEXT.test(cell)))
+    || firstRow.rows.some((row) => row.some((cell) => cell?.includes("\uFFFD")))
     || hasUnsettledComma(firstRow);
 }
 

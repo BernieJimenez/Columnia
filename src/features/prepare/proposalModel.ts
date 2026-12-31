@@ -20,6 +20,10 @@ import { ROW_AUDIT_COLUMN } from "../../rowAudit";
 
 export type ProposalItemId = CleaningChange;
 
+/** Changes with their own command, which run before the plan of the others. */
+const FIRST_CHANGES = ["totalRows", "encoding", "emptyColumns"] as const satisfies readonly ProposalItemId[];
+export type FirstChange = (typeof FIRST_CHANGES)[number];
+
 export type DateOrder = DateColumnPlan["order"];
 
 /** A column the proposal types as a date; `order` is null while its values are ambiguous. */
@@ -60,6 +64,8 @@ export interface ProposalItem {
   merges?: ValueMerge[];
   /** Why it comes unchecked although it is offered; the person decides. */
   optIn?: string;
+  /** Only for "variants": they differ only in capitals or spaces. */
+  safe?: boolean;
   /** Only for "amount": what is sent to the engine. */
   lineAmount?: LineAmount;
   /** Only for "amount": the changes that must type its columns first. */
@@ -207,10 +213,11 @@ export function looksLikeIdentifier(name: string): boolean {
  * or free text with the median or the most frequent value fabricates data
  * that cannot be told apart from real values.
  */
-function isImputable(column: ColumnProfile, rowCount: number): boolean {
+function isImputable(column: ColumnProfile, { rowCount, totalRows }: DatasetProfile): boolean {
   if (column.name === ROW_AUDIT_COLUMN) return false;
   const missing = column.nullCount + (column.sentinelCount ?? 0);
-  if (missing === 0 || rowCount === 0 || missing / rowCount > MAX_IMPUTED_SHARE) return false;
+  // The gaps of the total rows go with them.
+  if (missing <= (totalRows?.count ?? 0) || rowCount === 0 || missing / rowCount > MAX_IMPUTED_SHARE) return false;
   // Numbers and dates written as text have their own change; their most
   // frequent text would be a poor gap filler.
   if (column.writtenNumber || (isTextType(column.dataType) && column.dateOrder)) return false;
@@ -266,7 +273,7 @@ interface ProposalImputeFigures {
  */
 export function proposalImputeFigures(profile: DatasetProfile): ProposalImputeFigures {
   const columns = profile.columns
-    .filter((column) => isImputable(column, profile.rowCount))
+    .filter((column) => isImputable(column, profile))
     .map((column) => {
       const nulls = column.nullCount;
       const markers = column.sentinelCount ?? 0;
@@ -492,8 +499,12 @@ function variantsItem(columns: ColumnProfile[]): ProposalItem | null {
   const replaced = listed.reduce((sum, group) => sum + group.variants.length, 0);
   const shown = first.variants.slice(0, 2).map((variant) => `«${variant.value}»`).join(" y ");
   const more = listed.length - 1;
+  // Capitals and spaces do not make another word; an accent may («papa», «papá»).
+  const plain = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
+  const sameLetters = listed.every((group) => group.variants.every((variant) => plain(variant.value) === plain(group.value)));
   return {
     id: "variants",
+    ...(sameLetters ? { safe: true } : {}),
     title: `Unir ${plural(replaced, "valor escrito", "valores escritos")} de otra forma en ${columnsPhrase(names)}`,
     warning: `${shown} ${first.variants.length === 1 ? "pasa" : "pasan"} a «${first.value}»${more === 0 ? "" : `, y ${plural(more, "grupo más", "grupos más")} en «Ver»`}.`,
     hint: "Solo se unen los que se distinguen por mayúsculas, tildes o espacios. Queda la forma más repetida.",
@@ -514,6 +525,39 @@ function variantsItem(columns: ColumnProfile[]): ProposalItem | null {
 export function buildPrepareProposal(profile: DatasetProfile, dataset: DatasetPreview): ProposalItem[] {
   const items: ProposalItem[] = [];
   const columns = profile.columns.filter((column) => column.name !== ROW_AUDIT_COLUMN);
+
+  const { totalRows } = profile;
+  if (totalRows) {
+    items.push({
+      id: "totalRows",
+      title: `Quitar ${plural(totalRows.count, "fila", "filas")} de total`,
+      hint: "Filas como «Total» o «Subtotal», que suman las de arriba y contarían dos veces.",
+      ...(totalRows.exact ? {} : { optIn: "alguna no suma exactamente las filas de arriba: compruébala antes de quitarla" }),
+      examples: [],
+    });
+  }
+  const named = (listed: ColumnProfile[]) => listed.map((column) => ({ name: column.name, missing: 0, sentinels: 0 }));
+  const broken = columns.filter((column) => (column.encodingIssueCount ?? 0) > 0);
+  if (broken.length > 0) {
+    const cells = broken.reduce((sum, column) => sum + (column.encodingIssueCount ?? 0), 0);
+    items.push({
+      id: "encoding",
+      title: `Corregir acentos rotos en ${plural(cells, "celda", "celdas")}`,
+      hint: `Textos como «MedellÃ­n» vuelven a ser «Medellín», en ${columnsPhrase(broken.map((column) => column.name))}.`,
+      columns: named(broken),
+      examples: [],
+    });
+  }
+  const empty = columns.filter((column) => profile.rowCount > 0 && column.nullCount === profile.rowCount);
+  if (empty.length > 0 && empty.length < columns.length) {
+    items.push({
+      id: "emptyColumns",
+      title: `Quitar ${empty.length === 1 ? `la columna vacía «${empty[0]?.name ?? ""}»` : plural(empty.length, "columna vacía", "columnas vacías")}`,
+      hint: `No tienen ningún valor: ${empty.map((column) => `«${column.name}»`).join(", ")}.`,
+      columns: named(empty),
+      examples: [],
+    });
+  }
 
   const sentinelColumns = columns.filter((column) => (column.sentinelCount ?? 0) > 0);
   if (sentinelColumns.length > 0) {
@@ -599,7 +643,7 @@ export function buildPrepareProposal(profile: DatasetProfile, dataset: DatasetPr
     });
   }
 
-  const imputable = columns.filter((column) => isImputable(column, profile.rowCount));
+  const imputable = columns.filter((column) => isImputable(column, profile));
   if (imputable.length > 0) {
     // The same figures the title quotes, through proposalImputeFigures.
     const imputeColumns = proposalImputeFigures(profile).columns.map((column) => ({
@@ -638,10 +682,14 @@ export function buildPrepareProposal(profile: DatasetProfile, dataset: DatasetPr
 export function defaultProposalSelection(items: ProposalItem[]): ProposalSelection {
   const present = new Set(items.map((item) => item.id));
   return {
+    // A total that adds up exactly can be worked out again: nothing is lost.
+    totalRows: items.some((item) => item.id === "totalRows" && !item.optIn),
+    encoding: present.has("encoding"),
+    emptyColumns: present.has("emptyColumns"),
     sentinels: present.has("sentinels"),
     trim: present.has("trim"),
-    // Two spellings can be two different things («papa», «papá»): the person decides.
-    variants: false,
+    // Two spellings can be two different things («papa», «papá»): then the person decides.
+    variants: items.some((item) => item.id === "variants" && item.safe),
     // Typing changes no value, only how it is stored.
     types: present.has("types"),
     // The texts among the numbers are lost: the person opts in explicitly.
@@ -673,8 +721,11 @@ export function savedProposalSelection(items: ProposalItem[], cleaning: TaskClea
   for (const item of items) {
     const accepted = cleaning.accepted.find((candidate) => candidate.change === item.id);
     if (cleaning.declined.includes(item.id)) selection[item.id] = false;
+    // Empty this month and full the next: the output must keep its columns.
+    else if (item.id === "emptyColumns") selection.emptyColumns = (item.columns ?? []).every((column) => accepted?.columns.includes(column.name));
     else if (item.id === "dates") selection.dates = resolvedDateColumns(item, dateOrder).length > 0;
-    else if (accepted && riskyColumns(item).every((column) => accepted.columns.includes(column))) selection[item.id] = true;
+    // Totals that added up say nothing of one that does not.
+    else if (item.id !== "totalRows" && accepted && riskyColumns(item).every((column) => accepted.columns.includes(column))) selection[item.id] = true;
   }
   return selection;
 }
@@ -741,7 +792,8 @@ export function proposalItemTitle(
     return missing.length === 0 ? item.title : `Añadir «${item.lineAmount.name}»: requiere convertir ${quoted(missing)} a número`;
   }
   if (item.id !== "impute" || !item.columns) return item.title;
-  if (preview) {
+  // Unchecked, the simulation fills nothing: that says nothing about its gaps.
+  if (preview && selection.impute) {
     return preview.imputedCellCount === 0
       ? "Rellenar nulos: no queda ninguno tras los demás cambios"
       : imputeTitle(preview.imputedCellCount, preview.imputations.length);
@@ -764,6 +816,14 @@ export function selectedProposalCount(items: ProposalItem[], selection: Proposal
   return items.filter((item) => selection[item.id]
     && unconvertedColumns(item, selection).length === 0
     && !((item.id === "types" || item.id === "textNumbers") && item.columns && typedColumns(item, selection).length === 0)).length;
+}
+
+/** The checked changes that run before the plan, in their order. */
+export function firstChanges(items: ProposalItem[], selection: ProposalSelection): { change: FirstChange; columns: string[] }[] {
+  return FIRST_CHANGES.flatMap((change) => {
+    const item = items.find((candidate) => candidate.id === change);
+    return item && selection[change] ? [{ change, columns: item.columns?.map((column) => column.name) ?? [] }] : [];
+  });
 }
 
 export function proposalOptions(
@@ -817,7 +877,7 @@ export function uncheckedProposalNote(
     if (item.id === "amount" && selection.amount && item.lineAmount && unconvertedColumns(item, selection).length > 0) {
       return [`«Añadir «${item.lineAmount.name}»» no cuenta mientras no conviertas ${quoted(unconvertedColumns(item, selection))} a número`];
     }
-    if (item.id === "variants" && !selection.variants) {
+    if (item.id === "variants" && !item.safe && !selection.variants) {
       return [`«${titleOf(item)}» viene sin marcar porque a veces son valores distintos («papa» y «papá»): mira la lista en «Ver» antes de marcarlo`];
     }
     if (item.id === "impute" && !selection.impute) {

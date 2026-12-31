@@ -406,7 +406,8 @@ describe("decisión de carga directa", () => {
     ["nombre generado", review(["cliente", "column_2"])],
     ["fila de título", review(["Informe anual", "column_2", "column_3"], [["a", "b", "c"]], ["Informe anual", null, null])],
     ["carácter de sustituci\u00f3n en un nombre", review(["cliente", "ciudad\uFFFD"])],
-    ["mojibake en una celda", review(["cliente", "ciudad"], [["Ana", "BogotÃ¡"]])],
+    ["mojibake en un encabezado", review(["cliente", "poblaciÃ³n"], [["Ana", "Bogotá"]])],
+    ["un carácter perdido en una celda", review(["cliente", "ciudad"], [["Ana", "Bogot\uFFFD"]])],
     ["una coma que puede ser de miles o decimal", review(["cliente", "total"], [["Ana", "1,234"], ["Eva", "12,500"], ["Luis", "7"]])],
   ])("pregunta por %s", (_, header) => {
     expect(direct(source(), {}, header)).toBe("review");
@@ -421,6 +422,8 @@ describe("decisión de carga directa", () => {
   it("no confunde una coma decimal aislada ni un nombre con número final", () => {
     expect(direct(source(), {}, review(["cliente", "nota"], [["Ana", "1,5"], ["Eva", "sin nota"], ["Luis", "otra"]]))).toBe("load");
     expect(direct(source(), {}, review(["ventas_1", "ventas_2"], [["a", "b"]]))).toBe("load");
+    // Limpiar repairs it.
+    expect(direct(source(), {}, review(["cliente", "ciudad"], [["Ana", "BogotÃ¡"]]))).toBe("load");
   });
 
   it.each([

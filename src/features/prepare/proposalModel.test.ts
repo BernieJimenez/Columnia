@@ -9,11 +9,13 @@ import {
   dateExample,
   dateExamples,
   defaultProposalSelection,
+  firstChanges,
   imputationExamples,
   proposalImputeCells,
   proposalImputeFigures,
   proposalItemTitle,
   proposalOptions,
+  savedProposalSelection,
   selectedProposalCount,
   uncheckedProposalNote,
 } from "./proposalModel";
@@ -549,5 +551,62 @@ describe("filas duplicadas y marcadores", () => {
     expect(items.find((item) => item.id === "sentinels")?.examples).toEqual([
       { column: "Description", before: "?", after: null, cells: "47 celdas" },
     ]);
+  });
+});
+
+describe("cambios que van antes que los demás", () => {
+  const messy = (totalRows: DatasetProfile["totalRows"]) => profile({
+    totalRows,
+    columns: [
+      column({ name: "ciudad", encodingIssueCount: 3, nullCount: 2, uniqueCount: 2 }),
+      column({ name: "notas", nullCount: 100 }),
+      column({ name: "extra", nullCount: 100 }),
+    ],
+  });
+
+  it("propone quitar los totales que cuadran, los acentos rotos y las columnas vacías", () => {
+    const items = buildPrepareProposal(messy({ count: 2, exact: true }), dataset);
+    // «ciudad» only misses in the two totals: there is nothing to fill.
+    expect(items.some((item) => item.id === "impute")).toBe(false);
+    expect(items.slice(0, 3).map((item) => item.title)).toEqual([
+      "Quitar 2 filas de total",
+      "Corregir acentos rotos en 3 celdas",
+      "Quitar 2 columnas vacías",
+    ]);
+    const selection = defaultProposalSelection(items);
+    expect(firstChanges(items, selection)).toEqual([
+      { change: "totalRows", columns: [] },
+      { change: "encoding", columns: ["ciudad"] },
+      { change: "emptyColumns", columns: ["notas", "extra"] },
+    ]);
+    expect(firstChanges(items, { ...selection, encoding: false }).map((item) => item.change)).toEqual(["totalRows", "emptyColumns"]);
+  });
+
+  it("deja sin marcar un total que no suma lo de arriba y dice por qué", () => {
+    const items = buildPrepareProposal(messy({ count: 1, exact: false }), dataset);
+    const selection = defaultProposalSelection(items);
+    expect(selection.totalRows).toBe(false);
+    expect(uncheckedProposalNote(items, selection, null, (item) => item.title)).toContain("no suma exactamente las filas de arriba");
+  });
+
+  it("una tarea solo quita las columnas vacías que ya se quitaron con ella", () => {
+    const items = buildPrepareProposal(messy(undefined), dataset);
+    const cleaning = (columns: string[]) => ({
+      accepted: [{ change: "emptyColumns" as const, columns }], declined: [], dateOrders: [], normalizeColumnNames: false, recipeFirst: false,
+    });
+    expect(savedProposalSelection(items, cleaning(["notas", "extra"])).emptyColumns).toBe(true);
+    // Full last month, empty in this one: the report still needs it.
+    expect(savedProposalSelection(items, cleaning(["notas"])).emptyColumns).toBe(false);
+  });
+
+  it("una tarea no marca un total que esta vez no suma lo de arriba", () => {
+    const cleaning = { accepted: [{ change: "totalRows" as const, columns: [] }], declined: [], dateOrders: [], normalizeColumnNames: false, recipeFirst: false };
+    const marked = (exact: boolean) => savedProposalSelection(buildPrepareProposal(messy({ count: 1, exact }), dataset), cleaning).totalRows;
+    expect([marked(true), marked(false)]).toEqual([true, false]);
+  });
+
+  it("no quita columnas cuando no quedaría ninguna", () => {
+    const items = buildPrepareProposal(profile({ columns: [column({ name: "notas", nullCount: 100 })] }), dataset);
+    expect(items.some((item) => item.id === "emptyColumns")).toBe(false);
   });
 });

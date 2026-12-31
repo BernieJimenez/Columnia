@@ -56,7 +56,8 @@ export interface ReusableTask {
 
 /** A change Limpiar can propose. */
 export type CleaningChange =
-  | "sentinels" | "trim" | "variants" | "types" | "textNumbers" | "dates" | "duplicates" | "impute" | "amount";
+  | "sentinels" | "trim" | "variants" | "types" | "textNumbers" | "dates" | "duplicates" | "impute" | "amount"
+  | "emptyColumns" | "encoding" | "totalRows";
 
 /** Decisions and names of columns only, never a value of the data. */
 export interface TaskCleaning {

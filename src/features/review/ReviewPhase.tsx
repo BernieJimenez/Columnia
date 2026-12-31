@@ -599,7 +599,7 @@ function LocalQueryResult({ result }: { result: DatasetQueryResult }) {
       <div className="profile-region" role="region" tabIndex={0} aria-label="Resultado de consulta SQL">
         <table>
           <thead><tr>{result.columns.map((column) => <th key={column.name} scope="col"><span>{column.name}</span><small>{formatDataType(column.dataType)}</small></th>)}</tr></thead>
-          <tbody>{result.rows.map((row, rowIndex) => <tr key={result.offset + rowIndex}>{row.map((value, columnIndex) => <td key={columnIndex}>{renderCellValue(value)}</td>)}</tr>)}</tbody>
+          <tbody>{result.rows.map((row, rowIndex) => <tr key={result.offset + rowIndex}>{row.map((value, columnIndex) => <td key={columnIndex}>{renderCellValue(value, result.columns[columnIndex]?.dataType)}</td>)}</tr>)}</tbody>
         </table>
       </div>
     </div>
@@ -681,7 +681,7 @@ export function DatasetPreviewPanel({
                     key={columnIndex}
                     className={isNumericType(dataset.columns[columnIndex]?.dataType ?? "") ? "cell--number" : undefined}
                   >
-                    {renderCellValue(value)}
+                    {renderCellValue(value, dataset.columns[columnIndex]?.dataType)}
                   </td>
                 ))}
               </tr>

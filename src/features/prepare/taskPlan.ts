@@ -10,6 +10,7 @@ import type {
   TransformRecipe,
 } from "../../bridge";
 import { plural } from "../../plural";
+import type { firstChanges } from "./proposalModel";
 
 export interface TaskPlan {
   name: string;
@@ -21,6 +22,8 @@ export interface TaskPlan {
 /** What goes with the options of «Aplicar»: what a task would repeat of them and the recipe, if it is checked. */
 export interface ProposalDecisions {
   cleaning: CleaningDecision;
+  /** The changes with their own command, which run first. */
+  first?: ReturnType<typeof firstChanges>;
   recipe?: SavedRecipe;
 }
 

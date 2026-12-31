@@ -66,7 +66,6 @@
 .review-tool .comparison-section { margin-top: 0; padding: 20px 0; border-top: 0; }
 
 .quality-profile-tables { padding: 2px 0 18px; }
-.quality-settings .quality-sample-control { margin: 0; border: 0; }
 .quality-data-details { margin-top: 12px; border-top: 1px solid var(--border-subtle); }
 .quality-data-details > summary {
   display: flex;
@@ -163,7 +162,6 @@
 .keep-columns label { font-size: .875rem; }
 .metrics dt{ font-size: .8125rem; text-transform: none; }
 .quality-chart__note,
-.quality-chart__range,
 .recipe-file-status,
 .recipe-hint,
 .profile-note,
@@ -177,7 +175,6 @@ th small,
 .project-list small,
 .project-save small { font-size: .8125rem; }
 .local-query__heading p:last-child,
-.quality-visuals__heading p:last-child,
 .comparison-key-selector p,
 .join-selector > p { font-size: .875rem; }
 .project-save > label,
@@ -261,7 +258,6 @@ input[type="radio"] { width: 20px; height: 20px; }
   .transform-recipe__footer p { display: none; }
   .transform-recipe__footer button { width: 100%; }
   .quality-contract__actions,
-.quality-sample-control,
 .quality-rule { grid-template-columns: 1fr; }
   .quality-temporal-trend__toolbar { align-items: stretch; flex-direction: column; gap: 9px; }
   .quality-temporal-trend__toolbar label { width: 100%; }
@@ -333,7 +329,6 @@ body { color: CanvasText; background: Canvas; }
 .sheet-dialog__panel,
 .operation-progress,
 .metrics div,
-.quality-sample-control,
 .quality-visuals,
 .quality-chart,
 .quality-temporal-calendar,
@@ -417,13 +412,10 @@ summary:focus-visible,
 .quality-correlation__cell--strong,
 .quality-correlation__cell--moderate,
 .quality-correlation__cell--weak { background: Canvas; color: CanvasText; }
-  .quality-temporal__table,
-.quality-temporal__table :is(th:first-child, thead th) { border-color: ButtonText; background: Canvas; color: CanvasText; }
   .quality-temporal-trend__toolbar,
 .quality-temporal-line { border-color: ButtonText; background: Canvas; color: CanvasText; }
   .quality-temporal-trend__toolbar strong,
 .quality-temporal-trend__toolbar label,
-.quality-temporal-trend__metric-caption,
 .quality-temporal-line__legend,
 .quality-temporal-line__legend span:first-child,
 .quality-temporal-line__scale,
@@ -741,19 +733,6 @@ a:visited { color: #80548b; }
 }
 
 /* The primary quality picture stays visible; deeper charts remain optional. */
-.quality-snapshot {
-  display: grid;
-  grid-template-columns: minmax(220px, .8fr) minmax(320px, 1.2fr);
-  gap: 20px;
-  align-items: center;
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
-}
-
-@media (max-width: 700px) {
-  .quality-snapshot { grid-template-columns: 1fr; gap: 14px; }
-}
 
 /* Semantic feedback uses the same tokens in every workflow stage. */
 .notice--success,
@@ -849,8 +828,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 
 /* Secondary tools keep the same minimum target as the primary workflow. */
 .resource-monitor__performance select,
-.update-panel__actions button,
-.quality-sample-control select {
+.update-panel__actions button {
   min-height: 44px;
 }
 

@@ -68,11 +68,27 @@ pub(super) struct LocalPredicate {
     pub(super) quoted_value: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct LocalOrder {
+    /// A column of the result, or of the data when it is not grouped.
+    pub(super) column: String,
+    pub(super) descending: bool,
+    /// Text is sorted as people read it: «Ávila» before «Barcelona».
+    pub(super) is_text: bool,
+}
+
+/// The words ORDER BY outside quotes, as [`query_has_join_keyword`].
+pub(super) fn query_has_order_by(query: &str) -> bool {
+    cached_regex!(r"(?i)\border\s+by\b").is_match(&without_quoted_text(query))
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct LocalQueryPlan {
     pub(super) projections: Vec<LocalProjection>,
     pub(super) predicates: Vec<LocalPredicate>,
     pub(super) group_by: Option<Vec<String>>,
+    /// Only DuckDB sorts: a query that has it always goes there.
+    pub(super) order_by: Vec<LocalOrder>,
     pub(super) offset: usize,
     pub(super) limit: usize,
     pub(super) aggregate: bool,
@@ -424,7 +440,7 @@ fn split_local_join_tail(value: &str) -> Result<(&str, &str), String> {
                     .unwrap_or(value.len())]
                 .to_ascii_lowercase();
             let is_tail_keyword = matches!(token.as_str(), "where" | "limit" | "offset");
-            let is_group_by = if token == "group" {
+            let is_group_by = if matches!(token.as_str(), "group" | "order") {
                 let mut by_start = token_end;
                 while by_start < characters.len() && characters[by_start].1.is_whitespace() {
                     by_start += 1;
@@ -673,23 +689,24 @@ pub(super) fn parse_local_query(query: &str, frame: &DataFrame) -> Result<LocalQ
         );
     }
     let pattern = cached_regex!(
-        r"(?is)^\s*select\s+(.+?)\s+from\s+dataset(?:\s+where\s+(.+?))?(?:\s+group\s+by\s+(.+?))?(?:\s+limit\s+(\d+))?(?:\s+offset\s+(\d+))?\s*$"
+        r"(?is)^\s*select\s+(.+?)\s+from\s+dataset(?:\s+where\s+(.+?))?(?:\s+group\s+by\s+(.+?))?(?:\s+order\s+by\s+(.+?))?(?:\s+limit\s+(\d+))?(?:\s+offset\s+(\d+))?\s*$"
     );
     let captures = pattern.captures(query).ok_or_else(|| {
-        "Usa SELECT columnas FROM dataset con LIMIT y OFFSET opcionales.".to_owned()
+        "Usa SELECT columnas FROM dataset, y después WHERE, GROUP BY, ORDER BY y LIMIT si hacen falta."
+            .to_owned()
     })?;
     let projection = captures
         .get(1)
         .map(|value| value.as_str().trim())
         .unwrap_or_default();
     let limit = captures
-        .get(4)
+        .get(5)
         .map(|value| value.as_str().parse::<usize>())
         .transpose()
         .map_err(|_| "LIMIT debe ser un entero válido.".to_owned())?
         .unwrap_or(50);
     let offset = captures
-        .get(5)
+        .get(6)
         .map(|value| value.as_str().parse::<usize>())
         .transpose()
         .map_err(|_| "OFFSET debe ser un entero válido.".to_owned())?
@@ -732,13 +749,85 @@ pub(super) fn parse_local_query(query: &str, frame: &DataFrame) -> Result<LocalQ
         return Err("GROUP BY necesita al menos una agregación.".to_owned());
     }
     let predicates = parse_local_predicates(captures.get(2).map(|value| value.as_str()), frame)?;
+    let order_by = captures
+        .get(4)
+        .map(|value| {
+            split_local_sql_list(value.as_str())?
+                .iter()
+                .map(|item| {
+                    parse_local_order(item, &projections, group_by.as_deref(), aggregate, frame)
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
     Ok(LocalQueryPlan {
         projections,
         predicates,
         group_by,
+        order_by,
         offset,
         limit,
         aggregate,
+    })
+}
+
+/// One column of ORDER BY: a name or alias of the result, its position, or any
+/// column of the data when nothing is grouped.
+fn parse_local_order(
+    item: &str,
+    projections: &[LocalProjection],
+    group_by: Option<&[String]>,
+    aggregate: bool,
+    frame: &DataFrame,
+) -> Result<LocalOrder, String> {
+    let pattern = cached_regex!(r"(?is)^\s*(.+?)(?:\s+(asc|desc))?\s*$");
+    let captures = pattern
+        .captures(item)
+        .ok_or_else(|| "ORDER BY necesita al menos una columna.".to_owned())?;
+    let written = captures.get(1).map_or("", |value| value.as_str());
+    let descending = captures
+        .get(2)
+        .is_some_and(|value| value.as_str().eq_ignore_ascii_case("desc"));
+    let output = |projection: &LocalProjection| match projection {
+        LocalProjection::Column { output_name, .. }
+        | LocalProjection::Aggregate { output_name, .. } => output_name.clone(),
+    };
+    let column = match written.parse::<usize>() {
+        Ok(position) => position
+            .checked_sub(1)
+            .and_then(|index| projections.get(index))
+            .map(output)
+            .ok_or_else(|| format!("ORDER BY {position}: el resultado no tiene esa columna."))?,
+        Err(_) => local_identifier(written).map_err(|_| {
+            "ORDER BY necesita un nombre: pon un alias a la agregación, como SUM(importe) AS total."
+                .to_owned()
+        })?,
+    };
+    let in_result = projections
+        .iter()
+        .any(|projection| output(projection) == column);
+    let in_data = if aggregate {
+        group_by.is_some_and(|groups| groups.contains(&column))
+    } else {
+        frame.column(&column).is_ok()
+    };
+    if !in_result && !in_data {
+        return Err(format!(
+            "ORDER BY: la columna '{column}' no está en el resultado de la consulta."
+        ));
+    }
+    let aggregated = projections.iter().any(|projection| {
+        matches!(projection, LocalProjection::Aggregate { output_name, .. } if *output_name == column)
+    });
+    let is_text = !aggregated
+        && frame
+            .column(&column)
+            .is_ok_and(|column| column.dtype() == &polars::prelude::DataType::String);
+    Ok(LocalOrder {
+        column,
+        descending,
+        is_text,
     })
 }
 
@@ -839,21 +928,34 @@ pub(super) fn prepare_duckdb_query_with_row_count(
     if base_query.is_empty() {
         return Err("La consulta local no contiene una sentencia SELECT válida.".to_owned());
     }
+    // Without ORDER BY, or between equals, the order of the file.
+    let asked = plan.order_by.iter().map(|order| {
+        format!(
+            "{}{} {} NULLS LAST",
+            duckdb_identifier(&order.column),
+            if order.is_text {
+                " COLLATE NOCASE.NOACCENT"
+            } else {
+                ""
+            },
+            if order.descending { "DESC" } else { "ASC" }
+        )
+    });
     let order_by = if plan.aggregate {
-        let mut columns = current_order_column
-            .as_deref()
-            .map(|column| format!("MIN({})", duckdb_identifier(column)))
-            .into_iter()
+        let mut columns = asked
+            .chain(
+                current_order_column
+                    .as_deref()
+                    .map(|column| format!("MIN({})", duckdb_identifier(column))),
+            )
             .collect::<Vec<_>>();
         if let Some(column) = compared_order_column.as_deref() {
             columns.push(format!("MIN({})", duckdb_identifier(column)));
         }
         format!(" ORDER BY {}", columns.join(", "))
     } else {
-        let mut columns = current_order_column
-            .as_deref()
-            .map(duckdb_identifier)
-            .into_iter()
+        let mut columns = asked
+            .chain(current_order_column.as_deref().map(duckdb_identifier))
             .collect::<Vec<_>>();
         if let Some(column) = compared_order_column.as_deref() {
             columns.push(duckdb_identifier(column));

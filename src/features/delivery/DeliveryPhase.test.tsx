@@ -5,7 +5,7 @@ import { localeText } from "../../test/localeText";
 
 import * as bridge from "../../bridge";
 import type { DatabaseKind, DatasetPreview, ImportOrigin, QualityRule, RemoteExportPreflight, ReportDesign, SavedRecipe } from "../../bridge";
-import { DeliveryPhase, type SavedReport } from "./DeliveryPhase";
+import { DeliveryPhase, type SavedReport, type SqlDraft } from "./DeliveryPhase";
 import {
   INITIAL_DELIVERY_CONTRACT,
   reduceDeliveryContract,
@@ -52,7 +52,9 @@ function DeliveryHarness({
   excelLimitIssues = [],
   importOrigin = null,
   rowCount = dataset.rowCount,
+  databaseDraft,
 }: {
+  databaseDraft?: { current: SqlDraft | null };
   rowCount?: number;
   onExport: (request: DeliveryExportRequest) => void;
   recipeDraft?: SavedRecipe | null;
@@ -69,6 +71,7 @@ function DeliveryHarness({
   return (
     <DeliveryPhase
       dataset={{ ...dataset, rowCount }}
+      databaseDraft={databaseDraft}
       recipeDraft={recipeDraft}
       preparationChanges={preparationChanges}
       contract={contract}
@@ -1197,6 +1200,25 @@ describe("DeliveryPhase", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Completa la conexión con el servidor.");
     expect(screen.getByLabelText("Servidor")).toHaveAttribute("aria-invalid", "true");
     expect(preflight).not.toHaveBeenCalled();
+  });
+
+  it("al volver a Entregar siguen la tabla y las claves escritas, sin la conexión", () => {
+    const databaseDraft: { current: SqlDraft | null } = { current: null };
+    const visit = () => render(<DeliveryHarness onExport={vi.fn()} databaseDraft={databaseDraft} />);
+    const first = visit();
+    selectFormat("sqlserver");
+    fireEvent.change(screen.getByLabelText("Tabla"), { target: { value: "ventas_mes" } });
+    first.unmount();
+    expect(databaseDraft.current).toMatchObject({ fileName: "ventas.csv", target: { table: "ventas_mes", connection: null } });
+    const second = visit();
+    selectFormat("sqlserver");
+    expect(screen.getByLabelText("Tabla")).toHaveValue("ventas_mes");
+    second.unmount();
+    // Another file starts with its own name.
+    if (databaseDraft.current) databaseDraft.current.fileName = "otro.csv";
+    visit();
+    selectFormat("sqlserver");
+    expect(screen.getByLabelText("Tabla")).toHaveValue("ventas");
   });
 
   it("propone el esquema de cada motor y una tabla con el nombre del archivo", () => {

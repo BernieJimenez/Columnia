@@ -45,6 +45,7 @@ mod comparison_engine;
 #[path = "dataset/comparison_io.rs"]
 mod comparison_io;
 mod comparison_reader;
+mod comparison_types;
 #[path = "dataset/csv_formula_safety.rs"]
 mod csv_formula_safety;
 mod data_checks;
@@ -120,6 +121,7 @@ mod recipe_engine;
 mod recipe_source_projection;
 mod source_stage;
 mod temporal_profile;
+mod total_rows;
 mod value_variants;
 mod written_numbers;
 pub(crate) use automation::*;
@@ -149,8 +151,8 @@ pub use import_profile_validation::{
 use local_query::prepare_duckdb_query;
 use local_query::{
     duckdb_identifier, parse_local_join_query_spec, parse_local_query,
-    prepare_duckdb_query_with_row_count, unique_duckdb_internal_name, LocalAggregate,
-    LocalPredicate, LocalPredicateOperator, LocalProjection, LocalQueryPlan,
+    prepare_duckdb_query_with_row_count, query_has_order_by, unique_duckdb_internal_name,
+    LocalAggregate, LocalPredicate, LocalPredicateOperator, LocalProjection, LocalQueryPlan,
 };
 #[cfg(test)]
 use page_reader::dataset_page_from_source;
@@ -367,7 +369,8 @@ const SENTINEL_VALUES: &[&str] = &[
 ];
 const MOJIBAKE_MARKERS: &[&str] = &[
     "â€™", "â€œ", "â€", "Ã©", "Ã¨", "Ã ", "Ã¢", "Ã®", "Ã´", "Ã³", "Ã±", "Ã¼", "Ã¡", "Ã\u{AD}",
-    "Ãº", "â€”", "â€¦",
+    "Ãº", "â€”", "â€¦", "Ã\u{81}", "Ã‰", "Ã\u{8D}", "Ã“", "Ãš", "Ã‘", "Ãœ", "Ã§", "Âº", "Âª", "Â¿",
+    "Â¡", "Â°", "â‚¬",
 ];
 const SAFE_MOJIBAKE_REPLACEMENTS: &[(&str, &str)] = &[
     ("â€™", "’"),
@@ -386,6 +389,20 @@ const SAFE_MOJIBAKE_REPLACEMENTS: &[(&str, &str)] = &[
     ("Ã¡", "á"),
     ("Ã\u{AD}", "í"),
     ("Ãº", "ú"),
+    ("Ã\u{81}", "Á"),
+    ("Ã‰", "É"),
+    ("Ã\u{8D}", "Í"),
+    ("Ã“", "Ó"),
+    ("Ãš", "Ú"),
+    ("Ã‘", "Ñ"),
+    ("Ãœ", "Ü"),
+    ("Ã§", "ç"),
+    ("Âº", "º"),
+    ("Âª", "ª"),
+    ("Â¿", "¿"),
+    ("Â¡", "¡"),
+    ("Â°", "°"),
+    ("â‚¬", "€"),
 ];
 pub(crate) const OPERATION_CANCELLED_MESSAGE: &str = "Operación cancelada por el usuario.";
 const REDACTED_VALUE: &str = "[REDACTED]";
@@ -731,6 +748,12 @@ pub struct DatasetComparison {
     /// header row of a workbook, the header row of a delimited file (FUN-41).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) compared_source_note: Option<String>,
+    /// What of the compared file was read with the types of the current data.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) matched_types_note: Option<String>,
+    /// Shared columns whose type still differs, so the rows cannot be added.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) differing_type_columns: Option<Vec<String>>,
     /// PROD-21: the options this comparison used.
     pub(crate) options: ComparisonOptions,
 }
@@ -859,6 +882,9 @@ pub struct DatasetSourceInspection {
     default_sheet_id: Option<String>,
     is_compressed_container: bool,
     resource_estimate: DatasetResourceEstimate,
+    /// Lines of a title above the table of a CSV, already left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title_lines: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -1181,6 +1207,9 @@ pub struct DatasetProfile {
     /// How and when it was computed; absent in profiles saved before 2026-11-01.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     provenance: Option<ProfileProvenance>,
+    /// Rows that add up the ones above; only looked for in memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    total_rows: Option<total_rows::TotalRows>,
     /// The rules it was computed with; absent in profiles saved before 2026-12-29.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rules_version: Option<u32>,
@@ -1188,7 +1217,7 @@ pub struct DatasetProfile {
 
 /// Raise it when the profile learns to detect something the proposal offers: a
 /// project saved with other rules is then analysed again when it opens.
-const PROFILE_RULES_VERSION: u32 = 2;
+const PROFILE_RULES_VERSION: u32 = 3;
 
 impl DatasetProfile {
     pub(crate) fn has_current_rules(&self) -> bool {
@@ -2061,6 +2090,19 @@ struct PendingComparison {
     key_columns: Vec<String>,
     /// PROD-21: paging, resolving and consolidating match as the comparison did.
     options: ComparisonOptions,
+}
+
+impl PendingComparison {
+    /// The copy the comparison reads from now on. Its size tells later that it
+    /// is still the same; the size of the file it came from does not: a CSV
+    /// and its Parquet copy never weigh the same.
+    fn use_copy(&mut self, path: PathBuf) -> Result<(), String> {
+        self.file_size_bytes = fs::metadata(&path)
+            .map_err(|error| format!("No se pudo inspeccionar el archivo comparado: {error}"))?
+            .len();
+        self.snapshot_path = path;
+        Ok(())
+    }
 }
 
 struct ReviewComparisonSnapshot {
@@ -4688,7 +4730,8 @@ fn source_backed_text_expression(
 ) -> Option<String> {
     match mode {
         TextCleaningMode::Trim => Some(format!(
-            "trim(regexp_replace(CAST({identifier} AS VARCHAR), {}, '', 'g'))",
+            "trim(regexp_replace(regexp_replace(CAST({identifier} AS VARCHAR), {}, '', 'g'), {}, '', 'g'))",
+            duckdb_string_literal(r"[\x{200B}\x{FEFF}]"),
             duckdb_string_literal(r"^[\s\p{Z}]+|[\s\p{Z}]+$"),
         )),
         TextCleaningMode::Normalize { remove_accents } => Some(
@@ -6887,6 +6930,23 @@ enum TextCleaningMode {
     NullifyInvalidTypes,
 }
 
+/// Zero-width space and byte order mark: nobody sees them, and with them «Ana»
+/// and «Ana» are two people. Not the soft hyphen: it is half of a broken «í».
+const INVISIBLE_CHARACTERS: [char; 2] = ['\u{200B}', '\u{FEFF}'];
+
+/// The text without spaces at its ends or invisible characters.
+fn trimmed_text(value: &str) -> std::borrow::Cow<'_, str> {
+    let trimmed = value.trim();
+    if trimmed.is_ascii() || !trimmed.contains(INVISIBLE_CHARACTERS) {
+        return trimmed.into();
+    }
+    trimmed
+        .replace(INVISIBLE_CHARACTERS, "")
+        .trim()
+        .to_owned()
+        .into()
+}
+
 pub(crate) fn normalize_text_value(value: &str, remove_accents: bool) -> String {
     if value.is_ascii() {
         let mut normalized = String::with_capacity(value.len());
@@ -7053,7 +7113,7 @@ fn clean_text_column(
                 }
 
                 let next: std::borrow::Cow<'_, str> = match mode {
-                    TextCleaningMode::Trim => original.trim().into(),
+                    TextCleaningMode::Trim => trimmed_text(original),
                     TextCleaningMode::Normalize { remove_accents } => {
                         normalize_text_value(original, remove_accents).into()
                     }
@@ -8513,6 +8573,148 @@ impl Redelimiter {
     }
 }
 
+/// The separator a file declares for Excel in its first line («sep=;»), which
+/// is not data: read as the header it named the columns «sep=» and «column_2».
+fn declared_delimiter(text: &str) -> Option<char> {
+    let line = text.trim_start_matches('\u{feff}').lines().next()?.trim();
+    let mark = line.get(..4)?;
+    let mut rest = line[mark.len()..].chars();
+    // `trim` took the tab.
+    let delimiter = rest.next().unwrap_or('\t');
+    (mark.eq_ignore_ascii_case("sep=")
+        && rest.next().is_none()
+        && matches!(delimiter, ',' | ';' | '\t' | '|'))
+    .then_some(delimiter)
+}
+
+/// Files larger than this are not read whole only to look for loose quotes.
+const MAX_QUOTE_SCAN_BYTES: u64 = 256 * 1024 * 1024;
+
+/// A quote in the middle of a value, without a pair in it (`5" pipe`): Excel
+/// reads it as text and the engines refuse the file.
+fn has_loose_quote<C>(path: &Path, delimiter: u8, is_cancelled: &C) -> Result<bool, String>
+where
+    C: Fn() -> bool + ?Sized,
+{
+    let mut file = fs::File::open(path)
+        .map_err(|error| format!("No se pudo abrir el archivo delimitado: {error}"))?;
+    let mut buffer = vec![0_u8; 1024 * 1024];
+    // Inside a quoted value; a loose quote waiting for its pair; at the start
+    // of a value.
+    let (mut quoted, mut loose, mut start) = (false, false, true);
+    let mut first = true;
+    loop {
+        ensure_not_cancelled(is_cancelled())?;
+        let read = file
+            .read(&mut buffer)
+            .map_err(|error| format!("No se pudo inspeccionar el archivo delimitado: {error}"))?;
+        if read == 0 {
+            return Ok(loose);
+        }
+        let mut chunk = &buffer[..read];
+        if std::mem::take(&mut first) {
+            chunk = chunk.strip_prefix(UTF8_BOM_BYTES).unwrap_or(chunk);
+        }
+        if !loose && !chunk.contains(&b'"') {
+            if let (false, Some(last)) = (quoted, chunk.last()) {
+                start = *last == delimiter || matches!(last, b'\n' | b'\r');
+            }
+            continue;
+        }
+        for &byte in chunk {
+            let ends = byte == delimiter || matches!(byte, b'\n' | b'\r');
+            match byte {
+                // An escaped pair closes and opens again: the state is the same.
+                b'"' if quoted => quoted = false,
+                b'"' if start => quoted = true,
+                b'"' => loose = !loose,
+                _ if quoted => {}
+                _ if ends && loose => return Ok(true),
+                _ => {}
+            }
+            start = !quoted && ends;
+        }
+    }
+}
+
+const UTF8_BOM_BYTES: &[u8] = b"\xEF\xBB\xBF";
+
+/// How to rewrite a file so that the engines read what people see in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct IrregularFile {
+    pub(super) delimiter: char,
+    /// Lines of a title above the table, which are not data.
+    pub(super) title_lines: usize,
+}
+
+/// Lines above the header of a table of three columns or more, by the same
+/// rule as in Excel; the table that follows must be regular.
+fn title_lines(sample: &str, delimiter: char, complete: bool) -> usize {
+    let filled = sample
+        .lines()
+        .take(20)
+        .map(|line| {
+            let values = line.split(delimiter);
+            values
+                .filter(|value| !value.trim_matches(['"', ' ', '\r']).is_empty())
+                .count()
+        })
+        .collect::<Vec<_>>();
+    let header = spreadsheet_io::detect_header_row(&filled);
+    let table = sample.splitn(header + 1, '\n').last().unwrap_or_default();
+    let widths = delimited_field_counts(table, delimiter, complete);
+    if header > 0 && widths.len() >= 2 && widths.iter().all(|width| *width == widths[0]) {
+        header
+    } else {
+        0
+    }
+}
+
+/// `None` for a regular file, which is read as it is.
+pub(super) fn irregular_file<C>(
+    path: &Path,
+    extension: &str,
+    is_cancelled: &C,
+) -> Result<Option<IrregularFile>, String>
+where
+    C: Fn() -> bool + Sync,
+{
+    let (sample, complete) = read_utf8_delimited_sample_with_cancel(path, is_cancelled)?;
+    let without_title = |delimiter| IrregularFile {
+        delimiter,
+        title_lines: 0,
+    };
+    if let Some(delimiter) = declared_delimiter(&sample) {
+        return Ok(Some(without_title(delimiter)));
+    }
+    let detected = detect_delimiter_with_cancel(path, extension, is_cancelled)?;
+    let widths = delimited_field_counts(&sample, char::from(detected), complete);
+    let regular = widths.iter().all(|width| *width == widths[0]) && widths.first() > Some(&1);
+    // Lines that end in \r are only split in the sample.
+    if delimited_line_terminator(path)? == b'\n' {
+        // A title padded with separators («Extracto;;;») is as wide as the
+        // table; another separator is only tried when this one does not fit.
+        let candidates: &[char] = if regular { &[] } else { &[';', ',', '\t', '|'] };
+        let titled = std::iter::once(char::from(detected))
+            .chain(candidates.iter().copied())
+            .find_map(|delimiter| {
+                let title_lines = title_lines(&sample, delimiter, complete);
+                (title_lines > 0).then_some(IrregularFile {
+                    delimiter,
+                    title_lines,
+                })
+            });
+        if titled.is_some() {
+            return Ok(titled);
+        }
+    }
+    let size = fs::metadata(path).map_or(u64::MAX, |metadata| metadata.len());
+    if size > MAX_QUOTE_SCAN_BYTES {
+        return Ok(None);
+    }
+    Ok(has_loose_quote(path, detected, is_cancelled)?.then(|| without_title(char::from(detected))))
+}
+
 /// Writes a UTF-8 copy of a delimited file read with the chosen encoding and,
 /// when given, separator; the copy is separated by commas (PROD-02).
 pub(super) fn reinterpret_delimited_file<C>(
@@ -8520,6 +8722,21 @@ pub(super) fn reinterpret_delimited_file<C>(
     destination: &Path,
     encoding: SourceTextEncoding,
     delimiter: Option<char>,
+    is_cancelled: &C,
+) -> Result<u64, String>
+where
+    C: Fn() -> bool + ?Sized,
+{
+    rewrite_delimited_file(source, destination, encoding, delimiter, 0, is_cancelled)
+}
+
+/// The same without the first `title_lines` lines.
+pub(super) fn rewrite_delimited_file<C>(
+    source: &Path,
+    destination: &Path,
+    encoding: SourceTextEncoding,
+    delimiter: Option<char>,
+    mut title_lines: usize,
     is_cancelled: &C,
 ) -> Result<u64, String>
 where
@@ -8539,6 +8756,7 @@ where
     let mut rewritten = String::with_capacity(buffer.len() * 2);
     let mut redelimiter = Redelimiter::default();
     let mut written = 0_u64;
+    let mut first = true;
     loop {
         ensure_not_cancelled(is_cancelled())?;
         let read = input
@@ -8559,16 +8777,32 @@ where
                     .to_owned(),
             );
         }
+        let mut decoded = decoded.as_str();
+        if std::mem::take(&mut first)
+            && delimiter.is_some()
+            && declared_delimiter(decoded).is_some()
+        {
+            decoded = decoded.split_once('\n').map_or("", |(_, rest)| rest);
+        }
+        while title_lines > 0 && !decoded.is_empty() {
+            match decoded.split_once('\n') {
+                Some((_, rest)) => {
+                    decoded = rest;
+                    title_lines -= 1;
+                }
+                None => decoded = "",
+            }
+        }
         let text = match delimiter {
             Some(delimiter) => {
                 rewritten.clear();
-                redelimiter.feed(&decoded, delimiter, &mut rewritten);
+                redelimiter.feed(decoded, delimiter, &mut rewritten);
                 if last {
                     redelimiter.finish(&mut rewritten);
                 }
                 rewritten.as_str()
             }
-            None => decoded.as_str(),
+            None => decoded,
         };
         output
             .write_all(text.as_bytes())
@@ -8648,6 +8882,9 @@ fn delimited_field_counts(sample: &str, delimiter: char, complete: bool) -> Vec<
     let mut counts = Vec::new();
     let mut fields = 1usize;
     let mut in_quotes = false;
+    // As in RFC 4180, a quote only opens at the start of a field: the one in
+    // `5" tubo` used to join its line with the following ones.
+    let mut field_start = true;
     let mut has_content = false;
     let mut chars = sample.chars().peekable();
 
@@ -8657,12 +8894,14 @@ fn delimited_field_counts(sample: &str, delimiter: char, complete: bool) -> Vec<
                 has_content = true;
                 chars.next();
             }
-            '"' => {
+            '"' if in_quotes || field_start => {
                 in_quotes = !in_quotes;
+                field_start = false;
                 has_content = true;
             }
             value if value == delimiter && !in_quotes => {
                 fields += 1;
+                field_start = true;
                 has_content = true;
             }
             '\n' if !in_quotes => {
@@ -8673,10 +8912,14 @@ fn delimited_field_counts(sample: &str, delimiter: char, complete: bool) -> Vec<
                     }
                 }
                 fields = 1;
+                field_start = true;
                 has_content = false;
             }
             '\r' if !in_quotes => {}
-            value => has_content |= !value.is_whitespace(),
+            value => {
+                field_start = false;
+                has_content |= !value.is_whitespace();
+            }
         }
     }
 
@@ -8963,7 +9206,8 @@ pub(crate) fn delimited_header_names(path: &Path, separator: u8) -> Result<Vec<S
 /// unescaped to `fecha "pedido"` when that name is free. An empty header (and
 /// the `_duplicated_N` placeholder Polars gives a second empty one) cannot be
 /// named in SQL and reads as a blank column, so it becomes `column_N` by
-/// position, as in a file imported without headers.
+/// position, as in a file imported without headers. A repeated name, which
+/// Polars turns into `total_duplicated_0`, becomes `total_2`, as in Excel.
 fn readable_header_names(names: &[String]) -> Vec<String> {
     let unescaped = names
         .iter()
@@ -8993,7 +9237,19 @@ fn readable_header_names(names: &[String]) -> Vec<String> {
         .enumerate()
         .map(|(index, name)| {
             if !is_placeholder(name) {
-                return name.clone();
+                let repeated = name.rsplit_once("_duplicated_").filter(|(base, suffix)| {
+                    names[..index].iter().any(|earlier| earlier == base)
+                        && suffix.parse::<usize>().is_ok()
+                });
+                let Some((base, _)) = repeated else {
+                    return name.clone();
+                };
+                let candidate = (2..)
+                    .map(|suffix| format!("{base}_{suffix}"))
+                    .find(|candidate| !taken.contains(candidate))
+                    .expect("siempre hay un sufijo libre");
+                taken.insert(candidate.clone());
+                return candidate;
             }
             let base = format!("column_{}", index + 1);
             let mut candidate = base.clone();
@@ -10296,7 +10552,12 @@ pub async fn query_dataset(
     engine: Option<DatasetQueryEngine>,
 ) -> Result<DatasetQueryResult, String> {
     let generation = app.state::<DatasetState>().begin_query();
-    let engine = engine.unwrap_or_default();
+    // Only DuckDB sorts the whole result.
+    let engine = if query_has_order_by(&query) {
+        DatasetQueryEngine::Duckdb
+    } else {
+        engine.unwrap_or_default()
+    };
     let query_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || match engine {
         DatasetQueryEngine::Polars => {
@@ -12292,6 +12553,43 @@ pub async fn remove_near_duplicates(app: AppHandle) -> Result<DatasetMutation, S
             "La eliminación de duplicados parecidos se interrumpió",
             &error,
         )
+    })?
+}
+
+/// The rows that add up the ones above. A large file read from disk is not
+/// looked at, so it has none to remove.
+#[tauri::command]
+pub async fn remove_total_rows(app: AppHandle) -> Result<DatasetMutation, String> {
+    let cancellation = PrepareCancellation::begin(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        cancellation.ensure()?;
+        let state = app.state::<DatasetState>();
+        let mut current = state.current.lock_recovering();
+        let dataset = current
+            .as_mut()
+            .ok_or_else(|| "No hay ningún archivo abierto. Abre primero un archivo.".to_owned())?;
+        materialize_loaded_dataset_with_cancel(dataset, || cancellation.is_cancelled())?;
+        let (cleaned, affected_row_count) =
+            total_rows::remove_total_rows_from_frame(&dataset.frame)?;
+        cancellation.ensure()?;
+        let preview = if affected_row_count > 0 {
+            publish_candidate_with_cancellation(
+                dataset,
+                cleaned,
+                "Quitar filas de total",
+                Some(&cancellation),
+            )?
+        } else {
+            loaded_dataset_preview(dataset, &dataset.frame)?
+        };
+        Ok(DatasetMutation {
+            dataset: preview,
+            affected_row_count,
+        })
+    })
+    .await
+    .map_err(|error| {
+        crate::crash_report::task_interrupted("Quitar las filas de total se interrumpió", &error)
     })?
 }
 

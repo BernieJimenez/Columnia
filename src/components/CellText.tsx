@@ -1,4 +1,6 @@
 import { plural } from "../plural";
+import { isDecimalType } from "../dataTypes";
+import { decimalText } from "../format";
 import { MissingValue } from "./MissingValue";
 
 const MARKER = "·";
@@ -33,9 +35,13 @@ export function CellText({ value }: { value: string }) {
 /** Longer texts are clipped in the grid; the full value is in `title` and a focus expands it. */
 const LONG_CELL_THRESHOLD = 36;
 
-/** Renders a preview cell: missing values and padded text stay distinguishable. */
-export function renderCellValue(value: string | null | undefined) {
-  if (value === null || value === undefined) return <MissingValue />;
+/**
+ * Renders a preview cell: missing values and padded text stay distinguishable.
+ * With its type, a decimal number is written with a comma; a text never changes.
+ */
+export function renderCellValue(raw: string | null | undefined, dataType = "") {
+  if (raw === null || raw === undefined) return <MissingValue />;
+  const value = isDecimalType(dataType) ? decimalText(raw) : raw;
   if (value.length <= LONG_CELL_THRESHOLD) return <CellText value={value} />;
   return (
     <span className="cell-clip" tabIndex={0} title={value}>

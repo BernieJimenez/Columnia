@@ -90,6 +90,13 @@ import "./delivery.css";
 
 const DESTINATION_ICONS: Record<DeliveryDestination, IconName> = { file: "file", sqlserver: "database", powerbi: "chart", database: "table" };
 
+/** What was typed for the SQL formats of a file. */
+export interface SqlDraft {
+  fileName: string;
+  target: DatabaseTargetDraft;
+  script: SqlServerScriptOptions;
+}
+
 /** The report of the person and the data it was checked with; null while it waits to be checked. */
 export interface SavedReport {
   design: ReportDesign;
@@ -126,6 +133,8 @@ interface DeliveryPhaseProps {
   onReportSeedUsed?: () => void;
   /** The report App keeps between phases, or a task brought. */
   savedReport?: SavedReport | null;
+  /** The table and keys typed for this file, kept between phases. */
+  databaseDraft?: { current: SqlDraft | null };
   onSavedReportChange?: (report: SavedReport | null) => void;
   onContractAction: (action: DeliveryContractAction) => void;
   onExport: (request: DeliveryExportRequest) => void;
@@ -269,6 +278,7 @@ export function DeliveryPhase({
   reportSeed = null,
   onReportSeedUsed,
   savedReport,
+  databaseDraft,
   onSavedReportChange,
   onContractAction,
   onExport,
@@ -290,8 +300,10 @@ export function DeliveryPhase({
   const selectedPrivacyMode = privacyMode ?? localPrivacyMode;
   const selectedExportFormat = exportFormat ?? localExportFormat;
   const exceedsExcel = selectedExportFormat === "excel" && excelLimitIssues.length > 0;
+  const [keptDraft] = useState(() =>
+    (databaseDraft?.current?.fileName === dataset.fileName ? databaseDraft.current : null));
   const [databaseTarget, setDatabaseTarget] = useState<DatabaseTargetDraft>(() =>
-    defaultDatabaseTarget(databaseKindForExportFormat(exportFormat ?? "csv") ?? "postgresql", dataset.fileName));
+    keptDraft?.target ?? defaultDatabaseTarget(databaseKindForExportFormat(exportFormat ?? "csv") ?? "postgresql", dataset.fileName));
   // The connection's problem is only said once the person tried to use it (analyse or export).
   const [connectionAttempted, setConnectionAttempted] = useState(false);
   // «Reemplazar» has its own confirmation, tied to the exact table and server it names.
@@ -352,11 +364,14 @@ export function DeliveryPhase({
     setDatabasePreflightState({ kind: "idle" });
     databaseRequestGeneration.current += 1;
   });
+  // A new dataset (name, size or rows) resets the remote target.
+  const targetDataset = JSON.stringify([dataset.fileName, dataset.fileSizeBytes, dataset.rowCount]);
+  const lastTargetDataset = useRef(targetDataset);
   useEffect(() => {
+    if (lastTargetDataset.current === targetDataset) return;
+    lastTargetDataset.current = targetDataset;
     resetDatabaseTarget();
-    // A new dataset (name, size or rows) resets the remote target.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dataset.fileName, dataset.fileSizeBytes, dataset.rowCount]);
+  }, [targetDataset]);
   useEffect(() => {
     const kind = databaseKindForExportFormat(selectedExportFormat);
     if (!kind || databaseTarget.kind === kind) return;
@@ -431,7 +446,16 @@ export function DeliveryPhase({
     ? databasePreflightState.result
     : null;
   // 2026-10-31: the table of «Script T-SQL» and «Paquete BULK INSERT».
-  const [sqlServerScript, setSqlServerScript] = useState(DEFAULT_SQL_SERVER_SCRIPT);
+  const [sqlServerScript, setSqlServerScript] = useState(keptDraft?.script ?? DEFAULT_SQL_SERVER_SCRIPT);
+  useEffect(() => {
+    if (!databaseDraft) return;
+    // Without the connection: it carries a password, so it is typed again.
+    databaseDraft.current = {
+      fileName: dataset.fileName,
+      target: { ...databaseTarget, connection: null },
+      script: sqlServerScript,
+    };
+  }, [databaseDraft, databaseTarget, dataset.fileName, sqlServerScript]);
   const isSqlServerFile = selectedExportFormat === "sqlserver_script" || selectedExportFormat === "sqlserver_bulk";
   const sqlServerKeys = sqlServerScript.keyColumns.filter((column) => dataset.columns.some((item) => item.name === column));
   // 2026-11-06: a script without GO is one batch, and SQL Server caps its size.

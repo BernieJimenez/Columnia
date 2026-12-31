@@ -81,7 +81,12 @@ pub(super) enum SpreadsheetColumnKind {
     Boolean,
     Int64,
     Float64,
+    /// Dates without a time of day.
+    Date,
     Datetime,
+    /// Times of day without a date: Excel keeps them as a fraction of day 0,
+    /// which read as a date is «1899-12-31 08:30».
+    Time,
     Duration,
     String,
 }
@@ -103,8 +108,20 @@ pub(super) fn spreadsheet_cell_kind(cell: &Data) -> SpreadsheetColumnKind {
         Data::Float(value) if integral_float(*value).is_some() => SpreadsheetColumnKind::Int64,
         Data::Float(_) => SpreadsheetColumnKind::Float64,
         Data::DateTime(value) if value.is_duration() => SpreadsheetColumnKind::Duration,
+        Data::DateTime(value) if (0.0..1.0).contains(&value.as_f64()) => {
+            SpreadsheetColumnKind::Time
+        }
+        Data::DateTime(_) | Data::DateTimeIso(_) if cell.as_datetime().is_some() => {
+            if cell
+                .as_datetime()
+                .is_some_and(|value| value.time() == chrono::NaiveTime::MIN)
+            {
+                SpreadsheetColumnKind::Date
+            } else {
+                SpreadsheetColumnKind::Datetime
+            }
+        }
         Data::DateTime(_) => SpreadsheetColumnKind::Datetime,
-        Data::DateTimeIso(_) if cell.as_datetime().is_some() => SpreadsheetColumnKind::Datetime,
         Data::DurationIso(_) if cell.as_duration().is_some() => SpreadsheetColumnKind::Duration,
         Data::String(_) | Data::DateTimeIso(_) | Data::DurationIso(_) | Data::Error(_) => {
             SpreadsheetColumnKind::String
@@ -121,8 +138,19 @@ pub(super) fn merge_spreadsheet_kinds(
         (Null, kind) | (kind, Null) => kind,
         (left, right) if left == right => left,
         (Int64, Float64) | (Float64, Int64) => Float64,
+        (Date | Datetime | Time, Date | Datetime | Time) => Datetime,
         _ => String,
     }
+}
+
+/// A date or time cell as text, with only the part it has.
+fn spreadsheet_moment_text(cell: &Data) -> Option<String> {
+    let moment = cell.as_datetime()?;
+    Some(match spreadsheet_cell_kind(cell) {
+        SpreadsheetColumnKind::Time => moment.time().format("%H:%M:%S").to_string(),
+        SpreadsheetColumnKind::Date => moment.date().to_string(),
+        _ => moment.to_string(),
+    })
 }
 
 /// Unique column names. A repeated header gets the first `_n` suffix that is
@@ -254,7 +282,17 @@ where
                 })?;
             Ok(Series::new(column_name, values).into_column())
         }
-        SpreadsheetColumnKind::Datetime => {
+        SpreadsheetColumnKind::Time => {
+            let values =
+                map_spreadsheet_cells_with_cancel(cells, is_cancelled, |cell| match cell {
+                    Data::Empty => Ok(None),
+                    other => spreadsheet_moment_text(other)
+                        .map(Some)
+                        .ok_or_else(|| incompatible(other)),
+                })?;
+            Ok(Series::new(column_name, values).into_column())
+        }
+        SpreadsheetColumnKind::Date | SpreadsheetColumnKind::Datetime => {
             let values =
                 map_spreadsheet_cells_with_cancel(cells, is_cancelled, |cell| match cell {
                     Data::Empty => Ok(None),
@@ -273,6 +311,13 @@ where
                     TimeUnit::Milliseconds,
                     None,
                 ))
+                .and_then(|dates| {
+                    if kind == SpreadsheetColumnKind::Date {
+                        dates.cast(&polars::prelude::DataType::Date)
+                    } else {
+                        Ok(dates)
+                    }
+                })
                 .map_err(|error| format!("No se pudo conservar una fecha de '{name}': {error}"))?
                 .into_column())
         }
@@ -301,11 +346,9 @@ where
                     Data::Empty => None,
                     // A date in a column mixed with text keeps its date, not
                     // Excel's serial number (FUN-31).
-                    Data::DateTime(value) if !value.is_duration() => Some(
-                        cell.as_datetime()
-                            .map(|datetime| datetime.to_string())
-                            .unwrap_or_else(|| value.to_string()),
-                    ),
+                    Data::DateTime(value) if !value.is_duration() => {
+                        Some(spreadsheet_moment_text(cell).unwrap_or_else(|| value.to_string()))
+                    }
                     value => Some(value.to_string()),
                 })
             })?;

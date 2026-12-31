@@ -69,5 +69,12 @@ export default defineConfig({
     target: process.env.TAURI_ENV_PLATFORM === "windows" ? "chrome105" : "safari13",
     minify: process.env.TAURI_ENV_DEBUG ? false : "oxc",
     sourcemap: Boolean(process.env.TAURI_ENV_DEBUG),
+    // Every WebView2 since chrome105 preloads modules by itself.
+    modulePreload: { polyfill: process.env.TAURI_ENV_PLATFORM !== "windows" },
+  },
+  // The same variable that gives the engine its updater: without it the panel
+  // cannot appear, so it is not packed.
+  define: {
+    "import.meta.env.VITE_UPDATER": JSON.stringify(process.env.COLUMNIA_UPDATER_ENDPOINT ? "1" : ""),
   },
 });

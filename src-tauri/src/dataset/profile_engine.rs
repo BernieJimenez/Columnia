@@ -216,11 +216,18 @@ pub(super) fn is_supported_date(value: &str) -> bool {
     parse_supported_datetime(value).is_some()
 }
 
+/// «01-02-26» is not the 26th of February of the year 1.
+pub(super) fn has_whole_year(date: &NaiveDateTime) -> bool {
+    date.year() >= 1000
+}
+
 pub(super) fn parse_supported_datetime(value: &str) -> Option<NaiveDateTime> {
     INFERRED_DATE_FORMATS
         .iter()
         .copied()
-        .find_map(|format| parse_inferred_datetime(value, format))
+        .find_map(|format| parse_inferred_datetime(value, format).filter(has_whole_year))
+        .or_else(|| date_inference::parse_ordered_date(value, date_inference::DateOrder::Dmy))
+        .or_else(|| date_inference::parse_ordered_date(value, date_inference::DateOrder::Mdy))
 }
 
 pub(super) fn is_supported_date_candidate(value: &str) -> bool {
@@ -726,7 +733,7 @@ impl TextTally {
         self.sentinel_count += count * usize::from(is_sentinel);
         self.marker_count += count * usize::from(is_sentinel && !trimmed.is_empty());
         self.encoding_issue_count += count * usize::from(repair_mojibake(value).is_some());
-        self.untrimmed_count += count * usize::from(trimmed.len() != value.len());
+        self.untrimmed_count += count * usize::from(trimmed_text(value).len() != value.len());
         self.comma_decimal_count += count * usize::from(short && is_comma_decimal_number(trimmed));
         if !trimmed.is_empty() && !is_sentinel {
             self.date_tally.observe(trimmed);
@@ -1959,6 +1966,7 @@ where
         categorical_group_summaries,
         temporal_series,
         provenance: None,
+        total_rows: total_rows::total_rows(frame)?,
         rules_version: Some(PROFILE_RULES_VERSION),
     })
 }
@@ -3066,6 +3074,7 @@ where
         categorical_group_summaries,
         temporal_series,
         provenance: None,
+        total_rows: None,
         rules_version: Some(PROFILE_RULES_VERSION),
     })
 }

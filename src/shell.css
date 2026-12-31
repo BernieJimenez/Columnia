@@ -663,14 +663,7 @@ html[data-columnia-zoom="2"] .app-shell .workspace h2 { font-size: 1.5rem; }
 .workspace :is(th, td) { border-right: 0; }
 
 /* Groups inside a card: a tint and the control corner, no second card. */
-.workspace :is(
-  .text-cleaning-options fieldset, .recipe-files, .recipe-schema-review, .transform-recipe fieldset, .transform-advisor__metrics > div,
-  .comparison-key-selector, .join-selector, .comparison-key-options label, .join-options label, .comparison-columns > div,
-  .quality-sample-control, .project-continuity, .reusable-task-panel__exceptions,
-  .quality-temporal__table, .quality-temporal-trend__table, .quality-temporal-trend__toolbar, .quality-temporal-line
-),
-.local-query__history-item,
-.sheet-dialog :is(.sheet-import-options, .sheet-import-summary) { border-radius: var(--radius-control); }
+.local-query__history-item, .sheet-dialog :is(.sheet-import-options, .sheet-import-summary) { border-radius: var(--radius-control); }
 .workspace :is(.text-cleaning-options, .keep-columns) label { border: 1px solid var(--border-subtle); }
 /* The name of a group is its first line, inside the tint, not a label cut into an edge. */
 .workspace :is(.text-cleaning-options fieldset, .comparison-key-selector, .join-selector) > legend { float: left; width: 100%; padding: 0; color: var(--text-primary); font-size: .875rem; font-weight: 600; }

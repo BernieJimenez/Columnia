@@ -1278,10 +1278,11 @@ fn quality_value_ordering(left: AnyValue<'_>, right: AnyValue<'_>) -> Option<std
 
 pub(super) fn quality_datetime_value(value: AnyValue<'_>) -> Option<NaiveDateTime> {
     match value {
-        AnyValue::String(value) => {
-            parse_quality_datetime(value).or_else(|| parse_supported_datetime(value))
-        }
+        AnyValue::String(value) => parse_quality_datetime(value)
+            .filter(has_whole_year)
+            .or_else(|| parse_supported_datetime(value)),
         AnyValue::StringOwned(value) => parse_quality_datetime(value.as_str())
+            .filter(has_whole_year)
             .or_else(|| parse_supported_datetime(value.as_str())),
         AnyValue::Date(days) => NaiveDate::from_ymd_opt(1970, 1, 1)
             .and_then(|epoch| epoch.checked_add_signed(chrono::Duration::days(days.into())))

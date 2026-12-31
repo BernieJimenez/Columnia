@@ -141,11 +141,11 @@ describe("useDeliveryController", () => {
       hook.current.resetOutput();
       hook.current.resetContract();
     });
-    expect(hook.current.workspace).toEqual({ qualityRules: [], exportFormat: "csv", privacyMode: "none" });
+    expect(hook.current.workspace).toEqual({ qualityRules: [], exportFormat: "csv_excel", privacyMode: "none" });
     expect(hook.current.contract).toEqual(INITIAL_DELIVERY_CONTRACT);
 
     act(() => hook.current.applySettings({}));
-    expect(hook.current.exportFormat).toBe("csv");
+    expect(hook.current.exportFormat).toBe("csv_excel");
   });
 });
 

@@ -12,6 +12,22 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Añadido
 
+- Limpiar propone quitar las filas «Total» y «Subtotal» que traen los extractos y
+  la contabilidad: contaban como una venta más y doblaban las cifras. Vienen
+  marcadas solo si suman exactamente las filas de arriba.
+- Limpiar propone también quitar las columnas vacías y corregir los acentos rotos
+  («MedellÃ­n»), que antes solo estaban en «Más cambios». Todo se aplica con el
+  mismo botón y se deshace de una vez.
+- Un CSV con un título encima de la tabla, como los extractos de los bancos, se
+  abre por su encabezado de verdad, y Columnia dice desde qué línea leyó.
+- Al abrir un archivo con las columnas de una tarea guardada, Limpiar ofrece
+  repetirla con un clic.
+- Combinar lee el otro archivo como tus datos: con lo tuyo ya limpio, sus fechas,
+  importes y nombres de columna se convierten al comparar. Ahora se puede añadir el
+  mes nuevo a lo ya limpio; antes todo salía en conflicto. Dice qué leyó de otra
+  forma y, si algo no encaja, qué columna es.
+- La consulta SQL admite `ORDER BY`, por nombre, alias o posición. Ordena todo el
+  resultado, y el texto sin separar mayúsculas ni tildes.
 - Las tareas reutilizables repiten también la limpieza y el informe de Power BI.
   Con otro archivo, Limpiar trae la propuesta marcada como la dejaste, incluido
   lo que no quisiste, y Entregar trae el diseño del informe. Nada cambia hasta
@@ -489,6 +505,20 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Cambiado
 
+- Entregar empieza en «CSV para Excel», el que Excel en español abre bien.
+- Las tablas escriben los decimales con coma, y «Así quedarán tus datos» ya no
+  marca como cambio que «4,25» pase a ser el número 4,25.
+- Limpiar trae marcado unir valores que solo cambian en mayúsculas o espacios. Si
+  hay una tilde de por medio, sigue sin marcar.
+- Gráficos junta en una barra «Cali» y «cali», como ya hacían el informe y Power BI.
+- Guardar un proyecto sin cambios en los datos ya no crea otra versión: cambiar de
+  pantalla o de filtro expulsaba las versiones útiles.
+- «Convertir y continuar» abre el archivo de Excel para Windows sin un segundo
+  diálogo, si no hay otra duda. Unos acentos rotos en las celdas tampoco paran ya
+  la carga, porque Limpiar los corrige.
+- La tabla y las claves escritas en los formatos SQL siguen ahí al volver a
+  Entregar. La conexión no: lleva contraseña.
+- Recortar espacios quita también los caracteres invisibles que copian algunas webs.
 - Gráficos y el informe ofrecen solo medidas con sentido: sin sumar años, códigos,
   números de factura ni edades, y sin comparar por números continuos. Empiezan
   por el dinero y los sueldos, y «Más» enseña las seis primeras, con «Ver todas».
@@ -539,6 +569,30 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Corregido
 
+- Combinar no dejaba añadir filas, unir ni resolver conflictos con un CSV o un
+  Excel: siempre decía «El archivo comparado cambió». Solo funcionaba con Parquet.
+- «CSV para Excel» escribía punto decimal en cualquier archivo con cambios («4.25»
+  con separador «;»), y Excel en español lo leía como texto o como fecha. También
+  escribe las fechas de un Excel sin «T00:00:00.000».
+- «Deshacer» desde el resultado de una tarea quita la limpieza y la receta;
+  antes solo la receta. «Rehacer» devuelve las dos, y «Cancelar» entre una y otra
+  ya no aplica la receta.
+- Las fechas de un Excel se cargan como fechas y las horas como «08:30:00», no como
+  «1899-12-31 08:30:00».
+- Un CSV con «sep=;» en la primera línea o con una comilla suelta («5" tubo») se abre
+  bien. Los JSON conservan el orden de sus columnas.
+- Un encabezado repetido se llama «total_2» y no «total_duplicated_0».
+- El informe compara también el último mes si a los datos les falta algún día, y
+  acepta series con un dato al mes.
+- El aviso «se suma varias veces» cuenta bien cuando hay filas sin identificador, y
+  se avisa de unos pocos importes enormes aunque sean más de uno de cada mil.
+- El informe de Power BI se guarda con el proyecto aunque el formato elegido sea otro.
+- Limpiar reconoce negativos como «$(1,250.00)» y repara también los acentos rotos en
+  mayúsculas, «º», «¿» y «€».
+- Diagnóstico lee «01-02-26» como 2026 y no como el año 1.
+- El script T-SQL avisa si dos columnas solo se distinguen en mayúsculas: SQL Server
+  las rechaza.
+- Limpiar ya no ofrece «Ver qué más se puede mejorar» cuando no queda nada.
 - Entregar rechazaba las reglas de calidad que volvían de una tarea reutilizable o
   de un proyecto («el operador solo aplica a column_compare») y no dejaba
   exportar.

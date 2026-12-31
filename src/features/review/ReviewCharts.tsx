@@ -11,7 +11,8 @@ import type {
   TemporalPeriod,
   TemporalSeriesSummary,
 } from "../../bridge";
-import { formatDecimal, formatPercent, withoutNegativeZero } from "../../format";
+import { isDecimalType } from "../../dataTypes";
+import { decimalText, formatDecimal, formatPercent, withoutNegativeZero } from "../../format";
 import { plural } from "../../plural";
 import { errorMessage } from "../../bridge/errors";
 
@@ -1137,7 +1138,7 @@ function isTemporalColumn(column: ColumnProfile): boolean {
 /** The first or last value of a column, with a moment written to be read. */
 export function rangeValue(column: ColumnProfile, value: string | null): string {
   if (value === null) return "—";
-  if (!isTemporalColumn(column)) return value;
+  if (!isTemporalColumn(column)) return isDecimalType(column.dataType) ? decimalText(value) : value;
   if (!value) return "No disponible";
   return value.replace("T", " ").replace(/\+00:00$/, " UTC");
 }

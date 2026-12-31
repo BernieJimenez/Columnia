@@ -1794,6 +1794,9 @@ where
     C: Fn() -> bool + Sync,
 {
     ensure_not_cancelled(is_cancelled())?;
+    if !plan.order_by.is_empty() {
+        return Err("ORDER BY necesita el motor DuckDB.".to_owned());
+    }
     let block_count = frame.height().div_ceil(LOCAL_QUERY_BLOCK_ROWS);
     let (matching_count, matching_rows) = if plan.aggregate {
         // Count first so aggregate queries validate their row budget before the

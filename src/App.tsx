@@ -98,6 +98,9 @@ import {
   inspectDroppedDataset as inspectDroppedDatasetSource,
   inspectSampleDataset,
   inspectWorkbookSheets,
+  checkReusableTaskSchema,
+  listReusableTasks,
+  openReusableTask,
   listSampleDatasets,
   loadDatasetSelection,
   pickDatasetSource,
@@ -133,7 +136,7 @@ import {
 } from "./features/settings/performanceModel";
 import { errorMessage } from "./bridge/errors";
 import { useTopbarHeight } from "./useTopbarHeight";
-import type { SavedReport } from "./features/delivery/DeliveryPhase";
+import type { SavedReport, SqlDraft } from "./features/delivery/DeliveryPhase";
 import type { TaskPlan } from "./features/prepare/taskPlan";
 import { useLatest } from "./useLatest";
 
@@ -207,10 +210,10 @@ const ResourceMonitor = lazy(async () => {
   return { default: module.ResourceMonitor };
 });
 
-const UpdatePanel = lazy(async () => {
+const UpdatePanel = import.meta.env?.VITE_UPDATER ? lazy(async () => {
   const module = await import("./components/UpdatePanel");
   return { default: module.UpdatePanel };
-});
+}) : null;
 
 const DiagnosticsDialog = lazy(async () => {
   const module = await loadDiagnosticsDialog();
@@ -324,7 +327,7 @@ export function App() {
   const inspectionRequestRef = useRef(0);
   const inspectionInFlightRef = useRef(false);
   // The file that was opened without asking, until its notice is closed.
-  const [directLoad, setDirectLoad] = useState<{ fileName: string; headers: boolean } | null>(null);
+  const [directLoad, setDirectLoad] = useState<{ fileName: string; headers: boolean; titleLines?: number | undefined } | null>(null);
   const selectionCancellationInFlightRef = useRef(false);
   const loadRequestRef = useRef(0);
   const loadInFlightRef = useRef(false);
@@ -344,6 +347,8 @@ export function App() {
   const [recipeDraft, setRecipeDraft] = useState<SavedRecipe | null>(null);
   const [activeExceptionPolicy, setActiveExceptionPolicy] = useState<ReusableTaskExceptionPolicy | null>(null);
   const [activeTask, setActiveTask] = useState<ActiveTask | null>(null);
+  // A task saved for the columns of the open file: offered, never applied by itself.
+  const [matchingTask, setMatchingTask] = useState<{ id: string; name: string } | null>(null);
   // The Power BI report, chosen in Entregar or brought by a task.
   const [savedReport, setSavedReport] = useState<SavedReport | null>(null);
   const [datasetRevision, setDatasetRevision] = useState(0);
@@ -369,6 +374,7 @@ export function App() {
   // UX-13: a recipe edit left unfinished survives a change of phase.
   const [recipeEdit, setRecipeEdit] = useState<{ session: number; draft: SavedRecipe } | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const sqlDraftRef = useRef<SqlDraft | null>(null);
   const previousPhaseRef = useRef(activePhase);
 
   useEffect(() => {
@@ -518,7 +524,7 @@ export function App() {
         : undefined,
       exploreLayout: Object.keys(exploreLayout).length > 0 ? exploreLayout : undefined,
       appliedSteps: prepare.steps.length > 0 ? prepare.steps : undefined,
-      reportDesign: parquetReport,
+      reportDesign: savedReport?.design,
     },
     // Changes made while it was saving are still pending.
     onSaved: (revision) => {
@@ -569,6 +575,7 @@ export function App() {
       setRecipeDraft(workspace.recipeDraft);
       setActiveExceptionPolicy(null);
       setActiveTask(null);
+      setMatchingTask(null);
       setSavedReport(workspace.reportDesign ? { design: workspace.reportDesign, dataset: null } : null);
       setRecipeSession((current) => current + 1);
       setExploreLayout(workspace.exploreLayout ?? {});
@@ -783,7 +790,11 @@ export function App() {
         : await convertDatasetSelectionEncoding(source.selectionId);
       setLoadInspection((current) =>
         current.kind === "sheet" && current.source.selectionId === source.selectionId
-          ? beginDelimitedHeaderReview({ ...current, source: converted, schemaPreview: null, schemaPreviewError: null })
+          ? beginDelimitedHeaderReview({
+              ...current, source: converted, schemaPreview: null, schemaPreviewError: null,
+              // «Convertir y continuar» continues: it loads unless something else is doubtful.
+              direct: reading === null,
+            })
           : current,
       );
       void requestDelimitedHeaderReview(converted);
@@ -871,6 +882,7 @@ export function App() {
     const requestedRevision = datasetRevisionRef.current;
     const isCurrentRequest = () =>
       loadRequestRef.current === requestId && datasetRevisionRef.current === requestedRevision;
+    const isLatestLoad = () => loadRequestRef.current === requestId;
     setSelectionFinalizing(true);
     setDatasetStatus((current) => beginDatasetLoad(current));
     setLoadInspection({ kind: "idle" });
@@ -891,12 +903,15 @@ export function App() {
       const sameColumns = activeImportProfile?.schema.length === dataset.columns.length
         && activeImportProfile.schema.every((column, index) => column.name === dataset.columns[index]?.name);
       if (!sameColumns) setExploreLayout({});
-      setActiveImportProfile(createImportProfile(
+      const importProfile = createImportProfile(
         source,
         dataset,
         { sheetId, headerMode },
         delimitedConventions,
-      ));
+      );
+      setActiveImportProfile(importProfile);
+      setMatchingTask(null);
+      if (!taskForReview) void offerMatchingTask(importProfile.schema, isLatestLoad);
       const applyQueuedTaskAutomatically = taskForReview !== null
         && expectedProfile !== null
         && !schemaMismatchConfirmed;
@@ -1177,8 +1192,8 @@ export function App() {
   // Nothing to ask: load. Any doubt: the dialog opens with what was read.
   const settleDirectLoad = useEffectEvent(() => {
     if (directDecision === "load" && loadInspection.kind === "sheet") {
-      const { fileName, format } = loadInspection.source;
-      setDirectLoad({ fileName, headers: format !== "parquet" && format !== "json" });
+      const { fileName, format, titleLines } = loadInspection.source;
+      setDirectLoad({ fileName, headers: format !== "parquet" && format !== "json", titleLines });
       handleSheetSelection({ kind: "confirmed" });
     }
     if (directDecision === "review") setLoadInspection(reviewLoadInspection);
@@ -1448,7 +1463,31 @@ export function App() {
     }
   }
 
+  /** Best effort: without the catalog of tasks there is just nothing to offer. */
+  async function offerMatchingTask(schema: ReusableTaskSchema, isLatestLoad: () => boolean) {
+    try {
+      const tasks = (await listReusableTasks()).filter((task) => task.inputColumnCount === schema.length);
+      for (const { id, name } of tasks.slice(0, 10)) {
+        const match = await checkReusableTaskSchema(id, schema);
+        if (!isLatestLoad()) return;
+        if (match.status !== "ready") continue;
+        setMatchingTask({ id, name });
+        return;
+      }
+    } catch {
+      // The panel of tasks says what is wrong with the catalog.
+    }
+  }
+
+  async function repeatMatchingTask() {
+    if (!matchingTask) return;
+    const task = await openReusableTask(matchingTask.id).catch(() => null);
+    setMatchingTask(null);
+    if (task) applyReusableTask(task, true);
+  }
+
   function applyReusableTask(task: ReusableTask, preserveActiveImportProfile = false) {
+    setMatchingTask(null);
     setQueuedReusableTask(null);
     setReusableTaskApplicationReview(null);
     if (!preserveActiveImportProfile) setActiveImportProfile(task.importProfile);
@@ -1590,7 +1629,7 @@ export function App() {
                 }}
               />
               {/* Builds without an updater have nothing the user can do here. */}
-              {status.kind === "ready" && status.info?.updaterConfigured === true && (
+              {UpdatePanel && status.kind === "ready" && status.info?.updaterConfigured === true && (
                 <UpdatePanel enabled currentVersion={status.info.version} />
               )}
             </Suspense>
@@ -1903,6 +1942,8 @@ export function App() {
                 onRetryProfile={() => void review.analyzeQuality()}
                 onContinue={() => goToStep("deliver")}
                 task={taskPlan}
+                matchingTask={prepare.changeStatus.kind === "idle" ? matchingTask?.name : undefined}
+                onRepeatTask={() => void repeatMatchingTask()}
               />
             )}
 
@@ -1931,6 +1972,7 @@ export function App() {
                 onReportSeedUsed={() => setReportSeed(null)}
                 savedReport={savedReport}
                 onSavedReportChange={setSavedReport}
+                databaseDraft={sqlDraftRef}
                 onReviewPreparation={() => setActivePhase("prepare")}
                 personalDataColumns={personalDataColumnNames(
                   profileStatus.kind === "ready" ? profileStatus.profile.columns : null,

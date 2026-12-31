@@ -8303,6 +8303,60 @@ fn duckdb_join_keys_match_exactly_like_the_polars_path() {
 }
 
 #[test]
+fn order_by_sorts_the_whole_result_before_its_limit() {
+    let frame = df!(
+        "ciudad" => [Some("Zaragoza"), Some("Ávila"), Some("barcelona"), None, Some("Ávila")],
+        "importe" => [Some(5.0), Some(1.0), Some(9.0), Some(2.0), None],
+    )
+    .unwrap();
+    let first = |query: &str| {
+        let spec = prepare_duckdb_query(query, &frame, None).expect(query);
+        crate::duckdb_query::execute_duckdb_query(&frame, None, &spec, || false)
+            .expect(query)
+            .rows
+            .into_iter()
+            .map(|row| row[0].clone().unwrap_or_default())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        first("SELECT ciudad FROM dataset ORDER BY ciudad LIMIT 4"),
+        ["Ávila", "Ávila", "barcelona", "Zaragoza"]
+    );
+    // Any column of the data sorts, and what is empty goes last.
+    assert_eq!(
+        first("SELECT ciudad FROM dataset WHERE ciudad IS NOT NULL ORDER BY importe DESC"),
+        ["barcelona", "Zaragoza", "Ávila", "Ávila"]
+    );
+    for by in ["total DESC", "2 desc", "\"total\" DESC, ciudad"] {
+        assert_eq!(
+            first(&format!(
+                "SELECT ciudad, SUM(importe) AS total FROM dataset GROUP BY ciudad ORDER BY {by} LIMIT 2"
+            )),
+            ["barcelona", "Zaragoza"],
+            "{by}"
+        );
+    }
+    for (query, message) in [
+        ("SELECT ciudad FROM dataset ORDER BY nada", "'nada'"),
+        (
+            "SELECT ciudad FROM dataset ORDER BY 3",
+            "no tiene esa columna",
+        ),
+        (
+            "SELECT ciudad, SUM(importe) FROM dataset GROUP BY ciudad ORDER BY SUM(importe)",
+            "alias",
+        ),
+    ] {
+        let error = prepare_duckdb_query(query, &frame, None)
+            .err()
+            .expect(query);
+        assert!(error.contains(message), "{error}");
+    }
+    assert!(query_has_order_by("SELECT a FROM dataset ORDER  by a"));
+    assert!(!query_has_order_by("SELECT \"order by\" FROM dataset"));
+}
+
+#[test]
 fn duckdb_query_keeps_full_join_keys_and_group_order() {
     let current = df![
         "id" => &[1_i64, 2],
@@ -13250,6 +13304,34 @@ fn normalizes_column_names_and_resolves_collisions_deterministically() {
 }
 
 #[test]
+fn trimming_takes_out_what_nobody_sees() {
+    for (written, clean) in [
+        (" Ana ", "Ana"),
+        ("\u{FEFF}Ana", "Ana"),
+        ("Ana\u{200B} ", "Ana"),
+        ("Barce\u{200B}lona", "Barcelona"),
+        ("jard\u{C3}\u{AD}n", "jard\u{C3}\u{AD}n"),
+        ("José  Núñez", "José  Núñez"),
+        // The joined emoji keeps its joiner.
+        ("👩\u{200D}🌾", "👩\u{200D}🌾"),
+    ] {
+        assert_eq!(trimmed_text(written), clean, "{written:?}");
+    }
+}
+
+#[test]
+fn a_two_digit_year_is_of_this_century_in_the_trend() {
+    let read = |text: &str| {
+        quality_datetime_value(AnyValue::String(text)).map(|date| date.date().to_string())
+    };
+    assert_eq!(read("01-02-26").as_deref(), Some("2026-02-01"));
+    assert_eq!(read("16/03/25").as_deref(), Some("2025-03-16"));
+    assert_eq!(read("03/16/25").as_deref(), Some("2025-03-16"));
+    assert_eq!(read("1850-03-01").as_deref(), Some("1850-03-01"));
+    assert_eq!(read("2026-02-01").as_deref(), Some("2026-02-01"));
+}
+
+#[test]
 fn trims_text_without_changing_internal_spaces_case_accents_or_nulls() {
     let path = temporary_csv("city,note\n\" Bogotá \",\"A  B\"\nLima,\n");
     let (frame, _) = load_csv(&path).expect("el CSV debe cargar");
@@ -14413,10 +14495,10 @@ fn loads_json_record_array_with_union_of_fields_and_nested_values() {
             .iter()
             .map(|name| name.as_str())
             .collect::<Vec<_>>(),
-        vec!["active", "id", "meta", "amount"]
+        vec!["id", "active", "meta", "amount"]
     );
-    assert_eq!(frame.dtypes()[0], polars::prelude::DataType::Boolean);
-    assert_eq!(frame.dtypes()[1], polars::prelude::DataType::Int64);
+    assert_eq!(frame.dtypes()[0], polars::prelude::DataType::Int64);
+    assert_eq!(frame.dtypes()[1], polars::prelude::DataType::Boolean);
     assert_eq!(frame.dtypes()[2], polars::prelude::DataType::String);
     assert_eq!(frame.dtypes()[3], polars::prelude::DataType::Float64);
     assert_eq!(
@@ -20202,7 +20284,7 @@ fn empty_header_columns_get_readable_names_that_duckdb_can_query() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("indice-sin-nombre.csv");
     fs::write(&path, ",X1,region,,X1\n0,a,b,,d\n1,a,f,g,h\n1,a,f,g,h\n").unwrap();
-    let expected = ["column_1", "X1", "region", "column_4", "X1_duplicated_0"];
+    let expected = ["column_1", "X1", "region", "column_4", "X1_2"];
 
     let (frame, _) =
         load_dataset_with_header_mode(&path, SpreadsheetHeaderMode::FirstRow, |_, _| {}, || false)
@@ -22791,6 +22873,31 @@ fn excel_csv_writes_decimal_numbers_with_a_comma() {
     export_frame_atomic(&frame, &plain, ExportFormat::Csv, |_, _| {}, || false).unwrap();
     let plain_text = fs::read_to_string(&plain).unwrap();
     assert!(plain_text.contains("1.5,3"), "{plain_text}");
+
+    // Every dataset with a change is exported from its copy on disk: it wrote
+    // the point, and only this other path had a test.
+    let source = directory.path().join("fuente.parquet");
+    ParquetWriter::new(File::create(&source).unwrap())
+        .finish(&mut frame.clone())
+        .unwrap();
+    for (excel, expected) in [
+        (true, "1,5;3\n-2,25;4\n;5\n"),
+        (false, "1.5,3\n-2.25,4\n,5\n"),
+    ] {
+        let destination = directory.path().join(format!("disco-{excel}.csv"));
+        export_source_backed_delimited_atomic(
+            &source,
+            fs::metadata(&source).unwrap().len(),
+            crate::duckdb_query::DuckDbFileFormat::Parquet,
+            &destination,
+            excel,
+            |_, _| {},
+            || false,
+        )
+        .unwrap();
+        let text = fs::read_to_string(&destination).unwrap().replace('\r', "");
+        assert!(text.ends_with(expected), "{text}");
+    }
 }
 
 /// UX-03: «CSV para Excel» starts with the UTF-8 BOM and separates with `;`,
@@ -26348,6 +26455,232 @@ fn report_key_figures_compare_the_last_two_whole_periods() {
     // From nothing, or from a loss, no percentage says anything.
     let from_loss = |date: NaiveDate| if date.month() == 1 { -1.0 } else { 5.0 };
     assert!(report_changes(&daily_frame("2025-01-01", "2025-02-28", from_loss))[1].is_null());
+}
+
+#[test]
+fn report_compares_a_month_that_ends_on_a_weekend_or_has_one_day_a_month() {
+    use chrono::Datelike;
+    // Working days only: September starts on Monday 1st and November ends on
+    // Friday 28th. A whole week without sales is still a cut.
+    let working = |last: &str| {
+        let frame = daily_frame("2025-09-01", last, |date| {
+            if date.month() == 11 {
+                20.0
+            } else {
+                10.0
+            }
+        });
+        frame
+            .lazy()
+            .filter(col("fecha").dt().weekday().lt_eq(lit(5)))
+            .collect()
+            .unwrap()
+    };
+    let change = |frame: &DataFrame| report_changes(frame)[1].as_str().unwrap().to_owned();
+    assert!(change(&working("2025-11-28")).starts_with("nov 2025: "));
+    assert!(change(&working("2025-11-21")).starts_with("oct 2025: "));
+    let on = |day: u32, month: u32| NaiveDate::from_ymd_opt(2025, month, day).unwrap();
+    for days in [
+        [on(15, 1), on(15, 2), on(15, 3)],
+        [on(31, 1), on(28, 2), on(31, 3)],
+    ] {
+        let frame = df!("ventas" => [100.0, 200.0, 250.0], "fecha" => days.to_vec()).unwrap();
+        assert_eq!(change(&frame), "mar 2025: +25 % vs feb", "{days:?}");
+    }
+}
+
+#[test]
+fn explore_shows_one_bar_for_the_spellings_that_power_bi_joins() {
+    let city = ["Cali", "cali", "Lima", "Cali", "CALI", "Lima"].repeat(20);
+    let sales = (0..city.len())
+        .map(|row| 1.0 + (row % 9) as f64)
+        .collect::<Vec<_>>();
+    let frame = df!("ciudad" => city, "ventas" => sales).unwrap();
+    let profile = profile_dataset(&frame).unwrap();
+    let rows = |filters: serde_json::Value| {
+        let filters: Vec<ExploreFilter> = serde_json::from_value(filters).unwrap();
+        let layout: ExploreLayout = serde_json::from_value(serde_json::json!({
+            "categories": ["ciudad"], "metric": { "kind": "rows" },
+        }))
+        .unwrap();
+        let panel = explore::explore_panel(frame.clone().lazy(), &profile, &filters, &layout);
+        serde_json::to_value(panel.unwrap()).unwrap()
+    };
+    let all = rows(serde_json::json!([]));
+    let bars = &all["categories"][0]["bars"];
+    assert_eq!(
+        (&bars[0]["value"], &bars[0]["count"]),
+        (&"Cali".into(), &80.into())
+    );
+    assert_eq!(
+        (&bars[1]["value"], &bars[1]["count"]),
+        (&"Lima".into(), &40.into())
+    );
+    // Pressing the bar keeps every spelling it counts.
+    let filtered = rows(serde_json::json!([{ "column": "ciudad", "values": ["Cali"] }]));
+    assert_eq!(filtered["rowCount"], 80);
+}
+
+#[test]
+fn broken_capital_accents_and_signs_are_repaired_too() {
+    for (broken, fixed) in [
+        ("ESPAÃ‘A", "ESPAÑA"),
+        ("NÂº 5", "Nº 5"),
+        ("12 â‚¬", "12 €"),
+        ("Ã‰XITO", "ÉXITO"),
+        ("BOGOTÃ\u{81}", "BOGOTÁ"),
+    ] {
+        assert_eq!(repair_mojibake(broken).as_deref(), Some(fixed), "{broken}");
+    }
+    assert_eq!(repair_mojibake("São Paulo, 5º"), None);
+}
+
+#[test]
+fn a_file_that_people_read_well_is_rewritten_for_the_engines() {
+    let read = |name: &str, contents: &str| {
+        let path = temporary_delimited(name, contents);
+        let irregular = irregular_file(&path, name, &|| false).unwrap()?;
+        let copy = path.with_extension("copia.csv");
+        rewrite_delimited_file(
+            &path,
+            &copy,
+            SourceTextEncoding::Utf8,
+            Some(irregular.delimiter),
+            irregular.title_lines,
+            &|| false,
+        )
+        .unwrap();
+        let (frame, _) = load_dataset_with_progress(&copy, |_, _| {}, || false).unwrap();
+        let cell = |row| {
+            frame.columns()[1]
+                .get(row)
+                .unwrap()
+                .get_str()
+                .map(str::to_owned)
+        };
+        Some((
+            frame.columns()[0].name().to_string(),
+            (0..frame.height()).map(cell).collect::<Vec<_>>(),
+        ))
+    };
+    let texts = |values: &[&str]| {
+        values
+            .iter()
+            .map(|value| Some((*value).to_owned()))
+            .collect::<Vec<_>>()
+    };
+    // Excel's own mark, with a BOM; the quoted value keeps its separator.
+    assert_eq!(
+        read(
+            "csv",
+            "\u{feff}sep=;\r\nCódigo;Nota\r\n01;\"a;b\"\r\n02;c\r\n"
+        ),
+        Some(("Código".to_owned(), texts(&["a;b", "c"])))
+    );
+    // Inches, alone or in two rows; next to a well quoted value.
+    assert_eq!(
+        read(
+            "csv",
+            "id,producto\n1,Tubo 5\"\n2,\"x \"\"y\"\", z\"\n3,Tubo 7\" corto\n4,fin\n"
+        ),
+        Some((
+            "id".to_owned(),
+            texts(&["Tubo 5\"", "x \"y\", z", "Tubo 7\" corto", "fin"])
+        ))
+    );
+    // The statement of a bank: its title, alone or padded with separators.
+    for title in [
+        "Extracto de cuenta\nTitular: Ana\n\n",
+        "Extracto de cuenta;;\nTitular: Ana;;\n;;\n",
+    ] {
+        let statement =
+            format!("{title}Fecha;Concepto;Importe\n01/02/2025;Luz;-20,5\n02/02/2025;Agua;-3,25\n");
+        assert_eq!(
+            read("csv", &statement),
+            Some(("Fecha".to_owned(), texts(&["Luz", "Agua"]))),
+            "{title}"
+        );
+    }
+    // What the engines already read stays as it is.
+    for regular in [
+        "a;b;c\n1,5;2,5;3,5\n4,5;5,5;6,5\n",
+        "título\nuno\ndos\n",
+        "a,b,c\n1,,\n2,x,y\n",
+        "id,nombre\n1,Bar \"Lola\"\n2,x\n",
+        "id,nota\n1,\"dos\nlíneas\"\n2,\"\"\n3,\"a\"\"b\"\n",
+        "separador,valor\n1,2\n",
+        "sep=,b\n1,2\n",
+    ] {
+        assert_eq!(read("csv", regular), None, "{regular}");
+    }
+}
+
+#[test]
+fn excel_dates_and_times_load_with_only_the_part_they_have() {
+    use calamine::{Data, ExcelDateTime, ExcelDateTimeType};
+    let cell = |serial: f64| {
+        Data::DateTime(ExcelDateTime::new(
+            serial,
+            ExcelDateTimeType::DateTime,
+            false,
+        ))
+    };
+    let column = |cells: &[Data]| {
+        spreadsheet_io::spreadsheet_cells_to_column(
+            "valor",
+            &cells.iter().collect::<Vec<_>>(),
+            None,
+            &|| false,
+        )
+        .unwrap()
+    };
+    let shown = |cells: &[Data]| {
+        let column = column(cells);
+        let texts = (0..column.len())
+            .map(|row| column.get(row).unwrap().to_string().replace('"', ""))
+            .collect::<Vec<_>>();
+        (column.dtype().to_string(), texts)
+    };
+    let text = |values: &[&str]| {
+        values
+            .iter()
+            .map(|value| (*value).to_owned())
+            .collect::<Vec<_>>()
+    };
+    // 08:30 and midnight; 2024-02-29 is serial 45351.
+    assert_eq!(
+        shown(&[cell(8.5 / 24.0), Data::Empty, cell(0.0)]),
+        ("str".to_owned(), text(&["08:30:00", "null", "00:00:00"]))
+    );
+    assert_eq!(
+        shown(&[cell(45_351.0), cell(45_352.0)]),
+        ("date".to_owned(), text(&["2024-02-29", "2024-03-01"]))
+    );
+    let (kind, _) = shown(&[cell(45_351.0), cell(45_352.5)]);
+    assert!(kind.starts_with("datetime"), "{kind}");
+    // Mixed with text, a date is not given a midnight it does not have.
+    assert_eq!(
+        shown(&[cell(45_351.0), Data::String("pendiente".to_owned())]).1,
+        text(&["2024-02-29", "pendiente"])
+    );
+}
+
+#[test]
+fn csv_writes_dates_as_excel_reads_them() {
+    let at =
+        |text: &str| chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.f").unwrap();
+    let frame = df!("alta" => [at("2024-02-29 08:30:00"), at("2024-02-29 08:30:00.250")]).unwrap();
+    for excel in [false, true] {
+        let mut file = tempfile::tempfile().unwrap();
+        export_io::write_delimited_frame_with_cancel(&frame, &mut file, excel, &|| false).unwrap();
+        let mut written = String::new();
+        std::io::Seek::rewind(&mut file).unwrap();
+        file.read_to_string(&mut written).unwrap();
+        assert!(
+            written.ends_with("alta\n2024-02-29 08:30:00\n2024-02-29 08:30:00.250\n"),
+            "{written}"
+        );
+    }
 }
 
 #[test]

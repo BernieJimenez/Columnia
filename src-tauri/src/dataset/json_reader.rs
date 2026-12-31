@@ -48,12 +48,99 @@ fn json_value_as_text(value: &JsonValue) -> Option<String> {
     }
 }
 
-fn json_records_to_frame(records: &[JsonMap<String, JsonValue>]) -> Result<DataFrame, String> {
+/// Records whose fields are read for their order.
+const JSON_ORDER_RECORDS: usize = 1_000;
+
+/// The names of the fields as the first records write them. The parsed records
+/// sort them, and the columns came out in alphabetical order.
+struct JsonFieldOrder<'a> {
+    names: &'a mut Vec<String>,
+    seen: &'a mut HashSet<String>,
+}
+
+impl<'de> DeserializeSeed<'de> for JsonFieldOrder<'_> {
+    type Value = ();
+
+    fn deserialize<D>(self, deserializer: D) -> Result<(), D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for JsonFieldOrder<'_> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("registros JSON")
+    }
+
+    fn visit_seq<A>(self, mut sequence: A) -> Result<(), A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let JsonFieldOrder { names, seen } = self;
+        for _ in 0..JSON_ORDER_RECORDS {
+            let record = JsonFieldOrder { names, seen };
+            if sequence.next_element_seed(record)?.is_none() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn visit_map<A>(self, mut record: A) -> Result<(), A::Error>
+    where
+        A: serde::de::MapAccess<'de>,
+    {
+        while let Some(name) = record.next_key::<String>()? {
+            record.next_value::<serde::de::IgnoredAny>()?;
+            if self.seen.insert(name.clone()) {
+                self.names.push(name);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Best effort: the records were already read, so a failure only means that
+/// the fields left keep the order of the parser.
+fn json_field_order(path: &Path) -> Vec<String> {
+    let (mut names, mut seen) = (Vec::new(), HashSet::new());
+    let Ok(file) = fs::File::open(path) else {
+        return names;
+    };
+    let mut reader = BufReader::new(file);
+    let first = first_non_whitespace_json_byte(&mut reader).ok().flatten();
+    let mut deserializer = serde_json::Deserializer::from_reader(reader);
+    // One array, or one object per line.
+    let values = if first == Some(b'[') {
+        1
+    } else {
+        JSON_ORDER_RECORDS
+    };
+    for _ in 0..values {
+        let order = JsonFieldOrder {
+            names: &mut names,
+            seen: &mut seen,
+        };
+        if order.deserialize(&mut deserializer).is_err() {
+            break;
+        }
+    }
+    names
+}
+
+fn json_records_to_frame(
+    records: &[JsonMap<String, JsonValue>],
+    order: Vec<String>,
+) -> Result<DataFrame, String> {
     if records.is_empty() {
         return Err("El JSON no contiene registros.".to_owned());
     }
-    let mut seen = HashSet::new();
-    let mut names = Vec::new();
+    let mut names = order;
+    let mut seen = names.iter().cloned().collect::<HashSet<_>>();
     for record in records {
         for name in record.keys() {
             if seen.insert(name.clone()) {
@@ -323,7 +410,7 @@ where
         }
     };
     ensure_not_cancelled(cancellation())?;
-    let frame = json_records_to_frame(&records)?;
+    let frame = json_records_to_frame(&records, json_field_order(path))?;
     ensure_not_cancelled(cancellation())?;
     Ok(frame)
 }
@@ -353,6 +440,13 @@ impl<C> JsonColumnNamesVisitor<C> {
             records: 0,
             is_cancelled,
         }
+    }
+
+    /// Starts with the fields in the order of the file, as when it is loaded.
+    fn in_order_of(mut self, path: &Path) -> Self {
+        self.names = json_field_order(path);
+        self.seen = self.names.iter().cloned().collect();
+        self
     }
 
     fn add_record(&mut self, record: &JsonMap<String, JsonValue>) {
@@ -421,8 +515,8 @@ where
         fs::File::open(path).map_err(|error| format!("No se pudo abrir el JSON: {error}"))?;
     if first_byte == b'[' {
         let mut deserializer = serde_json::Deserializer::from_reader(BufReader::new(file));
-        let collected_result =
-            deserializer.deserialize_any(JsonColumnNamesVisitor::new(is_cancelled.clone()));
+        let collected_result = deserializer
+            .deserialize_any(JsonColumnNamesVisitor::new(is_cancelled.clone()).in_order_of(path));
         ensure_not_cancelled(is_cancelled())?;
         let collected =
             collected_result.map_err(|error| format!("El JSON no es válido: {error}"))?;
@@ -443,7 +537,7 @@ where
     }
     let values =
         serde_json::Deserializer::from_reader(BufReader::new(file)).into_iter::<JsonValue>();
-    let mut collected = JsonColumnNamesVisitor::new(is_cancelled.clone());
+    let mut collected = JsonColumnNamesVisitor::new(is_cancelled.clone()).in_order_of(path);
     for value in values {
         ensure_not_cancelled(is_cancelled())?;
         let value = value.map_err(|error| format!("JSON Lines inválido: {error}"))?;

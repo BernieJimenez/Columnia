@@ -119,8 +119,12 @@ describe("CombineWithFileSection (Preparar)", () => {
     fireEvent.click(add);
     expect(props.onConsolidate).toHaveBeenCalledOnce();
     cleanup();
-    renderSection({ status: { kind: "ready", comparison: { ...comparison, keyColumns: [], canConsolidate: false } } });
-    expect(screen.getByRole("note")).toHaveTextContent("las mismas columnas, en el mismo orden");
+    renderSection({ status: { kind: "ready", comparison: {
+      ...comparison, keyColumns: [], canConsolidate: false, currentOnlyColumns: ["zona"], comparedOnlyColumns: [], differingTypeColumns: ["fecha", "importe"],
+    } } });
+    expect(screen.getByRole("note")).toHaveTextContent(
+      "necesitan las mismas columnas: a ventas-2.csv le falta «zona» y en «fecha», «importe» hay valores de otro tipo.",
+    );
     expect(screen.queryByRole("button", { name: /^Añadir/ })).not.toBeInTheDocument();
     expect(screen.getByText(/compara de nuevo eligiendo al menos una columna clave/)).toBeInTheDocument();
   });

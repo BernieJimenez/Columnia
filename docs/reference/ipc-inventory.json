@@ -316,6 +316,11 @@
       "debug": false
     },
     {
+      "name": "remove_total_rows",
+      "module": "dataset",
+      "debug": false
+    },
+    {
       "name": "enable_row_audit",
       "module": "dataset",
       "debug": false

@@ -549,7 +549,10 @@ fn filter_expression(filters: &[ExploreFilter], skip: Option<&str>) -> Option<Ex
                 values
                     .iter()
                     .map(|value| match value {
-                        Some(value) => value_expression(&filter.column).eq(lit(value.clone())),
+                        Some(value) => value_expression(&filter.column)
+                            .str()
+                            .to_lowercase()
+                            .eq(lit(value.to_lowercase())),
                         None => col(filter.column.as_str()).is_null(),
                     })
                     .reduce(|left, right| left.or(right))
@@ -693,6 +696,34 @@ fn median(values: &mut [f64]) -> Option<f64> {
     })
 }
 
+/// «Cali» and «cali» are one value for Power BI, and so they are here: the
+/// same column must give the same bars. The most repeated spelling names it.
+fn one_per_spelling<'a>(
+    groups: impl Iterator<Item = (Option<&'a str>, GroupTally)>,
+) -> Vec<(Option<String>, GroupTally)> {
+    let mut merged = Vec::<(Option<String>, usize, GroupTally)>::new();
+    let mut places = std::collections::HashMap::<Option<String>, usize>::new();
+    for (value, tally) in groups {
+        let place = *places
+            .entry(value.map(str::to_lowercase))
+            .or_insert_with(|| {
+                merged.push((value.map(str::to_owned), 0, GroupTally::default()));
+                merged.len() - 1
+            });
+        let (name, most, total) = &mut merged[place];
+        let first = tally.rows == *most && value < name.as_deref();
+        if tally.rows > *most || first {
+            *name = value.map(str::to_owned);
+            *most = tally.rows;
+        }
+        total.add(tally);
+    }
+    merged
+        .into_iter()
+        .map(|(name, _, total)| (name, total))
+        .collect()
+}
+
 fn category_chart(
     plan: &LazyFrame,
     filters: &[ExploreFilter],
@@ -708,11 +739,7 @@ fn category_chart(
     let values = keys
         .str()
         .map_err(|error| format!("No se pudo agrupar '{column}': {error}"))?;
-    let mut groups = values
-        .iter()
-        .map(|value| value.map(str::to_owned))
-        .zip(tallies)
-        .collect::<Vec<_>>();
+    let mut groups = one_per_spelling(values.iter().zip(tallies));
     // Largest figure first, then most rows; ties keep a stable, readable order.
     groups.sort_by(|(left_value, left), (right_value, right)| {
         let amount = |tally: &GroupTally| tally.amount(metric).unwrap_or(f64::NEG_INFINITY);

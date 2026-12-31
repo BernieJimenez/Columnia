@@ -13,6 +13,7 @@ import {
   dateExample,
   dateExamples,
   defaultProposalSelection,
+  firstChanges,
   hasAmbiguousDates,
   resolvedDateColumns,
   savedChangesLeft,
@@ -37,6 +38,8 @@ export interface ProposalResult {
   after: DatasetProfile | null;
   /** What the proposal applied, one line per kind of change. */
   changes: string[];
+  /** What was left unchecked: it is not insisted on. */
+  declined?: ProposalItemId[];
 }
 
 interface PrepareProposalProps {
@@ -67,6 +70,9 @@ interface PrepareProposalProps {
   pendingDecisions?: boolean;
   /** The reusable task in use: its decisions come marked and its recipe is one more change. */
   task?: TaskPlan | null;
+  /** The name of a saved task for these same columns. */
+  matchingTask?: string | undefined;
+  onRepeatTask?: (() => void) | undefined;
   /** Columns whose name «Normalizar» would change: only listed if the task did it. */
   renameCount?: number;
   /** Opens the recipe of the task in «Transformar columnas». */
@@ -109,6 +115,18 @@ const STEP_QUESTIONS: Record<ProposalItemId, { one: StepQuestion; many: StepQues
     one: { question: "¿Añadimos la columna «Importe»?", yes: "Sí, añadirla", no: "No, dejar las columnas como están" },
     many: { question: "¿Añadimos la columna «Importe»?", yes: "Sí, añadirla", no: "No, dejar las columnas como están" },
   },
+  totalRows: {
+    one: { question: "¿Quitamos la fila de total?", yes: "Sí, quitarla", no: "No, es un dato más" },
+    many: { question: "¿Quitamos las filas de total?", yes: "Sí, quitarlas", no: "No, son datos" },
+  },
+  encoding: {
+    one: { question: "¿Corregimos los acentos rotos?", yes: "Sí, corregirlos", no: "No, dejarlos como están" },
+    many: { question: "¿Corregimos los acentos rotos?", yes: "Sí, corregirlos", no: "No, dejarlos como están" },
+  },
+  emptyColumns: {
+    one: { question: "¿Quitamos la columna vacía?", yes: "Sí, quitarla", no: "No, dejarla" },
+    many: { question: "¿Quitamos las columnas vacías?", yes: "Sí, quitarlas", no: "No, dejarlas" },
+  },
   impute: {
     one: { question: "¿Rellenamos el nulo?", yes: "Sí, rellenarlo", no: "No, dejarlo como nulo" },
     many: { question: "¿Rellenamos los nulos?", yes: "Sí, rellenarlos", no: "No, dejarlos como nulos" },
@@ -118,7 +136,7 @@ const STEP_QUESTIONS: Record<ProposalItemId, { one: StepQuestion; many: StepQues
 /** Whether the first figure of a title is 1: «Convertir 1 columna a número». */
 function firstFigureIsOne(title: string): boolean {
   // «Convertir «importe» a número»: one column, named instead of counted.
-  if (/^Convertir «/.test(title)) return true;
+  if (/^(Convertir «|Quitar la )/.test(title)) return true;
   return title.match(/\d(?:[\d.,   ]*\d)?/)?.[0] === "1";
 }
 
@@ -146,6 +164,9 @@ const ITEM_ICONS: Record<ProposalItemId, IconName> = {
   duplicates: "copies",
   impute: "fill",
   amount: "number",
+  totalRows: "table",
+  encoding: "text",
+  emptyColumns: "columns",
 };
 
 const ITEM_TONES: Record<ProposalItemId, string> = {
@@ -158,6 +179,9 @@ const ITEM_TONES: Record<ProposalItemId, string> = {
   duplicates: "amber",
   impute: "pink",
   amount: "blue",
+  totalRows: "amber",
+  encoding: "green",
+  emptyColumns: "graphite",
 };
 
 /** The title with its first figure stressed; a digit inside a «column name» is not a figure. */
@@ -192,6 +216,8 @@ export function PrepareProposal({
   onShowNulls,
   pendingDecisions = false,
   task = null,
+  matchingTask,
+  onRepeatTask,
   renameCount = 0,
   onOpenRecipe,
 }: PrepareProposalProps) {
@@ -226,9 +252,11 @@ export function PrepareProposal({
   }
 
   /** Sends what is checked and, for a task that repeats it, what was left unchecked. */
+  const first = firstChanges(items, selection);
   function apply(options: SafeCorrectionOptions) {
     onApply(options, {
       cleaning: cleaningDecision(options, items.filter((item) => !selection[item.id]).map((item) => item.id)),
+      ...(first.length > 0 ? { first } : {}),
       ...(recipe && recipeChecked ? { recipe } : {}),
     });
   }
@@ -297,8 +325,10 @@ export function PrepareProposal({
   if (result) {
     // Only the figures that moved: the list above already says what changed.
     const after = result.after;
-    // The first pass can uncover more of what the task accepted.
-    const taskGoesOn = after !== null && savedCleaning !== null && savedChangesLeft(proposed, savedCleaning);
+    // The first pass can uncover more: without its «TOTAL», a column is dates.
+    const goesOn = after !== null && (savedCleaning
+      ? savedChangesLeft(proposed, savedCleaning)
+      : proposed.some((item) => defaultProposalSelection(proposed)[item.id] && !result.declined?.includes(item.id)));
     const rows = after === null ? [] : [
       { label: "Filas", before: result.before.rowCount, after: after.rowCount },
       { label: "Nulos y marcadores «sin dato»", before: missingTotal(result.before), after: missingTotal(after) },
@@ -330,13 +360,13 @@ export function PrepareProposal({
         )}
         {/* The work of this step is done: moving on is the primary action. */}
         <div className="prepare-proposal__actions">
-          {taskGoesOn && (
+          {goesOn && (
             <button type="button" className="prepare-proposal__primary" onClick={onDismissResult}>
-              Seguir con la tarea
+              Seguir limpiando
             </button>
           )}
           {onContinue && (
-            <button type="button" className={taskGoesOn ? "secondary-action" : "prepare-proposal__primary"} onClick={onContinue}>
+            <button type="button" className={goesOn ? "secondary-action" : "prepare-proposal__primary"} onClick={onContinue}>
               Continuar a Entregar
             </button>
           )}
@@ -350,7 +380,7 @@ export function PrepareProposal({
           >
             Deshacer
           </button>
-          {!taskGoesOn && (
+          {!goesOn && (after === null || proposed.length > 0) && (
             <button type="button" className="prepare-proposal__link" onClick={onDismissResult}>
               Ver qué más se puede mejorar
             </button>
@@ -465,6 +495,13 @@ export function PrepareProposal({
     );
   }
 
+  // One click instead of going to Cargar to look for it.
+  const offer = !task && matchingTask && onRepeatTask && (
+    <p className="prepare-proposal__lead">
+      Tiene las columnas de tu tarea «{matchingTask}».{" "}
+      <button type="button" className="prepare-proposal__link" onClick={onRepeatTask}>Repetirla</button>
+    </p>
+  );
   const total = items.length + (recipe ? 1 : 0) + (renames ? 1 : 0);
   if (total === 0) {
     return (
@@ -472,6 +509,7 @@ export function PrepareProposal({
         <h3 id="prepare-proposal-title" ref={titleRef} tabIndex={-1} className="prepare-proposal__title">
           {unfilledNulls || pendingDecisions ? "Nada que corregir automáticamente" : "Tus datos ya están limpios"}
         </h3>
+        {offer}
         {unfilledNulls && (
           <p className="prepare-proposal__lead">
             Quedan {plural(unfilledNulls.count, "nulo", "nulos")} en {plural(unfilledNulls.columns, "columna", "columnas")} que decides tú.
@@ -591,6 +629,7 @@ export function PrepareProposal({
         {total === 1 ? "1 cosa por corregir" : `${total} cosas por corregir`}
       </h3>
       {task && <p className="prepare-proposal__lead">Marcado como en la tarea «{task.name}».</p>}
+      {offer}
       <ul className="prepare-proposal__list" aria-describedby={uncheckedNote ? "prepare-unchecked-note" : undefined}>
         {items.map((item) => {
           const title = titleOf(item);
@@ -710,7 +749,17 @@ export function PrepareProposal({
   return (
     <div className="prepare-board">
       {proposal}
-      {showsSample && <CleanedPreview sample={sample} updating={!previewReady} withoutRecipe={recipe !== null && recipeChecked} />}
+      {showsSample && (
+        <CleanedPreview
+          sample={sample}
+          updating={!previewReady}
+          removed={first.find(({ change }) => change === "emptyColumns")?.columns}
+          without={[
+            ...(first.some(({ change }) => change === "encoding") ? ["corregir los acentos"] : []),
+            ...(recipe && recipeChecked ? ["la receta"] : []),
+          ]}
+        />
+      )}
     </div>
   );
 }

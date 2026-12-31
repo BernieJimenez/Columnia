@@ -50,9 +50,44 @@ pub(super) async fn inspect_dataset_path_impl(
     } else {
         "csv"
     };
+    // Best effort: a file that cannot be read yet (another encoding) says so in
+    // the review that follows, and its approved copy is checked again.
+    let regular = if matches!(format, "csv" | "tsv") {
+        let (app, path, extension) = (app.clone(), path.clone(), extension.clone());
+        tauri::async_runtime::spawn_blocking(move || {
+            let state = app.state::<DatasetState>();
+            regular_copy(&path, &extension, &|| state.load_was_cancelled(generation))
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten()
+    } else {
+        None
+    };
+    let title_lines = regular.as_ref().map(|copy| copy.title_lines);
+    let (path, file_size_bytes, file_name, format, copy) = match regular {
+        Some(RegularCopy {
+            directory,
+            path,
+            size,
+            ..
+        }) => {
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(&file_name)
+                .to_owned();
+            (path, size, name, "csv", Some(directory))
+        }
+        None => (path, file_size_bytes, file_name, format, None),
+    };
     // The replaced selection, with any frame its schema review kept, is
     // dropped after the locks.
     let _replaced = state.commit_load(generation, || {
+        if let Some(copy) = copy {
+            keep_converted_source(&state, copy);
+        }
         Ok(state
             .pending_selection
             .lock_recovering()
@@ -78,7 +113,76 @@ pub(super) async fn inspect_dataset_path_impl(
         },
         is_compressed_container: matches!(extension.as_str(), "xlsx" | "xlsb" | "ods"),
         resource_estimate: dataset_resource_estimate(&extension, file_size_bytes),
+        title_lines: title_lines.filter(|lines| *lines > 0),
     })
+}
+
+pub(super) struct RegularCopy {
+    directory: tempfile::TempDir,
+    pub(super) path: PathBuf,
+    size: u64,
+    title_lines: usize,
+}
+
+/// A copy that the engines can read of a file they would refuse or misread
+/// (see `irregular_file`); `None` when it is regular. The values are the
+/// same and the original does not change.
+pub(super) fn regular_copy<C>(
+    path: &Path,
+    extension: &str,
+    is_cancelled: &C,
+) -> Result<Option<RegularCopy>, String>
+where
+    C: Fn() -> bool + Sync,
+{
+    let Some(IrregularFile {
+        delimiter,
+        title_lines,
+    }) = irregular_file(path, extension, is_cancelled)?
+    else {
+        return Ok(None);
+    };
+    let directory = tempfile::Builder::new()
+        .prefix(CONVERTED_SOURCE_PREFIX)
+        .tempdir()
+        .map_err(|error| format!("No se pudo preparar la copia convertida: {error}"))?;
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("dataset");
+    let copy = directory.path().join(format!("{stem}.csv"));
+    let size = rewrite_delimited_file(
+        path,
+        &copy,
+        SourceTextEncoding::Utf8,
+        Some(delimiter),
+        title_lines,
+        is_cancelled,
+    )?;
+    Ok(Some(RegularCopy {
+        directory,
+        path: copy,
+        size,
+        title_lines,
+    }))
+}
+
+/// Keeps the folder of a copy while the selection or the open dataset reads
+/// it; the ones nobody reads go away.
+fn keep_converted_source(state: &DatasetState, directory: tempfile::TempDir) {
+    // Only the active source path is read: no need to wait for history.
+    let active_source = state
+        .current
+        .lock_now()
+        .as_ref()
+        .and_then(|dataset| dataset.source_path.clone());
+    let mut converted_sources = state.converted_sources.lock_recovering();
+    converted_sources.retain(|kept| {
+        active_source
+            .as_deref()
+            .is_some_and(|source| source.starts_with(kept.path()))
+    });
+    converted_sources.push(directory);
 }
 
 pub(super) async fn inspect_workbook_sheets_impl(
@@ -294,27 +398,38 @@ pub(super) async fn reinterpret_dataset_selection_impl(
     let generation = app.state::<DatasetState>().begin_load()?;
     let conversion_app = app.clone();
     let conversion_name = file_name.clone();
-    let (directory, converted, converted_size) = tauri::async_runtime::spawn_blocking(move || {
-        let state = conversion_app.state::<DatasetState>();
-        let directory = tempfile::Builder::new()
-            .prefix(CONVERTED_SOURCE_PREFIX)
-            .tempdir()
-            .map_err(|error| format!("No se pudo preparar la copia convertida: {error}"))?;
-        let converted = directory.path().join(&conversion_name);
-        let bytes = reinterpret_delimited_file(&path, &converted, encoding, delimiter, &|| {
-            state.load_was_cancelled(generation)
-        })?;
-        Ok::<_, String>((directory, converted, bytes))
-    })
-    .await
-    .map_err(|error| {
-        crate::crash_report::task_interrupted("La conversión a UTF-8 se interrumpió", &error)
-    })??;
+    let (directory, converted, converted_size, title_lines) =
+        tauri::async_runtime::spawn_blocking(move || {
+            let state = conversion_app.state::<DatasetState>();
+            let directory = tempfile::Builder::new()
+                .prefix(CONVERTED_SOURCE_PREFIX)
+                .tempdir()
+                .map_err(|error| format!("No se pudo preparar la copia convertida: {error}"))?;
+            let converted = directory.path().join(&conversion_name);
+            let bytes =
+                reinterpret_delimited_file(&path, &converted, encoding, delimiter, &|| {
+                    state.load_was_cancelled(generation)
+                })?;
+            // Decoded, it may still have what the engines refuse.
+            let decoded = Path::new(&conversion_name)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .unwrap_or("csv");
+            let regular = regular_copy(&converted, decoded, &|| {
+                state.load_was_cancelled(generation)
+            });
+            if let Ok(Some(copy)) = regular {
+                return Ok((copy.directory, copy.path, copy.size, copy.title_lines));
+            }
+            Ok::<_, String>((directory, converted, bytes, 0))
+        })
+        .await
+        .map_err(|error| {
+            crate::crash_report::task_interrupted("La conversión a UTF-8 se interrumpió", &error)
+        })??;
 
     let state = app.state::<DatasetState>();
     state.commit_load(generation, || {
-        // Only the active source path is read: no need to wait for history.
-        let current = state.current.lock_now();
         let mut selection = state.pending_selection.lock_recovering();
         let pending = selection
             .as_mut()
@@ -326,16 +441,8 @@ pub(super) async fn reinterpret_dataset_selection_impl(
         // The selection now belongs to this load step, so the header review
         // that follows is not treated as a superseded request.
         pending.generation = generation;
-        let active_source = current
-            .as_ref()
-            .and_then(|dataset| dataset.source_path.clone());
-        let mut converted_sources = state.converted_sources.lock_recovering();
-        converted_sources.retain(|kept| {
-            active_source
-                .as_deref()
-                .is_some_and(|source| source.starts_with(kept.path()))
-        });
-        converted_sources.push(directory);
+        drop(selection);
+        keep_converted_source(&state, directory);
         Ok(())
     })?;
 
@@ -348,5 +455,6 @@ pub(super) async fn reinterpret_dataset_selection_impl(
         default_sheet_id: None,
         is_compressed_container: false,
         resource_estimate: dataset_resource_estimate(&extension, converted_size),
+        title_lines: (title_lines > 0).then_some(title_lines),
     })
 }
