@@ -55,6 +55,17 @@ describe("ModalDialog", () => {
     expect(trigger).toHaveFocus();
   });
 
+  it("cierra con Escape aunque el foco se haya perdido, y no con el selector de archivos de dentro", () => {
+    render(<DialogHarness />);
+    fireEvent.click(screen.getByRole("button", { name: "Abrir diálogo" }));
+    const dialog = screen.getByRole("dialog");
+    // The browser sends `cancel` to the dialog; a file input sends its own, which bubbles.
+    fireEvent(within(dialog).getByRole("button", { name: "Primera acción" }), new Event("cancel", { bubbles: true, cancelable: true }));
+    expect(dialog).toBeInTheDocument();
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("devuelve el foco al disparador aunque se haya deshabilitado antes de abrir el diálogo", () => {
     function BusyTriggerHarness() {
       const [open, setOpen] = useState(false);

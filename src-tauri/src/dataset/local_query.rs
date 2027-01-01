@@ -111,6 +111,30 @@ fn local_identifier(value: &str) -> Result<String, String> {
     Err("La consulta solo permite nombres de columnas simples o entre comillas dobles.".to_owned())
 }
 
+/// The column a query means: the one written exactly so or, when there is only
+/// one, the one that differs in capitals or accents («poblacion»).
+fn named_column<'a, I>(names: I, written: &str) -> Option<String>
+where
+    I: Iterator<Item = &'a str> + Clone,
+{
+    if names.clone().any(|name| name == written) {
+        return Some(written.to_owned());
+    }
+    let plain = |name: &str| super::strip_latin_accents(name).to_lowercase();
+    let written = plain(written);
+    let mut alike = names.filter(|name| plain(name) == written);
+    match (alike.next(), alike.next()) {
+        (Some(name), None) => Some(name.to_owned()),
+        _ => None,
+    }
+}
+
+fn frame_column(frame: &DataFrame, written: &str) -> Result<String, String> {
+    let names = frame.columns().iter().map(|column| column.name().as_str());
+    named_column(names, written)
+        .ok_or_else(|| format!("La columna '{written}' no existe en el archivo abierto."))
+}
+
 fn split_local_sql_list(value: &str) -> Result<Vec<String>, String> {
     let mut parts = Vec::new();
     let mut start = 0;
@@ -240,9 +264,9 @@ fn parse_local_projection(
     }
 
     let aggregate_pattern = cached_regex!(
-        r#"(?is)^\s*(count|sum|avg|average|min|max)\s*\(\s*(\*|(?:\"(?:\"\"|[^\"])+\"|[[:alnum:]_.]+))\s*\)(?:\s+as\s+((?:\"(?:\"\"|[^\"])+\"|[[:alnum:]_.]+)))?\s*$"#
+        r#"(?is)^\s*(count|sum|avg|average|min|max)\s*\(\s*(\*|(?:\"(?:\"\"|[^\"])+\"|[\w.]+))\s*\)(?:\s+as\s+((?:\"(?:\"\"|[^\"])+\"|[\w.]+)))?\s*$"#
     );
-    let column_pattern = cached_regex!(r#"(?is)^\s*((?:\"(?:\"\"|[^\"])+\"|[[:alnum:]_.]+))\s*$"#);
+    let column_pattern = cached_regex!(r#"(?is)^\s*((?:\"(?:\"\"|[^\"])+\"|[\w.]+))\s*$"#);
     let mut projections = Vec::new();
     let mut aggregate = false;
     let mut column_projection = false;
@@ -285,13 +309,8 @@ fn parse_local_projection(
                 }
                 None
             } else {
-                Some(local_identifier(argument)?)
+                Some(frame_column(frame, &local_identifier(argument)?)?)
             };
-            if let Some(column) = &column {
-                frame.column(column).map_err(|_| {
-                    format!("La columna '{column}' no existe en el archivo abierto.")
-                })?;
-            }
             let default_name = match (&function, &column) {
                 (LocalAggregate::Count, None) => "count".to_owned(),
                 (LocalAggregate::Count, Some(column)) => format!("count_{column}"),
@@ -313,17 +332,16 @@ fn parse_local_projection(
             });
         } else if let Some(captures) = column_pattern.captures(&expression) {
             column_projection = true;
-            let name =
-                local_identifier(captures.get(1).expect("la columna debe existir").as_str())?;
+            let name = frame_column(
+                frame,
+                &local_identifier(captures.get(1).expect("la columna debe existir").as_str())?,
+            )?;
             if aggregate
                 && (group_by.is_none()
                     || !group_by.is_some_and(|groups| groups.iter().any(|group| group == &name)))
             {
                 return Err("No mezcles columnas y agregaciones en una misma consulta.".to_owned());
             }
-            frame
-                .column(&name)
-                .map_err(|_| format!("La columna '{name}' no existe en el archivo abierto."))?;
             projections.push(LocalProjection::Column {
                 name: name.clone(),
                 output_name: name,
@@ -345,11 +363,9 @@ struct LocalJoinOperand {
 /// `dataset."precio.usd"` and `"compared"."precio.usd"` keep the dot in the
 /// column name.
 fn parse_local_join_operand(value: &str) -> Result<LocalJoinOperand, String> {
-    let captures = cached_regex!(
-        r#"^\s*(?:("(?:""|[^"])+"|[[:alnum:]_]+)\.)?("(?:""|[^"])+"|[[:alnum:]_]+)\s*$"#
-    )
-    .captures(value)
-    .ok_or_else(|| "El JOIN solo permite columnas de dataset o compared.".to_owned())?;
+    let captures = cached_regex!(r#"^\s*(?:("(?:""|[^"])+"|\w+)\.)?("(?:""|[^"])+"|\w+)\s*$"#)
+        .captures(value)
+        .ok_or_else(|| "El JOIN solo permite columnas de dataset o compared.".to_owned())?;
     let column = local_identifier(captures.get(2).map_or("", |column| column.as_str()))?;
     let table = captures
         .get(1)
@@ -368,7 +384,7 @@ fn parse_local_join_condition(
     condition: &str,
 ) -> Result<(LocalJoinOperand, LocalJoinOperand), String> {
     let pattern = cached_regex!(
-        r#"(?is)^\s*((?:(?:"(?:""|[^"])+"|[[:alnum:]_]+)\.)?(?:"(?:""|[^"])+"|[[:alnum:]_.]+))\s*=\s*((?:(?:"(?:""|[^"])+"|[[:alnum:]_]+)\.)?(?:"(?:""|[^"])+"|[[:alnum:]_.]+))\s*$"#
+        r#"(?is)^\s*((?:(?:"(?:""|[^"])+"|\w+)\.)?(?:"(?:""|[^"])+"|[\w.]+))\s*=\s*((?:(?:"(?:""|[^"])+"|\w+)\.)?(?:"(?:""|[^"])+"|[\w.]+))\s*$"#
     );
     let captures = pattern.captures(condition).ok_or_else(|| {
         "Cada condición del JOIN debe comparar una columna de dataset con una de compared."
@@ -550,6 +566,8 @@ fn parse_local_join_query_spec_with_input_limit(
         } else {
             (right.column, left.column)
         };
+        let current_key = frame_column(current, &current_key).unwrap_or(current_key);
+        let compared_key = frame_column(compared, &compared_key).unwrap_or(compared_key);
         if current_keys.iter().any(|key| key == &current_key)
             || compared_keys.iter().any(|key| key == &compared_key)
         {
@@ -625,11 +643,10 @@ fn parse_local_predicates(
         .into_iter()
         .map(|condition| {
             if let Some(captures) = null_pattern.captures(&condition) {
-                let column =
-                    local_identifier(captures.get(1).expect("la columna debe existir").as_str())?;
-                frame.column(&column).map_err(|_| {
-                    format!("La columna '{column}' no existe en el archivo abierto.")
-                })?;
+                let column = frame_column(
+                    frame,
+                    &local_identifier(captures.get(1).expect("la columna debe existir").as_str())?,
+                )?;
                 return Ok(LocalPredicate {
                     column,
                     operator: if captures.get(2).is_some() {
@@ -644,11 +661,10 @@ fn parse_local_predicates(
             let captures = comparison_pattern.captures(&condition).ok_or_else(|| {
                 "El filtro solo permite comparaciones simples o IS NULL.".to_owned()
             })?;
-            let column =
-                local_identifier(captures.get(1).expect("la columna debe existir").as_str())?;
-            frame
-                .column(&column)
-                .map_err(|_| format!("La columna '{column}' no existe en el archivo abierto."))?;
+            let column = frame_column(
+                frame,
+                &local_identifier(captures.get(1).expect("la columna debe existir").as_str())?,
+            )?;
             let operator = match captures.get(2).expect("el operador debe existir").as_str() {
                 "=" => LocalPredicateOperator::Eq,
                 "!=" | "<>" => LocalPredicateOperator::Neq,
@@ -727,14 +743,15 @@ pub(super) fn parse_local_query(query: &str, frame: &DataFrame) -> Result<LocalQ
                     "GROUP BY requiere entre 1 y {LOCAL_QUERY_MAX_GROUP_COLUMNS} columnas."
                 ));
             }
+            let groups = groups
+                .iter()
+                .map(|group| frame_column(frame, group))
+                .collect::<Result<Vec<_>, _>>()?;
             let mut unique = HashSet::new();
             for group in &groups {
                 if !unique.insert(group) {
                     return Err(format!("La clave GROUP BY '{group}' está duplicada."));
                 }
-                frame.column(group).map_err(|_| {
-                    format!("La columna '{group}' no existe en el archivo abierto.")
-                })?;
             }
             Ok(groups)
         })
@@ -803,6 +820,16 @@ fn parse_local_order(
             "ORDER BY necesita un nombre: pon un alias a la agregación, como SUM(importe) AS total."
                 .to_owned()
         })?,
+    };
+    // Written exactly so wins; otherwise a name of the result goes before one
+    // of the data.
+    let outputs = projections.iter().map(output).collect::<Vec<_>>();
+    let column = if outputs.contains(&column) || frame.column(&column).is_ok() {
+        column
+    } else {
+        named_column(outputs.iter().map(String::as_str), &column)
+            .or_else(|| frame_column(frame, &column).ok())
+            .unwrap_or(column)
     };
     let in_result = projections
         .iter()

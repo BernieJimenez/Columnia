@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import type { DatasetProfile, DuplicateExamples, SafeCorrectionOptions, SafeCorrectionsPreview } from "../../bridge";
+import type { DatasetProfile, DuplicateExamples, SafeCorrectionOptions, SafeCorrectionsPreview, SafeCorrectionsPreviewOptions } from "../../bridge";
 import { busyDescribedBy } from "../../busyReasons";
 import { plural } from "../../plural";
 import { CellText } from "../../components/CellText";
@@ -55,7 +55,7 @@ interface PrepareProposalProps {
   result: ProposalResult | null;
   onApply: (options: SafeCorrectionOptions, decisions: ProposalDecisions) => void;
   /** Simulates the selected chain: what «Rellenar» fills and how the rows will look. */
-  onPreview?: (options: SafeCorrectionOptions) => Promise<SafeCorrectionsPreview>;
+  onPreview?: (options: SafeCorrectionsPreviewOptions) => Promise<SafeCorrectionsPreview>;
   /** Real repeated rows, read once when «Ver» of the duplicates opens. */
   onDuplicateExamples?: () => Promise<DuplicateExamples | null>;
   onUndo: () => void;
@@ -268,7 +268,10 @@ export function PrepareProposal({
   const dependsOnChain = (selection.impute && items.some((item) => item.id === "impute"))
     || (selection.duplicates && (selection.trim || selection.variants) && items.some((item) => item.id === "duplicates"));
   const previewKey = onPreview && items.length > 0 && !result
-    ? JSON.stringify([signature, proposalOptions(items, selection, false, ambiguousDateOrder)])
+    ? JSON.stringify([signature, {
+        ...proposalOptions(items, selection, false, ambiguousDateOrder),
+        ...(first.some(({ change }) => change === "encoding") ? { fixEncoding: true } : {}),
+      }])
     : null;
   const [fills, setFills] = useState<{ key: string; preview: SafeCorrectionsPreview | null } | null>(null);
   // One simulation at a time: each reads the whole dataset, so quick clicks only
@@ -281,7 +284,7 @@ export function PrepareProposal({
       simulating.current = false;
       setFills({ key: previewKey, preview });
     };
-    const [, options] = JSON.parse(previewKey) as [string, SafeCorrectionOptions];
+    const [, options] = JSON.parse(previewKey) as [string, SafeCorrectionsPreviewOptions];
     // Without a simulation the profile estimate stays visible.
     onPreview(options).then(finish, () => finish(null));
   }, [previewKey, onPreview, fills]);
@@ -754,10 +757,7 @@ export function PrepareProposal({
           sample={sample}
           updating={!previewReady}
           removed={first.find(({ change }) => change === "emptyColumns")?.columns}
-          without={[
-            ...(first.some(({ change }) => change === "encoding") ? ["corregir los acentos"] : []),
-            ...(recipe && recipeChecked ? ["la receta"] : []),
-          ]}
+          withoutRecipe={recipe !== null && recipeChecked}
         />
       )}
     </div>

@@ -52,6 +52,13 @@ describe("qualityActionPlan", () => {
     expect(qualityActionTargetDomId("missingValues")).toBe("prepare-quality-missingValues");
   });
 
+  it("no cuenta los nulos de una columna vacía, que la propuesta quita", () => {
+    const empty = column("observaciones", { nullCount: 100 });
+    expect(unfilledNulls(profileOf([empty, column("edad", { nullCount: 4 })]))).toMatchObject({ count: 4, columns: [{ name: "edad" }] });
+    // With nothing else in the file, it is not proposed and they still count.
+    expect(unfilledNulls(profileOf([empty])).count).toBe(100);
+  });
+
   it("pregunta si «1.234» son miles o decimales en vez de elegir por la persona", () => {
     const [issue, ...rest] = buildUncorrectedIssues(profileOf([
       column("importe", { ambiguousThousandsCount: 80 }),

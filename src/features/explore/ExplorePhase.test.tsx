@@ -136,6 +136,11 @@ describe("exploreModel", () => {
     expect(filterLabel({ column: "x", range: { min: 1, max: 2 } })).toBe("x: 1 a 2");
     expect(kpiValue({ kind: "median", column: "precio", value: null })).toBe("sin valores numéricos");
     expect(valueLabel(null)).toBe("nulo");
+    // A decimal reads with a comma, as in the tables; a text is never touched.
+    expect(valueLabel("0.105", "Float64")).toBe("0,105");
+    expect(valueLabel("2.0", "Float64")).toBe("2");
+    expect(valueLabel("1.5", "String")).toBe("1.5");
+    expect(filterLabel({ column: "descuento", values: ["0.105", null] }, null, "Float64")).toBe("descuento: 0,105, nulo");
   });
 
   it("names the indicators in plain words", () => {

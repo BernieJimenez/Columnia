@@ -7795,6 +7795,7 @@ fn snapshot_backed_consolidation_publishes_only_new_keys_reversibly() {
             .expect("el contexto snapshot-backed debe conservarse")
     };
     assert!(context.snapshot_only);
+    let context_was_in_memory = context.snapshot_only;
     let compared_size_bytes = fs::metadata(&compared_path)
         .expect("el snapshot comparado debe conservar sus metadatos")
         .len();
@@ -7853,6 +7854,29 @@ fn snapshot_backed_consolidation_publishes_only_new_keys_reversibly() {
         .restore(1)
         .expect("el resultado consolidado debe poder restaurarse");
     assert_eq!(consolidated.height(), 3);
+    let shown = dataset.row_count;
+    drop(active);
+    // Small data that were in memory go back there, so Limpiar keeps looking
+    // for their totals and showing their table, and undoing still works.
+    keep_combined_in_memory(&state, false);
+    assert!(
+        state
+            .current
+            .lock_recovering()
+            .as_ref()
+            .unwrap()
+            .source_backed
+    );
+    keep_combined_in_memory(&state, context_was_in_memory);
+    let mut active = state.current.lock_recovering();
+    let dataset = active.as_mut().unwrap();
+    assert!(!dataset.source_backed && dataset.source_path.is_none());
+    assert_eq!((dataset.frame.height(), dataset.row_count), (3, shown));
+    undo_dataset(dataset).expect("unir se puede deshacer");
+    assert_eq!(dataset.frame.height(), 2);
+    assert!(current_duckdb_file_source(dataset).is_none());
+    redo_dataset(dataset).expect("y rehacer");
+    assert_eq!(dataset.frame.height(), 3);
     assert_eq!(
         dataset_page(&consolidated, 0, PREVIEW_ROW_LIMIT)
             .expect("la página consolidada debe poder leerse")
@@ -8300,6 +8324,45 @@ fn duckdb_join_keys_match_exactly_like_the_polars_path() {
     let polars = execute_local_query_with_comparison(&current, Some(&compared), sql)
         .expect("Polars debe ejecutar el mismo JOIN");
     assert_eq!(polars.rows, expected, "los dos motores emparejan igual");
+}
+
+#[test]
+fn a_query_finds_its_columns_without_their_capitals_or_accents() {
+    let frame = df!(
+        "Ciudad" => ["Bani", "Azua", "Bani"],
+        "Población" => [1_i64, 2, 3],
+        "total" => [9_i64, 8, 7],
+        "Total" => [1_i64, 1, 1],
+    )
+    .unwrap();
+    let rows = |query: &str| {
+        let spec = prepare_duckdb_query(query, &frame, None).expect(query);
+        let duckdb =
+            crate::duckdb_query::execute_duckdb_query(&frame, None, &spec, || false).expect(query);
+        (duckdb.columns[0].name.clone(), duckdb.rows)
+    };
+    let text = |value: &str| Some(value.to_owned());
+    assert_eq!(
+        rows(
+            "SELECT ciudad, SUM(poblacion) AS suma FROM dataset WHERE CIUDAD = 'Bani' GROUP BY ciudad ORDER BY SUMA"
+        ),
+        ("Ciudad".to_owned(), vec![vec![text("Bani"), text("4")]])
+    );
+    let polars = execute_local_query(
+        &frame,
+        "SELECT población FROM dataset WHERE ciudad = 'Azua'",
+    )
+    .expect("Polars encuentra las mismas columnas");
+    assert_eq!(polars.rows, vec![vec![text("2")]]);
+    // Two alike: only the one written exactly so.
+    assert_eq!(
+        rows("SELECT total FROM dataset LIMIT 1").1,
+        vec![vec![text("9")]]
+    );
+    let error = prepare_duckdb_query("SELECT TOTAL FROM dataset", &frame, None)
+        .err()
+        .expect("TOTAL puede ser cualquiera de las dos");
+    assert!(error.contains("'TOTAL'"), "{error}");
 }
 
 #[test]
@@ -27344,6 +27407,36 @@ fn correction_sample_pairs_real_rows_before_and_after_the_plan() {
 
     let all = correction_sample(&frame, &plan, 50).expect("muestra entera");
     assert_eq!(all.rows.len(), 4, "nunca más filas de las que quedan");
+}
+
+#[test]
+fn correction_sample_shows_the_corrected_accents() {
+    let frame = df!(
+        "ciudad" => ["Cali", "MedellÃ\u{ad}n ", "Pasto"],
+        "total" => [1, 2, 3],
+    )
+    .unwrap();
+    let (repaired, ..) = clean_text_columns(&frame, None, TextCleaningMode::FixEncoding).unwrap();
+    let mut plan = safe_corrected_plan_frame(
+        &repaired,
+        true,
+        false,
+        false,
+        false,
+        false,
+        None,
+        None,
+        None,
+        &[],
+        &[],
+    )
+    .unwrap();
+    mark_repaired_rows(&frame, &repaired, &mut plan.changed_rows).unwrap();
+    assert_eq!(plan.changed_rows, [false, true, false]);
+    let sample = correction_sample(&frame, &plan, 1).unwrap();
+    assert_eq!(sample.rows[0].row_number, 2);
+    assert_eq!(sample.rows[0].before[0].as_deref(), Some("MedellÃ\u{ad}n "));
+    assert_eq!(sample.rows[0].after[0].as_deref(), Some("Medellín"));
 }
 
 #[test]

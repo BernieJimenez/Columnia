@@ -46,8 +46,11 @@ export function unfilledNulls(
   imputeItem?: ProposalItem,
 ): { count: number; columns: ColumnProfile[] } {
   const filledColumns = new Set((imputeItem?.columns ?? []).map((column) => column.name));
-  const columns = profile.columns.filter(
-    (column) => !isRowAuditColumn(column.name) && column.nullCount > 0 && !filledColumns.has(column.name),
+  const data = profile.columns.filter((column) => !isRowAuditColumn(column.name));
+  const withValues = data.filter((column) => column.nullCount < profile.rowCount);
+  // The proposal takes out the empty columns, unless all are: their nulls are not a decision.
+  const columns = (withValues.length > 0 ? withValues : data).filter(
+    (column) => column.nullCount > 0 && !filledColumns.has(column.name),
   );
   return { count: columns.reduce((total, column) => total + column.nullCount, 0), columns };
 }

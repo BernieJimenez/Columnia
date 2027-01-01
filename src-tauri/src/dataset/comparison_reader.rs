@@ -32,16 +32,15 @@ pub(super) fn current_comparison_side(app: &AppHandle) -> Result<CurrentComparis
 
 /// Compares the active dataset with a compared snapshot already on disk, by
 /// the given key; from disk when it can, in memory otherwise (ARQ-08). Also
-/// returns the copy it used: the file read like the current data.
+/// returns the copy it used and its rows: the file read like the current data.
 fn compare_with_current(
     app: &AppHandle,
     current: CurrentComparisonSide,
     compared_path: &Path,
     compared_file_name: &str,
-    compared_row_count: usize,
     key_columns: &[String],
     cancellation: &DatasetComparisonCancellation,
-) -> Result<(DatasetComparison, PathBuf), String> {
+) -> Result<(DatasetComparison, PathBuf, usize), String> {
     let is_cancelled = cancellation.callback();
     let state = app.state::<DatasetState>();
     let read_from_disk = current.snapshot.is_some() || current.source.is_some();
@@ -72,6 +71,7 @@ fn compare_with_current(
 
     let comparison_types::MatchedCopy {
         path: matched_path,
+        row_count: compared_row_count,
         note,
     } = comparison_types::match_comparison_copy(&current_path, compared_path, &is_cancelled)?;
     let compared_path = matched_path.as_path();
@@ -126,7 +126,7 @@ fn compare_with_current(
         let differing = comparison_types::differing_types(&current_path, compared_path)?;
         comparison.differing_type_columns = (!differing.is_empty()).then_some(differing);
     }
-    Ok((comparison, matched_path))
+    Ok((comparison, matched_path, compared_row_count))
 }
 
 pub(super) async fn compare_dataset_impl(
@@ -176,7 +176,7 @@ pub(super) async fn compare_dataset_impl(
             None
         };
         let source = regular.as_ref().map_or(path.as_path(), |copy| &copy.path);
-        let (directory, snapshot_path, compared_row_count) =
+        let (directory, snapshot_path, _) =
             match persist_comparison_file_with_cancel(source, &extension, is_cancelled.clone()) {
                 Ok(snapshot) => snapshot,
                 Err(error) => {
@@ -185,12 +185,11 @@ pub(super) async fn compare_dataset_impl(
                 }
             };
 
-        let (mut comparison, snapshot_path) = compare_with_current(
+        let (mut comparison, snapshot_path, compared_row_count) = compare_with_current(
             &app,
             current,
             &snapshot_path,
             &compared_file_name,
-            compared_row_count,
             &key_columns,
             &cancellation_for_work,
         )?;
@@ -235,15 +234,12 @@ pub(super) async fn refresh_dataset_comparison_impl(
             (
                 pending.snapshot_path.clone(),
                 pending.file_name.clone(),
-                pending.row_count,
                 pending.key_columns.clone(),
                 pending.options,
             )
         })
     };
-    let Some((snapshot_path, compared_file_name, compared_row_count, key_columns, options)) =
-        pending
-    else {
+    let Some((snapshot_path, compared_file_name, key_columns, options)) = pending else {
         return Ok(None);
     };
     let current = current_comparison_side(&app)?;
@@ -251,12 +247,11 @@ pub(super) async fn refresh_dataset_comparison_impl(
         let _options = ComparisonOptionsScope::enter(options);
         cancellation.ensure()?;
         // Read again like the data are now: undoing gives them back as text.
-        let (comparison, matched_path) = compare_with_current(
+        let (comparison, matched_path, matched_rows) = compare_with_current(
             &app,
             current,
             &comparison_types::original_comparison_copy(&snapshot_path),
             &compared_file_name,
-            compared_row_count,
             &key_columns,
             &cancellation,
         )?;
@@ -270,6 +265,7 @@ pub(super) async fn refresh_dataset_comparison_impl(
             };
             if matched_path != snapshot_path {
                 pending.use_copy(matched_path)?;
+                pending.row_count = matched_rows;
                 // The file as it was read stays to be matched again.
                 if snapshot_path != comparison_types::original_comparison_copy(&snapshot_path) {
                     let _ = fs::remove_file(&snapshot_path);

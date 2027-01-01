@@ -174,7 +174,12 @@ export function ModalDialog({
       aria-describedby={describedBy}
       tabIndex={-1}
       onKeyDown={keepFocusInside}
-      onCancel={(event) => event.preventDefault()}
+      onCancel={(event) => {
+        // Escape reaches here, and not the keyboard handler, when the focus was
+        // lost to the page. The one of a file input inside bubbles too.
+        event.preventDefault();
+        if (event.target === panelRef.current) onDismiss();
+      }}
     >
       <div className="sheet-dialog__panel">{children}</div>
     </dialog>

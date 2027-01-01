@@ -801,8 +801,7 @@ describe("ReviewPhase", () => {
     // The live region announces only the count; the details are plain text next to it.
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("2 filas"));
     expect(screen.getByRole("status")).not.toHaveTextContent("calculado con");
-    expect(screen.getByText(/2 filas disponibles/)).toHaveTextContent("resultado truncado por LIMIT");
-    expect(screen.getByText(/2 filas disponibles/)).toHaveTextContent("calculado con DuckDB");
+    expect(screen.getByText(/Se muestran/)).toHaveTextContent("calculado con DuckDB");
     expect(screen.getByRole("status")).not.toContainElement(screen.getByRole("region", { name: "Resultado de consulta SQL" }));
     expect(screen.getByRole("region", { name: "Resultado de consulta SQL" })).toHaveTextContent("id");
     expect(screen.getByRole("heading", { name: "Actividad reciente" })).toBeInTheDocument();
@@ -866,6 +865,22 @@ describe("ReviewPhase", () => {
     rerender(view("diagnosis", beginProfileAnalysis()));
     expect(screen.getByRole("textbox", { name: "Consulta SQL" })).toHaveValue("SELECT id FROM dataset LIMIT 1");
     expect(screen.getByRole("region", { name: "Resultado de consulta SQL" })).toHaveTextContent("id");
+
+    // It says which rows are seen, and the button keeps the focus while it runs.
+    for (const [rows, rowCount, offset, text] of [
+      [[["1"], ["2"]], 475, 10, /Se muestran de la 11 a la 12\. Cambia LIMIT/],
+      [[], 475, 1000, /OFFSET salta todas las filas/],
+      [[], 0, 0, /Ninguna fila cumple la consulta/],
+    ] as const) {
+      vi.mocked(bridge.queryDataset).mockResolvedValue({
+        engine: "polars", columns: [{ name: "id", dataType: "Int64" }], rowCount, offset, rows: rows.map((row) => [...row]), truncated: false,
+      });
+      const run = screen.getByRole("button", { name: "Ejecutar consulta" });
+      run.focus();
+      fireEvent.click(run);
+      expect(run).toHaveFocus();
+      expect(await screen.findByText(text)).toBeInTheDocument();
+    }
   });
 
   it("cancela la consulta en curso si el panel se cierra (FUN-27)", () => {

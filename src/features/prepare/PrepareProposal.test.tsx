@@ -519,6 +519,27 @@ describe("«Así quedarán tus datos»", () => {
     expect(changed[1]).toHaveTextContent("antes: «N/A»");
   });
 
+  it("la vista previa corrige también los acentos mientras ese cambio esté marcado", async () => {
+    const onPreview = vi.fn(async () => answer);
+    render(
+      <PrepareProposal
+        items={[{ id: "encoding", title: "Corregir acentos rotos en 2 celdas", hint: "", examples: [], columns: [{ name: "ciudad", missing: 0, sentinels: 0 }] }, ...items]}
+        columnCount={2}
+        busy={false}
+        canUndo={false}
+        result={null}
+        onApply={vi.fn()}
+        onPreview={onPreview}
+        onUndo={vi.fn()}
+        onDismissResult={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(onPreview).toHaveBeenLastCalledWith(expect.objectContaining({ fixEncoding: true })));
+    expect(screen.queryByText(/sin corregir los acentos/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Corregir acentos rotos en 2 celdas"));
+    await waitFor(() => expect(onPreview).toHaveBeenLastCalledWith(expect.not.objectContaining({ fixEncoding: true })));
+  });
+
   it("simula de una en una: varios clics seguidos solo piden la última selección", async () => {
     const pending: Array<() => void> = [];
     const onPreview = vi.fn<(options: SafeCorrectionOptions) => Promise<SafeCorrectionsPreview>>(() => new Promise<SafeCorrectionsPreview>((done) => { pending.push(() => done(answer)); }));

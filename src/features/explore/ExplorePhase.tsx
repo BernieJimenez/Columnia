@@ -319,7 +319,8 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
 
   const panel = state.kind === "ready" ? state.panel : state.previous;
   const shownCharts = panel?.categories.map((chart) => chart.column) ?? [];
-  const text = (filter: ExploreFilter) => filterLabel(filter, panel?.histogram ?? null);
+  const typeOf = (name: string | undefined) => dataset.columns.find((column) => column.name === name)?.dataType;
+  const text = (filter: ExploreFilter) => filterLabel(filter, panel?.histogram ?? null, typeOf(filter.column));
   function say(message: string, next: ExploreFilter[], undo?: () => void) { setAnnouncement({ text: message, filters: next, undo }); }
   // Plain announcements fade after a few seconds (the live region has said them by then); one with «Deshacer» stays until the next change.
   useEffect(() => {
@@ -588,7 +589,7 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
             {leader && (
               <div className="explore__kpi">
                 <dt>{leadingChart?.column} con más {metric.kind === "rows" ? "filas" : metric.column}</dt>
-                <dd className="explore__kpi-name" title={leader.value}>{leader.value}</dd>
+                <dd className="explore__kpi-name" title={valueLabel(leader.value, typeOf(leadingChart?.column))}>{valueLabel(leader.value, typeOf(leadingChart?.column))}</dd>
                 {leader.share && <dd className="explore__kpi-note">{leader.share} del total</dd>}
               </div>
             )}
@@ -741,6 +742,7 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
                     onKeyDown={moveAmongBars}
                   >
                     {chart.bars.map((bar, barIndex) => {
+                      const chartType = typeOf(chart.column);
                       const selected = isValueSelected(filters, chart.column, bar.value);
                       const figure = figureOf(bar, metric) ?? 0;
                       return (
@@ -750,10 +752,10 @@ export function ExplorePhase({ dataset, datasetRevision, profileReady, initialFi
                           className="explore__bar"
                           tabIndex={barIndex === 0 ? 0 : -1}
                           aria-pressed={selected}
-                          aria-label={`${valueLabel(bar.value)}: ${figureText(bar, metric)}`}
+                          aria-label={`${valueLabel(bar.value, chartType)}: ${figureText(bar, metric)}`}
                           onClick={() => setFilters((current) => toggleValue(current, chart.column, bar.value))}
                         >
-                          <span className="explore__label" title={bar.value === null ? undefined : bar.value}>{valueLabel(bar.value)}</span>
+                          <span className="explore__label" title={bar.value === null ? undefined : valueLabel(bar.value, chartType)}>{valueLabel(bar.value, chartType)}</span>
                           <span className="explore__track"><span className={`explore__fill${figure < 0 ? " explore__fill--below" : ""}`} style={{ width: `${(Math.abs(figure) / max) * 100}%` }} /></span>
                           <span className="explore__value">{written(bar)}</span>
                           {whole !== null && <span className="explore__part">{percentOf(figure, whole)}</span>}

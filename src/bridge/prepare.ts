@@ -12,6 +12,7 @@ import type {
   SafeCorrectionsResult,
   SafeCorrectionsPreview,
   SafeCorrectionOptions,
+  SafeCorrectionsPreviewOptions,
   TransformRecipe,
   ReusableTaskExceptionPolicy,
   SavedRecipe,
@@ -126,7 +127,7 @@ export function dropOutlierValues(): Promise<TextCleaningResult> {
 }
 
 /** Simulates exactly what these options would apply, on a copy; publishes nothing (RV17). */
-export function previewSafeCorrections(options: SafeCorrectionOptions, duplicateExamples = false): Promise<SafeCorrectionsPreview> {
+export function previewSafeCorrections(options: SafeCorrectionsPreviewOptions, duplicateExamples = false): Promise<SafeCorrectionsPreview> {
   return invoke<SafeCorrectionsPreview>("preview_safe_corrections", {
     trimText: options.trimText,
     normalizeSentinels: options.normalizeSentinels,
@@ -140,6 +141,7 @@ export function previewSafeCorrections(options: SafeCorrectionOptions, duplicate
     nullifyColumns: options.nullifyColumns ?? null,
     lineAmount: options.lineAmount,
     duplicateExamples: duplicateExamples || undefined,
+    fixEncoding: options.fixEncoding,
   });
 }
 

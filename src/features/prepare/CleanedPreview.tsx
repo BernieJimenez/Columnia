@@ -15,15 +15,15 @@ function typeIcon(dataType: string): IconName {
  * How the data will look with the checked changes: real rows the engine
  * simulated with the chain «Aplicar» runs. A few examples, and it says so.
  */
-export function CleanedPreview({ sample: simulated, updating, removed = [], without = [] }: {
+export function CleanedPreview({ sample: simulated, updating, removed = [], withoutRecipe = false }: {
   /** null while the first simulation runs: the panel keeps its place. */
   sample: CorrectionSample | null;
   /** The table still shows the previous selection. */
   updating: boolean;
   /** Empty columns that will go too. */
   removed?: string[] | undefined;
-  /** What will run too and the engine does not simulate. */
-  without?: string[];
+  /** The recipe of the task will run too and the engine does not simulate it. */
+  withoutRecipe?: boolean;
 }) {
   const kept = (_: unknown, index: number) => !removed.includes(simulated?.columns[index]?.name ?? "");
   const sample = simulated && removed.length > 0
@@ -39,7 +39,7 @@ export function CleanedPreview({ sample: simulated, updating, removed = [], with
         <h3 id="cleaned-preview-title">Así quedarán tus datos</h3>
         <p>
           {sample
-            ? <>{changes && <><span className="cleaned-preview__key" aria-hidden="true" />Celdas que cambian · </>}{plural(sample.rows.length, "fila de ejemplo", "filas de ejemplo")}{without.length > 0 && ` · sin ${without.join(" ni ")}`}</>
+            ? <>{changes && <><span className="cleaned-preview__key" aria-hidden="true" />Celdas que cambian · </>}{plural(sample.rows.length, "fila de ejemplo", "filas de ejemplo")}{withoutRecipe && " · sin la receta"}</>
             : "Calculando el resultado…"}
         </p>
       </header>

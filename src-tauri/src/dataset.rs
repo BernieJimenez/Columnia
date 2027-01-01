@@ -3807,6 +3807,29 @@ fn join_source_backed_dataset(
     Ok(preview)
 }
 
+/// A combined copy up to this size goes back to memory. It is compressed: the
+/// rows take several times more there.
+const COMBINED_IN_MEMORY_BYTES: u64 = 128 * 1024 * 1024;
+
+/// Combining writes its result to disk, and data read from there have no table
+/// of the result in Limpiar nor their totals looked for. When they were in
+/// memory before, a result that fits goes back.
+fn keep_combined_in_memory(state: &DatasetState, was_in_memory: bool) {
+    let mut current = state.current.lock_recovering();
+    let Some(dataset) = current.as_mut().filter(|dataset| {
+        was_in_memory
+            && dataset.source_backed
+            && dataset.file_size_bytes <= COMBINED_IN_MEMORY_BYTES
+    }) else {
+        return;
+    };
+    // If it cannot be read, the result is already valid on disk.
+    if materialize_loaded_dataset(dataset).is_ok() {
+        // Its rows are in the history: undoing must not leave this path behind.
+        dataset.source_path = None;
+    }
+}
+
 fn consolidate_source_backed_dataset(
     state: &DatasetState,
     request: SourceBackedConsolidationRequest,
@@ -7951,6 +7974,23 @@ pub struct CorrectionSampleRow {
     pub(super) after: Vec<Option<String>>,
 }
 
+/// The rows whose accents were corrected count as changed too.
+pub(super) fn mark_repaired_rows(
+    source: &DataFrame,
+    repaired: &DataFrame,
+    changed_rows: &mut [bool],
+) -> Result<(), String> {
+    for (before, after) in source.columns().iter().zip(repaired.columns()) {
+        let (Ok(before), Ok(after)) = (before.str(), after.str()) else {
+            continue;
+        };
+        for ((before, after), changed) in before.iter().zip(after.iter()).zip(&mut *changed_rows) {
+            *changed |= before != after;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn correction_sample(
     source: &DataFrame,
     plan: &SafeCorrectionPlanFrame,
@@ -9502,8 +9542,10 @@ pub async fn join_dataset(
         let compared_file_name_for_source_join = compared_file_name.clone();
         let key_columns_for_source_join = key_columns.clone();
         let source_result = tauri::async_runtime::spawn_blocking(move || {
-            join_source_backed_dataset(
-                &app_for_source_join.state::<DatasetState>(),
+            let was_in_memory = context.snapshot_only;
+            let state = app_for_source_join.state::<DatasetState>();
+            let joined = join_source_backed_dataset(
+                &state,
                 SourceBackedJoinRequest {
                     context,
                     compared_path: compared_path_for_source_join,
@@ -9518,7 +9560,11 @@ pub async fn join_dataset(
                 expected_comparison_path_for_source_join.as_deref(),
                 expected_comparison_path_for_source_join.is_none(),
                 &cancellation_for_source_join,
-            )
+            )?;
+            if joined.is_some() {
+                keep_combined_in_memory(&state, was_in_memory);
+            }
+            Ok::<_, String>(joined)
         })
         .await
         .map_err(|error| {
@@ -10178,6 +10224,7 @@ pub async fn resolve_dataset_conflicts(
                 &comparison.identity_path,
                 &cancellation_for_work,
             )? {
+                keep_combined_in_memory(&state, context.snapshot_only);
                 return Ok(preview);
             }
         }
@@ -10277,6 +10324,7 @@ pub async fn use_consolidated_dataset(app: AppHandle) -> Result<DatasetPreview, 
 
         if let Some(context) = source_context {
             cancellation.ensure()?;
+            let was_in_memory = context.snapshot_only;
             let compared_schema = read_parquet_schema_frame(&comparison.path)?;
             let source_result = consolidate_source_backed_dataset(
                 &state,
@@ -10294,6 +10342,7 @@ pub async fn use_consolidated_dataset(app: AppHandle) -> Result<DatasetPreview, 
                 &cancellation,
             )?;
             if let Some(preview) = source_result {
+                keep_combined_in_memory(&state, was_in_memory);
                 return Ok(preview);
             }
         }
@@ -13540,6 +13589,7 @@ pub async fn preview_safe_corrections(
     nullify_columns: Option<Vec<String>>,
     line_amount: Option<LineAmount>,
     duplicate_examples: Option<bool>,
+    fix_encoding: Option<bool>,
 ) -> Result<SafeCorrectionsPreview, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<DatasetState>();
@@ -13591,8 +13641,18 @@ pub async fn preview_safe_corrections(
         let frame = materialized_dataset_frame_with_cancel(dataset, || false)?;
         // The plan reads its own handle: pages and other reads need not wait for it.
         drop(current);
+        // «Aplicar» corrects the accents first, with a command of its own.
+        let repaired = if fix_encoding == Some(true) {
+            Some(clean_text_columns(
+                &frame,
+                None,
+                TextCleaningMode::FixEncoding,
+            )?)
+        } else {
+            None
+        };
         let mut plan = safe_corrected_plan_frame(
-            &frame,
+            repaired.as_ref().map_or(&frame, |(repaired, ..)| repaired),
             trim_text,
             normalize_column_names,
             normalize_sentinels.unwrap_or(false),
@@ -13606,6 +13666,9 @@ pub async fn preview_safe_corrections(
         )?;
         if let Some(spec) = &line_amount {
             append_line_amount(&mut plan.frame, &spec.renamed(&plan.renames))?;
+        }
+        if let Some((repaired, ..)) = &repaired {
+            mark_repaired_rows(&frame, repaired, &mut plan.changed_rows)?;
         }
         let sample = correction_sample(&frame, &plan, CORRECTION_SAMPLE_ROWS)?;
         Ok(SafeCorrectionsPreview {

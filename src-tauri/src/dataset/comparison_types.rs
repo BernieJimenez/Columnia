@@ -10,6 +10,8 @@ use super::*;
 pub(super) struct MatchedCopy {
     /// The copy of the file, or another one next to it with the changes.
     pub(super) path: PathBuf,
+    /// The rows of that copy.
+    pub(super) row_count: usize,
     /// What was read otherwise than as it is written.
     pub(super) note: Option<String>,
 }
@@ -186,6 +188,33 @@ fn match_frame(
     Ok((matched, note))
 }
 
+/// Above this size a file with the same columns is not read just to look for
+/// its totals.
+const TOTALS_SEARCH_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The compared frame without the rows that add up the others, when the
+/// current data have none: the «Total» of the next month is not one more sale.
+/// Only when every one adds up; a doubtful one is for Limpiar to show.
+fn without_totals<C>(
+    current_path: &Path,
+    compared: &DataFrame,
+    is_cancelled: &C,
+) -> Result<Option<(DataFrame, usize)>, String>
+where
+    C: Fn() -> bool + Sync,
+{
+    if !total_rows::total_rows(compared)?.is_some_and(|totals| totals.exact)
+        || ensure_materialization_budget_for_path(current_path).is_err()
+    {
+        return Ok(None);
+    }
+    let current = read_parquet_frame_with_cancel(current_path, is_cancelled)?;
+    if total_rows::total_rows(&current)?.is_some() {
+        return Ok(None);
+    }
+    total_rows::remove_total_rows_from_frame(compared).map(Some)
+}
+
 /// Reads the compared copy like the current data, when something differs and
 /// it fits in memory; otherwise it is compared as it is.
 pub(super) fn match_comparison_copy<C>(
@@ -196,22 +225,38 @@ pub(super) fn match_comparison_copy<C>(
 where
     C: Fn() -> bool + Sync,
 {
-    let as_it_is = || MatchedCopy {
-        path: original.to_owned(),
-        note: None,
+    let as_it_is = || -> Result<MatchedCopy, String> {
+        Ok(MatchedCopy {
+            path: original.to_owned(),
+            row_count: parquet_row_count(original)?,
+            note: None,
+        })
     };
     let current = read_parquet_schema_frame(current_path)?;
     let schema = read_parquet_schema_frame(original)?;
-    if current.schema() == schema.schema()
+    let small = fs::metadata(original).is_ok_and(|file| file.len() <= TOTALS_SEARCH_BYTES);
+    if (current.schema() == schema.schema() && !small)
         || ensure_materialization_budget_for_path(original).is_err()
     {
-        return Ok(as_it_is());
+        return as_it_is();
     }
-    let compared = read_parquet_frame_with_cancel(original, is_cancelled)?;
-    let (matched, note) = match_frame(&current, &compared)?;
+    let read = read_parquet_frame_with_cancel(original, is_cancelled)?;
+    let (compared, totals) = match without_totals(current_path, &read, is_cancelled)? {
+        Some((frame, removed)) => (frame, removed),
+        None => (read, 0),
+    };
+    let (matched, mut note) = match_frame(&current, &compared)?;
     ensure_not_cancelled(is_cancelled())?;
-    if matched.schema() == compared.schema() {
-        return Ok(as_it_is());
+    if matched.schema() == compared.schema() && totals == 0 {
+        return as_it_is();
+    }
+    if totals > 0 {
+        let left_out = if totals == 1 {
+            "Sin su fila de total, que suma las demás.".to_owned()
+        } else {
+            format!("Sin sus {totals} filas de total, que suman las demás.")
+        };
+        note = Some(note.map_or(left_out.clone(), |note| format!("{note} {left_out}")));
     }
     let (_directory, copy) = persist_comparison_snapshot_with_cancel(&matched, is_cancelled)?;
     let path = (0..)
@@ -220,7 +265,11 @@ where
         .unwrap_or_else(|| original.with_file_name("matched.parquet"));
     fs::rename(copy, &path)
         .map_err(|error| format!("No se pudo publicar la copia comparada: {error}"))?;
-    Ok(MatchedCopy { path, note })
+    Ok(MatchedCopy {
+        path,
+        row_count: matched.height(),
+        note,
+    })
 }
 
 /// The shared columns whose type still differs.
@@ -323,6 +372,63 @@ mod tests {
         assert_eq!(copy.row_count, 2);
         let rows = read_parquet_frame_with_cancel(&copy.path, || false).unwrap();
         assert_eq!(rows.schema(), current.schema());
+    }
+
+    #[test]
+    fn the_total_of_the_next_month_is_not_one_more_sale() {
+        let may = "Factura;Ciudad;Importe\nF3;Santiago;9,90\nF4;Bani;1.250,50\nTotal;;1.260,40\n";
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("mayo.csv");
+        fs::write(&path, may).unwrap();
+        let compare = |current: &DataFrame, text: &str| {
+            fs::write(&path, text).unwrap();
+            let (_current, current_path) = persist_comparison_snapshot(current).unwrap();
+            let (_directory, original, _) =
+                persist_comparison_file_with_cancel(&path, "csv", || false).unwrap();
+            let copy = match_comparison_copy(&current_path, &original, &|| false).unwrap();
+            let rows = read_parquet_frame_with_cancel(&copy.path, || false).unwrap();
+            assert_eq!(rows.height(), copy.row_count);
+            (copy.row_count, copy.note)
+        };
+        let clean = df!(
+            "Factura" => ["F1", "F2"], "Ciudad" => ["Bani", "Azua"], "Importe" => [1.5, 2.5],
+        )
+        .unwrap();
+        assert_eq!(
+            compare(&clean, may),
+            (
+                2,
+                Some(
+                    "Leído como en tus datos: «Importe». Sin su fila de total, que suma las demás."
+                        .to_owned()
+                )
+            )
+        );
+        // The same types, as in a Parquet: there is nothing else to match.
+        let typed = df!(
+            "Factura" => ["F3", "F4", "Total"],
+            "Ciudad" => [Some("Santiago"), Some("Bani"), None],
+            "Importe" => [9.9, 1.1, 11.0],
+        )
+        .unwrap();
+        let (_current, current_path) = persist_comparison_snapshot(&clean).unwrap();
+        let (_directory, original) = persist_comparison_snapshot(&typed).unwrap();
+        let copy = match_comparison_copy(&current_path, &original, &|| false).unwrap();
+        assert_ne!(copy.path, original);
+        assert_eq!(copy.row_count, 2);
+        assert_eq!(
+            copy.note.as_deref(),
+            Some("Sin su fila de total, que suma las demás.")
+        );
+        // One that does not add up stays, and so do all when the data keep theirs.
+        assert_eq!(compare(&clean, &may.replace("1.260,40", "99,00")).0, 3);
+        let uncleaned = df!(
+            "Factura" => ["F1", "F2", "Total"],
+            "Ciudad" => [Some("Bani"), Some("Azua"), None],
+            "Importe" => [1.5, 2.5, 4.0],
+        )
+        .unwrap();
+        assert_eq!(compare(&uncleaned, may).0, 3);
     }
 
     #[test]

@@ -519,7 +519,14 @@ export function LocalQueryPanel({
           <p className="local-query__engine-note">DuckDB consulta una copia temporal en tu equipo, con el mismo límite de 200 filas.</p>
         )}
         <div className="local-query__actions">
-          <button type="button" className="primary-action" onClick={() => void runQuery()} disabled={state.kind === "loading" || !query.trim()}>
+          {/* Not disabled while it runs: it would lose the focus, and Escape with it. */}
+          <button
+            type="button"
+            className="primary-action"
+            onClick={() => { if (state.kind !== "loading") void runQuery(); }}
+            disabled={!query.trim()}
+            aria-disabled={state.kind === "loading" || undefined}
+          >
             {state.kind === "loading" ? "Consultando…" : "Ejecutar consulta"}
           </button>
           {state.kind === "loading" && (
@@ -540,7 +547,7 @@ export function LocalQueryPanel({
               <div>
                 <HistoryHeading id="local-query-history-title">Actividad reciente</HistoryHeading>
               </div>
-              <span>Últimas {queryHistory.length} consultas</span>
+              <span>{queryHistory.length === 1 ? "Última consulta" : `Últimas ${queryHistory.length} consultas`}</span>
             </div>
             <ol aria-label="Historial de consultas SQL">
               {queryHistory.map((entry) => (
@@ -583,6 +590,14 @@ function formatQueryDuration(durationMs: number): string {
     : `${formatDecimal(durationMs / 1000, 1)} s`;
 }
 
+/** Which rows of the result the table has. */
+function shownRows({ rows, rowCount, offset }: DatasetQueryResult): string {
+  if (rowCount === 0) return "Ninguna fila cumple la consulta";
+  if (rows.length === 0) return "OFFSET salta todas las filas";
+  if (rows.length === rowCount) return "Se muestran todas";
+  return `Se muestran de la ${(offset + 1).toLocaleString("es-ES")} a la ${(offset + rows.length).toLocaleString("es-ES")}. Cambia LIMIT para ver más, hasta 200`;
+}
+
 function LocalQueryResult({ result }: { result: DatasetQueryResult }) {
   return (
     <div className="local-query__result">
@@ -592,8 +607,7 @@ function LocalQueryResult({ result }: { result: DatasetQueryResult }) {
         <span className="visually-hidden"> en el resultado</span>
       </p>
       <p>
-        {result.rowCount.toLocaleString("es-ES")} filas disponibles · mostrando desde {result.offset + 1}
-        {result.truncated ? " · resultado truncado por LIMIT" : ""}
+        {shownRows(result)}
         {result.engine ? ` · calculado con ${result.engine === "duckdb" ? "DuckDB" : "Polars"}` : ""}
       </p>
       <div className="profile-region" role="region" tabIndex={0} aria-label="Resultado de consulta SQL">

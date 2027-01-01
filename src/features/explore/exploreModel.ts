@@ -1,4 +1,6 @@
 import type { ExploreCategoryChart, ExploreFilter, ExploreKpi, ExploreLayout, ExplorePanel, ExplorePoint, ReportMetric } from "../../bridge";
+import { isDecimalType } from "../../dataTypes";
+import { decimalText } from "../../format";
 import { plural } from "../../plural";
 
 export const MAX_CHARTS = 6;
@@ -116,8 +118,10 @@ export function axisTicks(bins: { lower: number; upper: number }[]): { value: nu
   return endsOnly();
 }
 
-export function valueLabel(value: string | null): string {
-  return value === null ? "nulo" : value;
+/** With the type of its column, a decimal reads as the screen writes them: «0,105», and «2» for 2.0. */
+export function valueLabel(value: string | null, dataType = ""): string {
+  if (value === null) return "nulo";
+  return isDecimalType(dataType) ? decimalText(value).replace(/,0$/, "") : value;
 }
 
 export function formatNumber(value: number, fractionDigits = 0, useGrouping = true): string {
@@ -154,7 +158,11 @@ export function histogramYears(histogram: Pick<Histogram, "integer" | "bins">): 
  * Chip text for an active filter. A range reads like the histogram bin it came
  * from («100 a 149», years as years), so it needs that histogram.
  */
-export function filterLabel(filter: ExploreFilter, histogram?: Pick<Histogram, "column" | "integer" | "bins"> | null): string {
+export function filterLabel(
+  filter: ExploreFilter,
+  histogram?: Pick<Histogram, "column" | "integer" | "bins"> | null,
+  dataType = "",
+): string {
   if (filter.period) return `${filter.column}: ${periodLabel(filter.period)}`;
   if (filter.range) {
     const { min, max, exclusiveMax } = filter.range;
@@ -163,7 +171,7 @@ export function filterLabel(filter: ExploreFilter, histogram?: Pick<Histogram, "
       : `${formatNumber(min, 2)} a ${formatNumber(max, 2)}`;
     return `${filter.column}: ${label}`;
   }
-  return `${filter.column}: ${(filter.values ?? []).map(valueLabel).join(", ")}`;
+  return `${filter.column}: ${(filter.values ?? []).map((value) => valueLabel(value, dataType)).join(", ")}`;
 }
 
 export function kpiLabel(kpi: ExploreKpi): string {

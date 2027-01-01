@@ -353,6 +353,8 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Seguridad
 
+- `zbus` 5.19.3 y `zvariant` 5.15.3 corrigen tres avisos de finales de diciembre de
+  2026. Solo se compilan en Linux: el ejecutable de Windows no los lleva.
 - `zbus` 5.19.1, con el arreglo de RUSTSEC-2026-0724 (solo se usa en Linux), y
   arrow-data 58.4.1 y rustix 1.1.7, sin los fallos de RUSTSEC-2026-0442 y -0486.
   serde y otros crates retirados de crates.io pasan a su versión vigente. Las
@@ -569,6 +571,23 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Corregido
 
+- Al añadir el mes nuevo con Combinar, su fila «Total» entraba como una venta más y
+  doblaba ese mes sin avisar. Ahora, si tus datos ya no llevan totales, se deja
+  fuera la que suma exactamente las demás, y Combinar lo dice antes de añadir.
+- Tras combinar archivos pequeños, Limpiar dejaba de buscar totales y de enseñar
+  «Así quedarán tus datos»: trataba el resultado como un archivo enorme.
+- «Así quedarán tus datos» enseña también los acentos corregidos.
+- Limpiar ya no cuenta los nulos de una columna vacía, que la propuesta quita,
+  entre los que decides tú.
+- La consulta SQL encuentra las columnas aunque no escribas igual las mayúsculas o
+  las tildes («poblacion» por «Población») y admite nombres con tilde sin comillas.
+  Si dos columnas solo se distinguen en eso, pide el nombre exacto.
+- El resultado de una consulta dice qué filas se ven de cuántas, en vez de
+  «truncado por LIMIT».
+- Gráficos escribe con coma los valores decimales de las barras y los filtros
+  («0,105»), como las tablas.
+- Escape cierra siempre los diálogos: en Consulta SQL dejaba de funcionar después
+  de ejecutar una consulta.
 - Combinar no dejaba añadir filas, unir ni resolver conflictos con un CSV o un
   Excel: siempre decía «El archivo comparado cambió». Solo funcionaba con Parquet.
 - «CSV para Excel» escribía punto decimal en cualquier archivo con cambios («4.25»

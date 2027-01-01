@@ -664,8 +664,8 @@ Las licencias se toman de los metadatos de distribución y se conservan como exp
 | cargo | xxhash-rust | 0.8.18 | BSL-1.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | yoke | 0.8.3 | Unicode-3.0 | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | yoke-derive | 0.8.4 | Unicode-3.0 | registry+https://github.com/rust-lang/crates.io-index |
-| cargo | zbus | 5.19.1 | MIT | registry+https://github.com/rust-lang/crates.io-index |
-| cargo | zbus_macros | 5.19.1 | MIT | registry+https://github.com/rust-lang/crates.io-index |
+| cargo | zbus | 5.19.3 | MIT | registry+https://github.com/rust-lang/crates.io-index |
+| cargo | zbus_macros | 5.19.3 | MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | zbus_names | 4.3.4 | MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | zcheapstr | 1.1.0 | MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | zerocopy | 0.8.57 | BSD-2-Clause OR Apache-2.0 OR MIT | registry+https://github.com/rust-lang/crates.io-index |
@@ -684,9 +684,9 @@ Las licencias se toman de los metadatos de distribución y se conservan como exp
 | cargo | zstd | 0.13.4 | BSD-3-Clause | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | zstd-safe | 7.4.0 | BSD-3-Clause | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | zstd-sys | 2.1.2+zstd.1.5.7 | BSD-3-Clause | registry+https://github.com/rust-lang/crates.io-index |
-| cargo | zvariant | 5.15.0 | MIT | registry+https://github.com/rust-lang/crates.io-index |
+| cargo | zvariant | 5.15.3 | MIT | registry+https://github.com/rust-lang/crates.io-index |
 | cargo | zvariant_derive | 5.15.0 | MIT | registry+https://github.com/rust-lang/crates.io-index |
-| cargo | zvariant_utils | 4.2.0 | MIT | registry+https://github.com/rust-lang/crates.io-index |
+| cargo | zvariant_utils | 4.2.2 | MIT | registry+https://github.com/rust-lang/crates.io-index |
 | npm | @adobe/css-tools | 4.5.0 | MIT | https://registry.npmjs.org/@adobe/css-tools/-/css-tools-4.5.0.tgz |
 | npm | @asamuzakjp/css-color | 5.1.11 | MIT | https://registry.npmjs.org/@asamuzakjp/css-color/-/css-color-5.1.11.tgz |
 | npm | @asamuzakjp/dom-selector | 7.1.1 | MIT | https://registry.npmjs.org/@asamuzakjp/dom-selector/-/dom-selector-7.1.1.tgz |
