@@ -824,7 +824,16 @@ fn parse_local_order(
     // Written exactly so wins; otherwise a name of the result goes before one
     // of the data.
     let outputs = projections.iter().map(output).collect::<Vec<_>>();
-    let column = if outputs.contains(&column) || frame.column(&column).is_ok() {
+    // A grouped result only sorts by its own names: a «total» of the data does
+    // not hide the alias «Total».
+    let sorts_data = |name: &String| {
+        if aggregate {
+            group_by.is_some_and(|groups| groups.contains(name))
+        } else {
+            frame.column(name).is_ok()
+        }
+    };
+    let column = if outputs.contains(&column) || sorts_data(&column) {
         column
     } else {
         named_column(outputs.iter().map(String::as_str), &column)
@@ -834,12 +843,7 @@ fn parse_local_order(
     let in_result = projections
         .iter()
         .any(|projection| output(projection) == column);
-    let in_data = if aggregate {
-        group_by.is_some_and(|groups| groups.contains(&column))
-    } else {
-        frame.column(&column).is_ok()
-    };
-    if !in_result && !in_data {
+    if !in_result && !sorts_data(&column) {
         return Err(format!(
             "ORDER BY: la columna '{column}' no está en el resultado de la consulta."
         ));
@@ -856,6 +860,44 @@ fn parse_local_order(
         descending,
         is_text,
     })
+}
+
+/// DuckDB does not tell «total» from «Total» and reads the first one for both:
+/// wrong figures without a word. Only the first can be asked for.
+fn ensure_told_apart<'a>(
+    used: impl Iterator<Item = &'a String>,
+    frame: &DataFrame,
+) -> Result<(), String> {
+    let names = frame.get_column_names();
+    for name in used {
+        if let Some(first) = names
+            .iter()
+            .find(|other| other.eq_ignore_ascii_case(name))
+            .filter(|first| first.as_str() != name)
+        {
+            return Err(format!(
+                "Las columnas '{first}' y '{name}' solo se distinguen por las mayúsculas y DuckDB las confunde: cambia el nombre de una en Limpiar."
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The columns of the data that the query reads.
+fn columns_read(plan: &LocalQueryPlan) -> impl Iterator<Item = &String> {
+    let projected = plan
+        .projections
+        .iter()
+        .filter_map(|projection| match projection {
+            LocalProjection::Column { name, .. } => Some(name),
+            LocalProjection::Aggregate { column, .. } => column.as_ref(),
+        });
+    // A grouped result sorts by its own names, already in the lists above.
+    let sorted = plan.order_by.iter().filter(|_| !plan.aggregate);
+    projected
+        .chain(plan.predicates.iter().map(|predicate| &predicate.column))
+        .chain(plan.group_by.iter().flatten())
+        .chain(sorted.map(|order| &order.column))
 }
 
 fn local_query_without_window(query: &str) -> String {
@@ -908,6 +950,9 @@ pub(super) fn prepare_duckdb_query_with_row_count(
                 &|| false,
             )?;
             let plan = parse_local_query(&spec.normalized_query, &empty_joined)?;
+            ensure_told_apart(spec.current_keys.iter(), current)?;
+            ensure_told_apart(spec.compared_keys.iter(), compared)?;
+            ensure_told_apart(columns_read(&plan), &empty_joined)?;
             let mut used_names = current
                 .get_column_names()
                 .iter()
@@ -942,8 +987,10 @@ pub(super) fn prepare_duckdb_query_with_row_count(
                 .collect::<HashSet<_>>();
             let current_order_column =
                 unique_duckdb_internal_name(&mut used_names, "__columnia_duckdb_order");
+            let plan = parse_local_query(query, current)?;
+            ensure_told_apart(columns_read(&plan), current)?;
             (
-                parse_local_query(query, current)?,
+                plan,
                 query.to_owned(),
                 None,
                 Some(current_order_column),

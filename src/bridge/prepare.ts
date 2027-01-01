@@ -142,6 +142,7 @@ export function previewSafeCorrections(options: SafeCorrectionsPreviewOptions, d
     lineAmount: options.lineAmount,
     duplicateExamples: duplicateExamples || undefined,
     fixEncoding: options.fixEncoding,
+    removeTotals: options.removeTotals,
   });
 }
 

@@ -72,6 +72,15 @@ describe("exploreModel", () => {
     expect(filters).toEqual([]);
   });
 
+  it("treats two spellings of a value as the one bar the engine draws", () => {
+    // Another filter can change which spelling names the bar.
+    const filters = toggleValue([], "ciudad", "Cali");
+    expect(isValueSelected(filters, "ciudad", "cali")).toBe(true);
+    expect(isValueSelected(filters, "ciudad", "Cáli")).toBe(false);
+    expect(isValueSelected(filters, "ciudad", null)).toBe(false);
+    expect(toggleValue(filters, "ciudad", "CALI")).toEqual([]);
+  });
+
   it("replaces the histogram range and clears it on a second click", () => {
     let filters = toggleRange([], "precio", 100, 450);
     filters = toggleRange(filters, "precio", 450, 800);

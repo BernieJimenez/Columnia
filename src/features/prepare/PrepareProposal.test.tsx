@@ -540,6 +540,26 @@ describe("«Así quedarán tus datos»", () => {
     await waitFor(() => expect(onPreview).toHaveBeenLastCalledWith(expect.not.objectContaining({ fixEncoding: true })));
   });
 
+  it("la vista previa cuenta sin las filas de total mientras ese cambio esté marcado", async () => {
+    const onPreview = vi.fn(async () => answer);
+    render(
+      <PrepareProposal
+        items={[{ id: "totalRows", title: "Quitar 1 fila de total", hint: "", examples: [] }, ...items]}
+        columnCount={2}
+        busy={false}
+        canUndo={false}
+        result={null}
+        onApply={vi.fn()}
+        onPreview={onPreview}
+        onUndo={vi.fn()}
+        onDismissResult={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(onPreview).toHaveBeenLastCalledWith(expect.objectContaining({ removeTotals: true })));
+    fireEvent.click(screen.getByLabelText("Quitar 1 fila de total"));
+    await waitFor(() => expect(onPreview).toHaveBeenLastCalledWith(expect.not.objectContaining({ removeTotals: true })));
+  });
+
   it("simula de una en una: varios clics seguidos solo piden la última selección", async () => {
     const pending: Array<() => void> = [];
     const onPreview = vi.fn<(options: SafeCorrectionOptions) => Promise<SafeCorrectionsPreview>>(() => new Promise<SafeCorrectionsPreview>((done) => { pending.push(() => done(answer)); }));

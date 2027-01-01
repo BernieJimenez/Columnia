@@ -593,7 +593,8 @@ export function usePrepareController({
         if (!result.done) continue;
         dataset = result.dataset;
         done.push(result.done);
-        added.push({ kind: "cleaning", decision: { accepted: [{ change, columns }], declined: [], dateOrders: [], normalizeColumnNames: false } });
+        // What was declined goes here too: the rest may change nothing and leave no step.
+        added.push({ kind: "cleaning", decision: { accepted: [{ change, columns }], declined: cleaning.declined, dateOrders: [], normalizeColumnNames: false } });
       }
       stopIfCancelled();
       const cleaned = cleans ? await runCorrections(options) : null;

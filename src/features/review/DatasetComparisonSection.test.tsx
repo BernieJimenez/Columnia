@@ -105,11 +105,13 @@ describe("DatasetComparisonSection (Datos y análisis)", () => {
           ...comparison,
           options: { numericTolerance: true, ignoreCase: true, trimSpaces: false },
           comparedSourceNote: "Se comparó la hoja «Datos», la primera de 2 del libro, con la primera fila como encabezado.",
+          matchedTypesNote: "Leído como en tus datos: «Importe». Sin su fila de total, que suma las demás.",
         },
       },
     });
     expect(screen.getByText(/Se comparó tolerando el redondeo de los decimales e ignorando mayúsculas/)).toBeInTheDocument();
     expect(screen.getByText(/Se comparó la hoja «Datos», la primera de 2/)).toBeInTheDocument();
+    expect(screen.getByText(/Sin su fila de total, que suma las demás/)).toBeInTheDocument();
     expect(screen.getByText(/Para cambiar la clave, descarta antes la comparación/)).toBeInTheDocument();
     expect(screen.getAllByText("Ninguna")).toHaveLength(2);
   });

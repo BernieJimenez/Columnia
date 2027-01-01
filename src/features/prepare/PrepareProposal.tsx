@@ -271,6 +271,7 @@ export function PrepareProposal({
     ? JSON.stringify([signature, {
         ...proposalOptions(items, selection, false, ambiguousDateOrder),
         ...(first.some(({ change }) => change === "encoding") ? { fixEncoding: true } : {}),
+        ...(first.some(({ change }) => change === "totalRows") ? { removeTotals: true } : {}),
       }])
     : null;
   const [fills, setFills] = useState<{ key: string; preview: SafeCorrectionsPreview | null } | null>(null);

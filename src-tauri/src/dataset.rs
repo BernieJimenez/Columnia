@@ -13590,6 +13590,7 @@ pub async fn preview_safe_corrections(
     line_amount: Option<LineAmount>,
     duplicate_examples: Option<bool>,
     fix_encoding: Option<bool>,
+    remove_totals: Option<bool>,
 ) -> Result<SafeCorrectionsPreview, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<DatasetState>();
@@ -13651,19 +13652,27 @@ pub async fn preview_safe_corrections(
         } else {
             None
         };
-        let mut plan = safe_corrected_plan_frame(
-            repaired.as_ref().map_or(&frame, |(repaired, ..)| repaired),
-            trim_text,
-            normalize_column_names,
-            normalize_sentinels.unwrap_or(false),
-            remove_duplicates.unwrap_or(false),
-            impute_missing.unwrap_or(false),
-            impute_columns.as_deref(),
-            cast_columns.as_deref(),
-            date_columns.as_deref(),
-            merge_values.as_deref().unwrap_or_default(),
-            nullify_columns.as_deref().unwrap_or_default(),
-        )?;
+        let source = repaired.as_ref().map_or(&frame, |(repaired, ..)| repaired);
+        let simulate = |source: &DataFrame| {
+            safe_corrected_plan_frame(
+                source,
+                trim_text,
+                normalize_column_names,
+                normalize_sentinels.unwrap_or(false),
+                remove_duplicates.unwrap_or(false),
+                impute_missing.unwrap_or(false),
+                impute_columns.as_deref(),
+                cast_columns.as_deref(),
+                date_columns.as_deref(),
+                merge_values.as_deref().unwrap_or_default(),
+                nullify_columns.as_deref().unwrap_or_default(),
+            )
+        };
+        let mut plan = if remove_totals == Some(true) {
+            total_rows::plan_without_totals(source, simulate)?
+        } else {
+            simulate(source)?
+        };
         if let Some(spec) = &line_amount {
             append_line_amount(&mut plan.frame, &spec.renamed(&plan.renames))?;
         }

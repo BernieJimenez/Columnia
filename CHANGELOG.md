@@ -571,6 +571,18 @@ hasta el corte, y los perfiles de publicación exigen crear antes la sección
 
 ### Corregido
 
+- La consulta SQL daba los valores de otra columna si dos nombres solo se
+  distinguían por las mayúsculas («total» y «Total», o «ciudad» y «Ciudad» al unir
+  dos archivos): DuckDB las confunde. Ahora la resuelve el otro motor si puede; si
+  no, como con `ORDER BY`, dice qué nombre hay que cambiar.
+- `ORDER BY total` con `SUM(total) AS Total` decía que la columna no estaba en el
+  resultado.
+- Lo que Limpiar iba a rellenar se calculaba contando las filas de total que también
+  iba a quitar: enseñaba otra mediana y más nulos de los que después rellenaba.
+- Una tarea guardada tras quitar solo totales, acentos rotos o columnas vacías
+  olvidaba lo que dejaste sin marcar y volvía a traerlo marcado.
+- En Gráficos, con «Cali» filtrada, la barra dejaba de verse marcada si otro filtro
+  hacía que se llamara «cali», y pulsarla no quitaba el filtro.
 - Al añadir el mes nuevo con Combinar, su fila «Total» entraba como una venta más y
   doblaba ese mes sin avisar. Ahora, si tus datos ya no llevan totales, se deja
   fuera la que suma exactamente las demás, y Combinar lo dice antes de añadir.

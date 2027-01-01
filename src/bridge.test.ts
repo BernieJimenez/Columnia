@@ -483,6 +483,14 @@ describe("desktop bridge", () => {
     });
   });
 
+  it("la simulación quita también las filas de total si van a quitarse", async () => {
+    vi.mocked(invoke).mockResolvedValue({ removedRowCount: 0, imputedCellCount: 0, imputations: [] });
+
+    await previewSafeCorrections({ trimText: true, normalizeSentinels: true, normalizeColumnNames: false, removeDuplicates: true, removeTotals: true });
+
+    expect(invoke).toHaveBeenCalledWith("preview_safe_corrections", expect.objectContaining({ removeTotals: true }));
+  });
+
   it("sin «Rellenar» marcado la simulación no inventa valores", async () => {
     vi.mocked(invoke).mockResolvedValue({ removedRowCount: 0, imputedCellCount: 0, imputations: [] });
 

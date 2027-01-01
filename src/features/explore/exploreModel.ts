@@ -5,12 +5,18 @@ import { plural } from "../../plural";
 
 export const MAX_CHARTS = 6;
 
+/** «Cali» and «cali» are one bar, named by its most repeated spelling among the rows shown. */
+function sameValue(left: string | null, right: string | null): boolean {
+  return left === right || (left !== null && left.toLowerCase() === right?.toLowerCase());
+}
+
 /** One filter per column: several values for bars, one range for the histogram. */
 export function toggleValue(filters: ExploreFilter[], column: string, value: string | null): ExploreFilter[] {
   const current = filters.find((filter) => filter.column === column);
   const others = filters.filter((filter) => filter.column !== column);
   const values = current?.values ?? [];
-  const next = values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
+  const rest = values.filter((item) => !sameValue(item, value));
+  const next = rest.length < values.length ? rest : [...values, value];
   return next.length === 0 ? others : [...others, { column, values: next }];
 }
 
@@ -30,7 +36,7 @@ export function toggleRange(
 }
 
 export function isValueSelected(filters: ExploreFilter[], column: string, value: string | null): boolean {
-  return filters.some((filter) => filter.column === column && (filter.values ?? []).includes(value));
+  return filters.some((filter) => filter.column === column && (filter.values ?? []).some((item) => sameValue(item, value)));
 }
 
 export function isRangeSelected(filters: ExploreFilter[], column: string, min: number, max: number): boolean {

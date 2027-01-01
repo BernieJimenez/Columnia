@@ -145,13 +145,11 @@ pub(super) fn total_rows(frame: &DataFrame) -> Result<Option<TotalRows>, String>
     }))
 }
 
-/// The frame without them. They are looked for again: the data may have
-/// changed since the proposal.
-pub(super) fn remove_total_rows_from_frame(
-    frame: &DataFrame,
-) -> Result<(DataFrame, usize), String> {
+/// The frame without them and the rows it keeps. They are looked for again:
+/// the data may have changed since the proposal.
+fn split_total_rows(frame: &DataFrame) -> Result<Option<(DataFrame, Vec<usize>)>, String> {
     let Some((rows, _)) = find_total_rows(frame)? else {
-        return Ok((frame.clone(), 0));
+        return Ok(None);
     };
     let mut keep = vec![true; frame.height()];
     for row in &rows {
@@ -160,7 +158,42 @@ pub(super) fn remove_total_rows_from_frame(
     let cleaned = frame
         .filter(&BooleanChunked::from_slice("no_total".into(), &keep))
         .map_err(|error| format!("No se pudieron quitar las filas de total: {error}"))?;
-    Ok((cleaned, rows.len()))
+    let kept = (0..keep.len()).filter(|row| keep[*row]).collect();
+    Ok(Some((cleaned, kept)))
+}
+
+pub(super) fn remove_total_rows_from_frame(
+    frame: &DataFrame,
+) -> Result<(DataFrame, usize), String> {
+    Ok(split_total_rows(frame)?.map_or_else(
+        || (frame.clone(), 0),
+        |(cleaned, kept)| {
+            let removed = frame.height() - kept.len();
+            (cleaned, removed)
+        },
+    ))
+}
+
+/// The simulation of a plan as «Aplicar» runs it: on the data without their
+/// totals, which would change a median. The rows it reports are still the ones
+/// of `frame`.
+pub(super) fn plan_without_totals(
+    frame: &DataFrame,
+    plan: impl FnOnce(&DataFrame) -> Result<SafeCorrectionPlanFrame, String>,
+) -> Result<SafeCorrectionPlanFrame, String> {
+    let Some((cleaned, kept)) = split_total_rows(frame)? else {
+        return plan(frame);
+    };
+    let mut plan = plan(&cleaned)?;
+    let mut changed_rows = vec![false; frame.height()];
+    for (row, changed) in kept.iter().zip(&plan.changed_rows) {
+        changed_rows[*row] = *changed;
+    }
+    plan.changed_rows = changed_rows;
+    for row in &mut plan.kept_rows {
+        *row = kept[*row];
+    }
+    Ok(plan)
 }
 
 #[cfg(test)]
@@ -200,6 +233,44 @@ mod tests {
         let (clean, removed) = remove_total_rows_from_frame(&frame).unwrap();
         assert_eq!((clean.height(), removed), (4, 3));
         assert_eq!(found(&clean), None);
+    }
+
+    #[test]
+    fn the_preview_fills_without_counting_the_total() {
+        // Counted as rows, the totals gave a median of 14 and two gaps more.
+        let frame = df!(
+            "Concepto" => ["Renta", "Luz", "Subtotal", "Agua", "Gas", "Seguro", "Total"],
+            "Importe" => [Some(10.0), Some(20.0), Some(30.0), Some(12.0), Some(14.0), None, Some(56.0)],
+            "Unidades" => [Some(1_i64), Some(2), None, Some(3), Some(3), Some(4), None],
+        )
+        .unwrap();
+        assert_eq!(found(&frame), Some((2, true)));
+        let fill = ["Importe".to_owned(), "Unidades".to_owned()];
+        let simulate = |frame: &DataFrame| {
+            safe_corrected_plan_frame(
+                frame,
+                false,
+                false,
+                false,
+                false,
+                true,
+                Some(&fill),
+                None,
+                None,
+                &[],
+                &[],
+            )
+        };
+        let preview = plan_without_totals(&frame, simulate).unwrap();
+        let applied = simulate(&remove_total_rows_from_frame(&frame).unwrap().0).unwrap();
+        assert!(preview.frame.equals_missing(&applied.frame));
+        assert_eq!(preview.imputed_cell_count, 1);
+        assert_eq!(preview.imputations[0].value, "12");
+        // The rows keep the number they have in the data.
+        assert_eq!(preview.kept_rows, [0, 1, 3, 4, 5]);
+        let sample = correction_sample(&frame, &preview, 1).unwrap();
+        assert_eq!(sample.rows[0].row_number, 6);
+        assert_eq!(sample.rows[0].before[0].as_deref(), Some("Seguro"));
     }
 
     #[test]

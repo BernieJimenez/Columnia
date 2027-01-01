@@ -655,9 +655,10 @@ export interface SafeCorrectionOptions {
   lineAmount?: LineAmount;
 }
 
-/** What a simulation of the proposal runs: also the accents, which have a command of their own. */
+/** What a simulation of the proposal runs: also the accents and the totals, which have their own commands. */
 export interface SafeCorrectionsPreviewOptions extends SafeCorrectionOptions {
   fixEncoding?: boolean;
+  removeTotals?: boolean;
 }
 
 export interface LineAmount {

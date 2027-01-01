@@ -8366,6 +8366,56 @@ fn a_query_finds_its_columns_without_their_capitals_or_accents() {
 }
 
 #[test]
+fn order_by_finds_an_alias_that_repeats_a_column_in_capitals() {
+    let frame = df!("ciudad" => ["Bani", "Azua", "Azua"], "total" => [9_i64, 1, 2]).unwrap();
+    for by in ["total DESC", "Total DESC", "TOTAL DESC", "2 DESC"] {
+        let query = format!(
+            "SELECT ciudad, SUM(total) AS Total FROM dataset GROUP BY ciudad ORDER BY {by}"
+        );
+        let spec = prepare_duckdb_query(&query, &frame, None).expect(by);
+        let result =
+            crate::duckdb_query::execute_duckdb_query(&frame, None, &spec, || false).expect(by);
+        assert_eq!(result.rows[0][0].as_deref(), Some("Bani"), "{by}");
+    }
+}
+
+#[test]
+fn duckdb_never_reads_another_column_that_only_differs_in_capitals() {
+    // DuckDB does not tell «total» from «Total»: it read the first for both.
+    let frame = df!("total" => [9_i64, 8], "Total" => [1_i64, 2], "id" => [1_i64, 2]).unwrap();
+    for query in [
+        "SELECT Total FROM dataset",
+        "SELECT * FROM dataset",
+        "SELECT SUM(Total) AS suma FROM dataset",
+        "SELECT id FROM dataset WHERE Total = 1",
+        "SELECT Total, COUNT(*) AS filas FROM dataset GROUP BY Total",
+        "SELECT id FROM dataset ORDER BY Total",
+    ] {
+        let error = prepare_duckdb_query(query, &frame, None)
+            .err()
+            .expect(query);
+        assert!(
+            error.contains("'total'") && error.contains("'Total'"),
+            "{error}"
+        );
+    }
+    assert!(prepare_duckdb_query("SELECT total, id FROM dataset", &frame, None).is_ok());
+    assert_eq!(
+        execute_local_query(&frame, "SELECT Total FROM dataset LIMIT 1")
+            .unwrap()
+            .rows,
+        vec![vec![Some("1".to_owned())]]
+    );
+
+    // The same after a JOIN of two files that write the name their own way.
+    let current = df!("id" => [1_i64], "ciudad" => ["Bani"]).unwrap();
+    let compared = df!("id" => [1_i64], "Ciudad" => ["Azua"]).unwrap();
+    let query =
+        "SELECT Ciudad FROM dataset JOIN compared ON dataset.id = compared.id ORDER BY ciudad";
+    assert!(prepare_duckdb_query(query, &current, Some(&compared)).is_err());
+}
+
+#[test]
 fn order_by_sorts_the_whole_result_before_its_limit() {
     let frame = df!(
         "ciudad" => [Some("Zaragoza"), Some("Ávila"), Some("barcelona"), None, Some("Ávila")],

@@ -102,6 +102,12 @@ function ControllerHarness({
       cleaning: { accepted: [{ change: "trim", columns: [] }], declined: [], dateOrders: [], normalizeColumnNames: false },
       first: [{ change: "totalRows", columns: [] }, { change: "encoding", columns: ["ciudad"] }, { change: "emptyColumns", columns: ["notas"] }],
     })}>Limpieza completa</button>
+    <button type="button" onClick={() => controller.applyRecommendedCorrections({
+      trimText: false, normalizeSentinels: false, normalizeColumnNames: false, removeDuplicates: false,
+    }, {
+      cleaning: { accepted: [], declined: ["trim", "duplicates"], dateOrders: [], normalizeColumnNames: false },
+      first: [{ change: "totalRows", columns: [] }],
+    })}>Solo totales</button>
     <button type="button" onClick={() => void controller.undoChange()}>Deshacer controlador</button>
     <button type="button" onClick={() => void controller.undoChange(2)}>Deshacer los dos</button>
     <button type="button" onClick={() => void controller.redoChange(2)}>Rehacer los dos</button>
@@ -219,6 +225,16 @@ describe("usePrepareController", () => {
       expect(state()).toMatchObject({ unrepeated: [], cleaning: { accepted: [
         { change: "totalRows", columns: [] }, { change: "emptyColumns", columns: ["notas"] }, { change: "trim", columns: [] },
       ] } });
+    });
+
+    it("recuerda lo que no quisiste aunque solo se quiten los totales", async () => {
+      vi.spyOn(bridge, "removeTotalRows").mockResolvedValue({ dataset, affectedRowCount: 1 });
+      vi.spyOn(bridge, "getHistoryState").mockResolvedValue(history);
+      render(<ControllerHarness onDatasetChanged={vi.fn()} onProfileInvalidated={vi.fn()} onDeliveryInvalidated={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Solo totales" }));
+      await waitFor(() => expect(state().cleaning).toMatchObject({
+        accepted: [{ change: "totalRows", columns: [] }], declined: ["trim", "duplicates"],
+      }));
     });
 
     it("nombra los cambios sueltos que no se repetirán", async () => {
